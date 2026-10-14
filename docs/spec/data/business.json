@@ -1,0 +1,66 @@
+{
+  "name": "JKN Motors",
+  "legal_name": null,
+  "formerly": "Kasoku Renovation",
+  "tagline": "Advanced Automotive Center",
+  "language": "pl-PL",
+  "currency": "PLN",
+  "address": {
+    "street": "Kasztanowa 34",
+    "locality": "Dybów-Kolonia",
+    "municipality": "gmina Radzymin",
+    "region_hint": "okolice Radzymina, k. Warszawy",
+    "country": "PL",
+    "note": "Tuż przy trasie S8",
+    "postal_code": null,
+    "geo": null
+  },
+  "contact": {
+    "email": "biuro@jknmotors.pl",
+    "phone": null,
+    "website": "jknmotors.pl (adres e-mail na tej domenie; potwierdzić, czy domena jest aktywna dla strony)",
+    "instagram": "@jknmotors (nieweryfikowane)",
+    "youtube_legacy": "@KasokuCars",
+    "facebook": "istniejący profil Kasoku Renovation"
+  },
+  "opening_hours": null,
+  "legal_ids": {
+    "nip": null,
+    "regon": null,
+    "krs_or_ceidg": null
+  },
+  "facility": {
+    "area_m2": 400,
+    "lifts_main_hall": 4,
+    "lifts_bodywork_room": 1,
+    "rooms": [
+      "recepcja z kawą i napojami",
+      "biuro",
+      "pokój socjalny",
+      "przebieralnia",
+      "magazyn"
+    ],
+    "extras": [
+      "wydzielone stanowisko blacharskie",
+      "posadzka z czerwonymi liniami stanowisk",
+      "hala po rozbudowie, nowoczesna"
+    ]
+  },
+  "pricing_current": {
+    "labor_net_pln_per_hour": 150,
+    "source": "renovation.kasoku.pl/cennik.html (cennik z czasów Kasoku Renovation)",
+    "plan_scenarios_net_pln_per_hour": [
+      200,
+      250
+    ],
+    "note": "Nowy cennik niezatwierdzony. W aplikacji cennik ma być konfigurowalny, nie zaszyty w kodzie."
+  },
+  "specializations": [
+    "auta premium",
+    "auta sportowe i projektowe",
+    "auta sprowadzane z USA",
+    "renowacje i antykorozja",
+    "modyfikacje"
+  ],
+  "history": "Firma wyrosła z garażu i pasji do motoryzacji (wcześniej Kasoku Renovation: renowacje i blacharka aut japońskich, kanał YouTube @KasokuCars). W 2026 rebranding na JKN Motors: centrum mechaniczne dla aut premium i z USA, z nową halą."
+}

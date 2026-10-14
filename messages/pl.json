@@ -1,0 +1,553 @@
+{
+  "common": {
+    "appName": "JKN Motors",
+    "tagline": "Advanced Automotive Center",
+    "formerly": "dawniej {name}",
+    "save": "Zapisz",
+    "saved": "Zapisano",
+    "cancel": "Anuluj",
+    "back": "Wróć",
+    "continue": "Dalej",
+    "close": "Zamknij",
+    "edit": "Edytuj",
+    "yes": "Tak",
+    "no": "Nie",
+    "none": "Brak",
+    "optional": "opcjonalnie",
+    "missingValue": "do uzupełnienia",
+    "comingSoon": "Wkrótce",
+    "loading": "Ładowanie…",
+    "signOut": "Wyloguj się",
+    "serverError": "Coś poszło nie tak po naszej stronie. Spróbuj za chwilę, Twoje dane są bezpieczne.",
+    "offline": "Brak zasięgu. Wrócimy do pracy, gdy wróci sieć.",
+    "skipToContent": "Przejdź do treści"
+  },
+  "notFound": {
+    "title": "Nie ma takiej strony",
+    "lead": "Sprawdź adres albo wróć na start.",
+    "home": "Na start"
+  },
+  "nav": {
+    "customer": {
+      "label": "Nawigacja klienta",
+      "garage": "Garaż",
+      "appointments": "Terminy",
+      "messages": "Wiadomości",
+      "account": "Konto",
+      "book": "Umów wizytę"
+    },
+    "staff": {
+      "label": "Nawigacja zespołu",
+      "search": "Szukaj",
+      "workshop": "W warsztacie",
+      "toContact": "Do kontaktu",
+      "more": "Więcej",
+      "add": "Dodaj",
+      "addMenu": "Dodaj nowy",
+      "newCustomer": "Nowy klient",
+      "newVisit": "Nowa wizyta",
+      "quickPhoto": "Szybkie zdjęcie",
+      "availableLater": "w kolejnym etapie"
+    }
+  },
+  "auth": {
+    "signIn": {
+      "title": "Zaloguj się",
+      "lead": "Podaj e-mail lub numer telefonu. Wyślemy Ci kod — bez haseł.",
+      "identifierLabel": "E-mail lub telefon",
+      "identifierPlaceholder": "np. jan@kowalski.pl lub 600 100 200",
+      "submit": "Wyślij kod",
+      "staffLink": "Logowanie dla zespołu",
+      "invalidIdentifier": "Wpisz poprawny e-mail albo numer telefonu.",
+      "rateLimited": "Za dużo prób. Spróbuj ponownie za kilka minut."
+    },
+    "code": {
+      "title": "Wpisz kod",
+      "leadEmail": "Jeśli masz u nas konto, wysłaliśmy kod i link na Twój e-mail.",
+      "leadSms": "Jeśli masz u nas konto, wysłaliśmy kod SMS-em.",
+      "codeLabel": "Kod (6 cyfr)",
+      "submit": "Zaloguj się",
+      "restart": "Nie dostałeś kodu? Wyślij ponownie",
+      "noChallenge": "Zacznij od podania e-maila lub telefonu.",
+      "errors": {
+        "invalid": "Nieprawidłowy kod. Sprawdź i spróbuj jeszcze raz.",
+        "expired": "Kod wygasł. Poproś o nowy.",
+        "used": "Ten kod został już użyty. Poproś o nowy.",
+        "too_many_attempts": "Za dużo prób. Poproś o nowy kod.",
+        "rate_limited": "Za dużo prób. Spróbuj ponownie za kilka minut."
+      }
+    },
+    "magic": {
+      "title": "Logowanie",
+      "lead": "Stuknij przycisk, aby zalogować się na tym urządzeniu.",
+      "submit": "Zaloguj się",
+      "invalid": "Ten link jest nieprawidłowy albo już wygasł. Poproś o nowy kod.",
+      "toSignIn": "Przejdź do logowania"
+    },
+    "staff": {
+      "title": "Zespół JKN",
+      "lead": "Zaloguj się hasłem i kodem z aplikacji uwierzytelniającej.",
+      "email": "E-mail",
+      "password": "Hasło",
+      "submit": "Dalej",
+      "invalid": "Nieprawidłowy e-mail lub hasło.",
+      "rateLimited": "Za dużo prób. Spróbuj ponownie za kilka minut.",
+      "customerLink": "Logowanie dla klientów"
+    },
+    "totp": {
+      "title": "Kod 2FA",
+      "lead": "Wpisz 6-cyfrowy kod z aplikacji uwierzytelniającej.",
+      "codeLabel": "Kod",
+      "submit": "Zaloguj się",
+      "invalid_code": "Nieprawidłowy kod. Spróbuj jeszcze raz.",
+      "expired": "Logowanie wygasło. Wpisz hasło ponownie."
+    },
+    "enroll": {
+      "title": "Włącz 2FA",
+      "lead": "Zeskanuj kod QR w aplikacji uwierzytelniającej (np. Google Authenticator, Microsoft Authenticator, 1Password), a potem wpisz kod, który pokaże.",
+      "qrAlt": "Kod QR do aplikacji uwierzytelniającej",
+      "manualKey": "Nie możesz zeskanować? Wpisz klucz ręcznie:",
+      "codeLabel": "Kod z aplikacji",
+      "submit": "Włącz i zaloguj"
+    },
+    "invite": {
+      "title": "Witaj w zespole",
+      "lead": "Cześć {name}! Ustaw hasło do konta {email}. Potem włączysz weryfikację dwuetapową.",
+      "password": "Hasło (min. 12 znaków)",
+      "confirm": "Powtórz hasło",
+      "submit": "Ustaw hasło",
+      "errors": {
+        "too_short": "Hasło musi mieć co najmniej 12 znaków.",
+        "too_long": "Hasło może mieć najwyżej 128 znaków.",
+        "breached": "To hasło pojawiło się w znanych wyciekach danych. Wybierz inne.",
+        "mismatch": "Hasła się różnią.",
+        "invalid": "Ten link jest nieprawidłowy. Poproś administratora o nowe zaproszenie.",
+        "expired": "Zaproszenie wygasło. Poproś administratora o nowe.",
+        "used": "To zaproszenie zostało już wykorzystane. Zaloguj się.",
+        "too_many_attempts": "Za dużo prób. Poproś administratora o nowe zaproszenie."
+      },
+      "toSignIn": "Przejdź do logowania"
+    },
+    "stepUp": {
+      "title": "Potwierdź tożsamość",
+      "lead": "Ta operacja wymaga ponownego kodu 2FA.",
+      "submit": "Potwierdź",
+      "invalid": "Nieprawidłowy kod. Spróbuj jeszcze raz."
+    }
+  },
+  "activation": {
+    "title": "Aktywuj konto",
+    "greeting": "Cześć {name}!",
+    "lead": "Sprawdź swoje dane i zdecyduj, o czym możemy Cię informować. Zmienisz to w każdej chwili w Koncie.",
+    "firstName": "Imię",
+    "lastName": "Nazwisko",
+    "consentsTitle": "Zgody",
+    "consentsLead": "Wszystkie są wyłączone, dopóki ich nie włączysz.",
+    "noticeTitle": "Twoje dane",
+    "noticeMissing": "Pełna informacja o przetwarzaniu danych (klauzula informacyjna) pojawi się tutaj przed startem aplikacji.",
+    "submit": "Aktywuj konto",
+    "errors": {
+      "invalid": "Ten link jest nieprawidłowy. Możesz zalogować się kodem — wyślemy go na Twój e-mail lub telefon.",
+      "expired": "Link aktywacyjny wygasł. Zaloguj się kodem — wyślemy go na Twój e-mail lub telefon.",
+      "used": "Konto jest już aktywne. Zaloguj się kodem.",
+      "too_many_attempts": "Ten link nie działa. Zaloguj się kodem.",
+      "rate_limited": "Za dużo prób. Spróbuj ponownie za kilka minut."
+    },
+    "toSignIn": "Przejdź do logowania"
+  },
+  "consents": {
+    "service_reminders": {
+      "label": "Przypomnienia serwisowe",
+      "hint": "SMS i e-mail, gdy zbliża się przegląd, wymiana oleju albo badanie techniczne."
+    },
+    "marketing_sms": {
+      "label": "Oferty i wydarzenia SMS-em",
+      "hint": "Sezonowe akcje (np. antykorozja przed zimą) i zaproszenia na wydarzenia."
+    },
+    "marketing_email": {
+      "label": "Oferty i wydarzenia e-mailem",
+      "hint": "Sezonowe akcje i zaproszenia na wydarzenia."
+    },
+    "marketing_push": {
+      "label": "Oferty i wydarzenia w powiadomieniach",
+      "hint": "Powiadomienia w aplikacji."
+    },
+    "media_use": {
+      "label": "Zdjęcia mojego auta w materiałach JKN Motors",
+      "hint": "Na przykład w mediach społecznościowych. Tablice rejestracyjne zawsze zasłaniamy."
+    }
+  },
+  "welcome": {
+    "title": "Gotowe",
+    "lead": "Twoje konto jest aktywne. Tu znajdziesz historię serwisową, zdjęcia z naszej pracy i przypomnienia o kolejnych wizytach.",
+    "continue": "Przejdź do garażu"
+  },
+  "install": {
+    "title": "Dodaj aplikację do ekranu głównego",
+    "lead": "Będzie pod ręką jak każda inna aplikacja — bez sklepu z aplikacjami.",
+    "ios": "Na iPhonie: w Safari stuknij Udostępnij, potem „Do ekranu początkowego”.",
+    "android": "Na Androidzie: stuknij „Zainstaluj” poniżej albo w menu przeglądarki wybierz „Zainstaluj aplikację”.",
+    "button": "Zainstaluj",
+    "installed": "Aplikacja jest zainstalowana."
+  },
+  "customer": {
+    "garage": {
+      "title": "Garaż",
+      "greeting": "Cześć, {name}",
+      "emptyTitle": "Twoje auta",
+      "empty": "Tu pojawią się Twoje auta. Dodamy je przy najbliższej wizycie w JKN Motors."
+    },
+    "appointments": {
+      "title": "Terminy",
+      "empty": "Na razie nic nie czeka. Damy znać z wyprzedzeniem."
+    },
+    "messages": {
+      "title": "Wiadomości",
+      "empty": "Nie masz jeszcze wiadomości. Wszystko, co od nas dostaniesz, znajdziesz też tutaj.",
+      "channel": {
+        "sms": "SMS",
+        "email": "E-mail",
+        "push": "Powiadomienie"
+      }
+    },
+    "account": {
+      "title": "Konto",
+      "details": "Twoje dane",
+      "name": "Imię i nazwisko",
+      "phone": "Telefon",
+      "email": "E-mail",
+      "detailsHint": "Zmianę danych kontaktowych umożliwimy wkrótce. Do tego czasu napisz do nas.",
+      "consentsTitle": "Zgody",
+      "consentsLead": "Decydujesz Ty. Możesz je zmienić w każdej chwili.",
+      "saveConsents": "Zapisz zgody",
+      "consentsSaved": "Zapisaliśmy Twoje zgody.",
+      "contactTitle": "Kontakt i dojazd",
+      "directions": "Wyznacz trasę",
+      "hours": "Godziny otwarcia",
+      "phoneLabel": "Telefon",
+      "emailLabel": "E-mail",
+      "deleteTitle": "Usunięcie konta",
+      "deleteLead": "Chcesz usunąć konto? Napisz do nas na {email}. Usuniemy Twoje dane osobowe, zachowując tylko to, czego wymagają przepisy podatkowe i gwarancja."
+    },
+    "book": {
+      "title": "Umów wizytę",
+      "lead": "Rezerwacja w aplikacji pojawi się wkrótce. Do tego czasu napisz do nas — odpowiemy w godzinach pracy.",
+      "write": "Napisz e-mail"
+    }
+  },
+  "staff": {
+    "search": {
+      "title": "Szukaj",
+      "placeholder": "Imię, telefon, rejestracja, VIN…",
+      "comingSoon": "Wyszukiwarka klientów i aut pojawi się w kolejnym etapie.",
+      "todayTitle": "Dzisiaj",
+      "inWorkshop": "W warsztacie",
+      "ready": "Gotowe do odbioru",
+      "requests": "Prośby czekają",
+      "failedMessages": "Nieudane wysyłki"
+    },
+    "workshop": {
+      "title": "W warsztacie",
+      "empty": "Brak aut w warsztacie."
+    },
+    "toContact": {
+      "title": "Do kontaktu",
+      "empty": "Nikt nie czeka na kontakt."
+    },
+    "more": {
+      "title": "Więcej",
+      "profile": "Profil",
+      "admin": "Administracja",
+      "team": "Zespół",
+      "settings": "Ustawienia",
+      "catalog": "Katalog czynności",
+      "templates": "Szablony wiadomości",
+      "audit": "Dziennik zmian",
+      "outbox": "Wysłane wiadomości (dev)"
+    },
+    "profile": {
+      "title": "Profil",
+      "visibleHint": "Twoje imię i zdjęcie widzi klient przy aktualizacjach.",
+      "email": "E-mail",
+      "phone": "Telefon",
+      "role": "Rola",
+      "twoFa": "Weryfikacja dwuetapowa",
+      "twoFaOn": "Włączona od {date}"
+    },
+    "newCustomer": {
+      "title": "Nowy klient",
+      "lead": "Zapisz klienta, a zaproszenie do aplikacji wyślemy automatycznie. Auto dodasz w kolejnym etapie.",
+      "firstName": "Imię",
+      "lastName": "Nazwisko",
+      "phone": "Telefon",
+      "phoneHint": "Domyślnie +48.",
+      "email": "E-mail",
+      "emailHint": "Do zaproszenia. Bez e-maila wyślemy je SMS-em.",
+      "type": "Rodzaj klienta",
+      "private": "Prywatny",
+      "company": "Firma",
+      "companyName": "Nazwa firmy",
+      "nip": "NIP",
+      "preferredChannel": "Preferowany kontakt",
+      "channelSms": "SMS",
+      "channelEmail": "E-mail",
+      "channelPhone": "Telefon",
+      "channelNone": "Bez preferencji",
+      "staffNotes": "Notatki (tylko dla zespołu)",
+      "submit": "Zapisz i wyślij zaproszenie",
+      "doneTitle": "Klient zapisany",
+      "doneEmail": "Zaproszenie wysłane e-mailem na {to}.",
+      "doneSms": "Zaproszenie wysłane SMS-em na {to}.",
+      "another": "Dodaj kolejnego klienta"
+    }
+  },
+  "admin": {
+    "title": "Administracja",
+    "team": {
+      "title": "Zespół",
+      "add": "Dodaj pracownika",
+      "addTitle": "Nowy pracownik",
+      "addLead": "Pracownik dostanie e-mail z linkiem do ustawienia hasła i weryfikacji dwuetapowej.",
+      "firstName": "Imię",
+      "lastName": "Nazwisko",
+      "email": "E-mail",
+      "phone": "Telefon",
+      "role": "Rola",
+      "capabilities": "Uprawnienia",
+      "capabilitiesAdminHint": "Administrator ma wszystkie uprawnienia.",
+      "presetDefault": "Zestaw domyślny",
+      "presetNoCosts": "Bez kosztów (asystent, operator wideo)",
+      "submitInvite": "Wyślij zaproszenie",
+      "lastLogin": "Ostatnie logowanie: {date}",
+      "neverLoggedIn": "Jeszcze się nie logował(a)",
+      "twoFaOff": "2FA niewłączone",
+      "saveChanges": "Zapisz zmiany",
+      "dangerTitle": "Bezpieczeństwo konta",
+      "deactivate": "Dezaktywuj",
+      "deactivateHint": "Wylogowuje ze wszystkich urządzeń od razu. Imię zostaje przy wpisach, które dodał(a).",
+      "reactivate": "Przywróć dostęp",
+      "reset2fa": "Zgubiony telefon: wyloguj i zresetuj 2FA",
+      "reset2faHint": "Przy następnym logowaniu pracownik ponownie włączy 2FA.",
+      "resendInvite": "Wyślij zaproszenie ponownie",
+      "revokeSessions": "Wyloguj ze wszystkich urządzeń",
+      "done": {
+        "invited": "Zaproszenie wysłane.",
+        "updated": "Zapisano zmiany.",
+        "deactivated": "Konto dezaktywowane, sesje zakończone.",
+        "reactivated": "Dostęp przywrócony.",
+        "reset2fa": "2FA zresetowane, sesje zakończone.",
+        "resent": "Zaproszenie wysłane ponownie.",
+        "revoked": "Wylogowano ze wszystkich urządzeń."
+      }
+    },
+    "roles": {
+      "customer": "Klient",
+      "employee": "Pracownik",
+      "admin": "Administrator"
+    },
+    "statuses": {
+      "invited": "Zaproszony",
+      "active": "Aktywny",
+      "deactivated": "Nieaktywny"
+    },
+    "capabilities": {
+      "customers_create": "Zakładanie klientów i aut",
+      "customers_vip": "Oznaczanie klientów VIP",
+      "costs_view": "Podgląd kosztów",
+      "costs_edit": "Wpisywanie i zmiana kosztów",
+      "sms_send": "Wysyłanie SMS do klienta",
+      "records_close": "Zamykanie wizyt (gotowe do odbioru)",
+      "records_edit_closed": "Edycja zamkniętych wizyt (z powodem)"
+    },
+    "settings": {
+      "title": "Ustawienia",
+      "lead": "Puste pola oznaczone „do uzupełnienia” to dane, których jeszcze nie znamy. Aplikacja działa bez nich, ale klient ich nie zobaczy.",
+      "saved": "Zapisano sekcję „{section}”.",
+      "invalid": "Popraw wartości: {fields}",
+      "weekdays": ["pon.", "wt.", "śr.", "czw.", "pt.", "sob.", "niedz."],
+      "linesHint": "Jedna pozycja w wierszu.",
+      "zl": "zł",
+      "percent": "%"
+    },
+    "catalog": {
+      "title": "Katalog czynności",
+      "lead": "Domyślne interwały to propozycja do potwierdzenia przez Bartka i Kubę. Edycja katalogu pojawi się w kolejnym etapie.",
+      "interval": "Interwał",
+      "months": "{n, plural, one {# miesiąc} few {# miesiące} many {# miesięcy} other {# miesiąca}}",
+      "km": "{km} km",
+      "noInterval": "brak domyślnego",
+      "season": "sezon {start} – {end}",
+      "torque": "klucz dynamometryczny (R5)",
+      "quickAdd": "szybkie dodawanie",
+      "categories": "Kategorie usług"
+    },
+    "templates": {
+      "title": "Szablony wiadomości",
+      "lead": "Treści w formie „Ty”, zgodnie z tonem marki. Edycja szablonów pojawi się w kolejnym etapie.",
+      "kindOperational": "serwisowa",
+      "kindMarketing": "marketingowa",
+      "smsParts": "{parts, plural, one {# część SMS} few {# części SMS} many {# części SMS} other {# części SMS}} · {chars} znaków"
+    },
+    "audit": {
+      "title": "Dziennik zmian",
+      "lead": "Ostatnie 200 zmian. Wpisów nie można edytować ani usuwać.",
+      "system": "System",
+      "empty": "Brak wpisów."
+    },
+    "outbox": {
+      "title": "Wysłane wiadomości",
+      "lead": "Tryb deweloperski: dostawcy SMS i e-mail są atrapami, nic nie wychodzi na zewnątrz.",
+      "empty": "Brak wiadomości."
+    }
+  },
+  "settingsFields": {
+    "business": {
+      "_title": "Dane firmy",
+      "name": "Nazwa handlowa",
+      "tagline": "Hasło",
+      "formerly": "Dawna nazwa",
+      "showFormerly": "Pokazuj „dawniej …” (okres przejściowy)",
+      "address_street": "Ulica i numer",
+      "address_postalCode": "Kod pocztowy",
+      "address_locality": "Miejscowość",
+      "address_municipality": "Gmina",
+      "address_country": "Kraj (kod ISO)",
+      "address_note": "Wskazówka dojazdu",
+      "email": "E-mail kontaktowy",
+      "phone": "Telefon kontaktowy",
+      "phone_hint": "Format międzynarodowy, np. +48 600 100 200.",
+      "website": "Strona www",
+      "openingHours_reception": "Godziny przyjęć",
+      "openingHours_pickup": "Godziny odbiorów",
+      "openingHours_phone": "Godziny kontaktu telefonicznego",
+      "legal_legalName": "Pełna nazwa prawna",
+      "legal_nip": "NIP",
+      "legal_regon": "REGON",
+      "legal_krsOrCeidg": "KRS lub CEIDG",
+      "googleReviewUrl": "Link do opinii Google"
+    },
+    "pricing": {
+      "_title": "Ceny i VAT",
+      "labourRateNetGrosze": "Stawka robocizny netto za godzinę",
+      "labourRateNetGrosze_hint": "Dotychczas 150 zł netto (cennik Kasoku Renovation). Nowa stawka niezatwierdzona.",
+      "defaultVatRate": "Domyślna stawka VAT"
+    },
+    "sms": {
+      "_title": "SMS",
+      "senderName": "Nazwa nadawcy",
+      "senderName_hint": "Np. „JKN Motors” — do potwierdzenia u dostawcy SMS.",
+      "pricePerPartGrosze": "Cena za część SMS",
+      "keepPolishLettersDefault": "Domyślnie zachowuj polskie znaki w SMS do jednej osoby"
+    },
+    "reminders": {
+      "_title": "Przypomnienia",
+      "firstNoticeDays": "Pierwsze przypomnienie: dni przed terminem",
+      "firstNoticeKm": "Pierwsze przypomnienie: km przed przebiegiem",
+      "secondNoticeDays": "Drugie przypomnienie: dni przed terminem",
+      "overdueDays": "Po terminie: dni po terminie",
+      "defaultKmPerYear": "Zakładany przebieg roczny (km), gdy brak danych",
+      "bundleWindowDays": "Łączenie pozycji w jednej wiadomości (dni)",
+      "vipCallWorkingDays": "VIP: dni robocze na telefon przed wiadomością automatyczną",
+      "snoozeDays": "„Przypomnij za miesiąc” (dni)",
+      "dailyRunAt": "Godzina codziennego przeliczenia"
+    },
+    "quietHours": {
+      "_title": "Ciche godziny",
+      "days": "Dni wysyłki",
+      "start": "Wysyłka od",
+      "end": "Wysyłka do",
+      "skipPublicHolidays": "Nie wysyłaj w polskie święta"
+    },
+    "caps": {
+      "_title": "Limity wysyłek",
+      "reminderMinDaysPerCustomer": "Przypomnienia: maks. 1 wiadomość na klienta co (dni)",
+      "marketingMinDays": "Marketing: przerwa między wiadomościami (dni)",
+      "marketingMaxPerMonth": "Marketing: maks. wiadomości w miesiącu",
+      "campaignDailyLimit": "Kampanie: maks. klientów dziennie",
+      "progressBundleMinutes": "Aktualizacje prac: łączenie powiadomień (minuty)"
+    },
+    "checklists": {
+      "_title": "Listy kontrolne",
+      "intake": "Zabezpieczenie auta przy przyjęciu (R7)",
+      "quality": "Kontrola jakości (R4)"
+    },
+    "notifications": {
+      "_title": "Powiadomienia o statusie",
+      "notifyStatuses": "Statusy, o których informujemy klienta"
+    },
+    "display": {
+      "_title": "Wyświetlanie",
+      "showVipLabelToCustomer": "Pokazuj klientowi oznaczenie VIP"
+    },
+    "links": {
+      "_title": "Ważność linków",
+      "activationDays": "Link aktywacyjny (dni)",
+      "readOnlyLinkDays": "Link do podglądu bez logowania (dni)",
+      "serviceBookShareDays": "Udostępniona książka serwisowa (dni)"
+    },
+    "auth": {
+      "_title": "Logowanie",
+      "codeMinutes": "Ważność kodu i linku logowania (minuty)",
+      "codeAttempts": "Liczba prób wpisania kodu",
+      "customerSessionDays": "Sesja klienta (dni)",
+      "staffSessionDays": "Sesja pracownika (dni)",
+      "stepUpMinutes": "Ponowne 2FA przy operacjach wrażliwych — ważne (minuty)"
+    },
+    "media": {
+      "_title": "Zdjęcia i wideo",
+      "signedUrlMinutes": "Ważność adresów plików (minuty)",
+      "maxVideoMinutes": "Maks. długość wideo (minuty)",
+      "maxVideoMb": "Maks. rozmiar wideo (MB)"
+    },
+    "retention": {
+      "_title": "Przechowywanie danych",
+      "mediaMonthsAfterClose": "Zdjęcia i wideo: miesiące po zamknięciu wizyty",
+      "recordsAnonymiseYears": "Anonimizacja wpisów: lata od ostatniej wizyty"
+    },
+    "legal": {
+      "_title": "Teksty prawne",
+      "policyVersion": "Wersja polityki prywatności",
+      "policyVersion_hint": "Zapisywana przy każdej zgodzie.",
+      "privacyNoticePl": "Klauzula informacyjna",
+      "privacyNoticePl_hint": "Tekst od prawnika lub IOD. Pokazywany przy aktywacji konta i w Koncie."
+    },
+    "seasons": {
+      "_title": "Sezony",
+      "antiCorrosionCheck_start": "Kontrola antykorozji: od (MM-DD)",
+      "antiCorrosionCheck_end": "Kontrola antykorozji: do (MM-DD)",
+      "underbodyWash_start": "Mycie podwozia po zimie: od (MM-DD)",
+      "underbodyWash_end": "Mycie podwozia po zimie: do (MM-DD)",
+      "trackSeason_start": "Kontrola przed sezonem torowym: od (MM-DD)",
+      "trackSeason_end": "Kontrola przed sezonem torowym: do (MM-DD)"
+    }
+  },
+  "statuses": {
+    "requested": "Zapytanie wysłane",
+    "scheduled": "Termin potwierdzony",
+    "checked_in": "Auto przyjęte",
+    "diagnosing": "Diagnoza w toku",
+    "quote_pending": "Wycena czeka na Twoją decyzję",
+    "waiting_parts": "Czekamy na części",
+    "in_progress": "Naprawa w toku",
+    "quality_check": "Kontrola jakości",
+    "ready": "Gotowe do odbioru",
+    "delivered": "Wydane",
+    "on_hold": "Wstrzymane",
+    "cancelled": "Anulowane"
+  },
+  "errors": {
+    "forbidden": "Nie masz uprawnień do tej operacji.",
+    "not_found": "Nie znaleziono.",
+    "validation": "Popraw zaznaczone pola.",
+    "duplicate_phone": "Ten numer telefonu jest już w systemie.",
+    "duplicate_email": "Ten adres e-mail jest już w systemie.",
+    "last_admin": "To ostatni aktywny administrator — nie można go dezaktywować ani odebrać mu roli.",
+    "step_up_required": "Potwierdź tę operację kodem 2FA.",
+    "invalid_state": "Tej operacji nie można teraz wykonać.",
+    "rate_limited": "Za dużo prób. Spróbuj ponownie za kilka minut.",
+    "required": "To pole jest wymagane.",
+    "invalid_phone": "Wpisz poprawny numer telefonu.",
+    "invalid_email": "Wpisz poprawny adres e-mail.",
+    "invalid_nip": "Nieprawidłowy NIP."
+  }
+}

@@ -1,0 +1,138 @@
+{
+  "_note": "Katalog usług z witryny. Słownik do wyboru w formularzu rezerwacji. Ceny celowo puste.",
+  "categories": [
+    {
+      "id": "mechanika",
+      "name": "Mechanika",
+      "items": [
+        {
+          "id": "remont-silnika",
+          "name": "Remonty silników",
+          "desc": "Diagnoza, demontaż, regeneracja i złożenie z dokumentacją etapów."
+        },
+        {
+          "id": "rozrzad",
+          "name": "Rozrządy",
+          "desc": "Wymiana pasków i łańcuchów rozrządu z elementami współpracującymi."
+        },
+        {
+          "id": "sprzeglo",
+          "name": "Sprzęgła",
+          "desc": "Wymiana sprzęgieł i kół dwumasowych, także w autach o dużej mocy."
+        },
+        {
+          "id": "zawieszenie",
+          "name": "Zawieszenie",
+          "desc": "Amortyzatory, wahacze, tuleje i układ kierowniczy."
+        },
+        {
+          "id": "hamulce",
+          "name": "Hamulce",
+          "desc": "Tarcze, klocki, zaciski i przewody hamulcowe."
+        },
+        {
+          "id": "wydech",
+          "name": "Układy wydechowe",
+          "desc": "Naprawy i wymiany elementów układu wydechowego."
+        },
+        {
+          "id": "skrzynie",
+          "name": "Skrzynie biegów",
+          "desc": "Naprawy i obsługa skrzyń manualnych i automatycznych."
+        },
+        {
+          "id": "przeglad-oleje",
+          "name": "Przeglądy i oleje",
+          "desc": "Przeglądy okresowe i wymiana płynów wg zaleceń producenta."
+        },
+        {
+          "id": "diagnostyka",
+          "name": "Diagnostyka komputerowa",
+          "desc": "Diagnostyka komputerowa i ustalenie przyczyny usterki."
+        },
+        {
+          "id": "powypadkowe",
+          "name": "Naprawy powypadkowe",
+          "desc": "Demontaż, ocena zakresu szkody, naprawa mechaniki i blacharki w jednej hali."
+        }
+      ]
+    },
+    {
+      "id": "renowacje",
+      "name": "Renowacje i antykorozja",
+      "items": [
+        {
+          "id": "zabezpieczenie-podwozia",
+          "name": "Zabezpieczenie antykorozyjne podwozia",
+          "desc": "Mycie, oczyszczanie, powłoki antykorozyjne."
+        },
+        {
+          "id": "profile-zamkniete",
+          "name": "Konserwacja profili zamkniętych",
+          "desc": "Zabezpieczenie progów, podłużnic i innych profili od środka."
+        },
+        {
+          "id": "renowacja-blacharka",
+          "name": "Renowacja podwozia z naprawami blacharskimi",
+          "desc": "Wycięcie przegniłych fragmentów, nowe łaty, zabezpieczenie."
+        },
+        {
+          "id": "pelna-renowacja",
+          "name": "Pełna renowacja auta",
+          "desc": "Rozbiórka, regeneracja, zabezpieczenie i montaż z dokumentacją foto/wideo."
+        }
+      ]
+    },
+    {
+      "id": "modyfikacje",
+      "name": "Modyfikacje i auta projektowe",
+      "items": [
+        {
+          "id": "zawieszenia-gwint",
+          "name": "Zawieszenia",
+          "desc": "Gwintowane zawieszenia, tuleje, stabilizatory."
+        },
+        {
+          "id": "silnik-osiagi",
+          "name": "Silnik i osiągi",
+          "desc": "Modyfikacje silnika, dolot, wydech, chłodzenie."
+        },
+        {
+          "id": "tor",
+          "name": "Przygotowanie na tor",
+          "desc": "Hamulce, bezpieczeństwo i niezawodność pod jazdę torową."
+        },
+        {
+          "id": "auta-projektowe",
+          "name": "Auta projektowe",
+          "desc": "Rozbiórka, budowa i składanie projektów od podstaw."
+        }
+      ]
+    },
+    {
+      "id": "usa",
+      "name": "Auta z USA",
+      "items": [
+        {
+          "id": "przeglad-po-imporcie",
+          "name": "Przegląd po imporcie",
+          "desc": "Podwozie, płyny, hamulce, zawieszenie; lista rzeczy do zrobienia z priorytetami."
+        },
+        {
+          "id": "naprawy-po-imporcie",
+          "name": "Naprawy po imporcie",
+          "desc": "Mechanika i blacharka na miejscu."
+        },
+        {
+          "id": "do-rejestracji",
+          "name": "Przygotowanie do rejestracji",
+          "desc": "Przygotowanie auta do badania technicznego i rejestracji w Polsce."
+        }
+      ]
+    }
+  ],
+  "other": [
+    "Blacharnia (wydzielone stanowisko)",
+    "Inne / nie wiem (pole opisowe)"
+  ]
+}

@@ -1,0 +1,160 @@
+@import "tailwindcss";
+
+/*
+ * JKN Motors design tokens — source of truth: docs/spec/brand/brand-tokens.json.
+ * Dark theme by default; light theme optional (documents, customer preference).
+ * Red is an accent (primary buttons, speed lines, active states), never a
+ * screen background.
+ */
+:root {
+  --bg: #0a0a0b;
+  --bg2: #111113;
+  --bg3: #18181b;
+  --ink: #f3f3f1;
+  --muted: #a6a6ab;
+  --line: #2a2a2e;
+  --red: #c8102e;
+  --red2: #e3173a;
+  --on-red: #ffffff;
+  --success: #2e9e5b;
+  --warning: #e0a100;
+  --danger: #e3173a;
+  --info: #3a86ff;
+  color-scheme: dark;
+}
+
+:root[data-theme="light"] {
+  --bg: #ffffff;
+  --bg2: #f6f6f4;
+  --bg3: #ececea;
+  --ink: #111111;
+  --muted: #555555;
+  --line: #d9d9dc;
+  --red: #c8102e;
+  /* #E3173A is for dark backgrounds only; on light use the base red. */
+  --red2: #c8102e;
+  --danger: #c8102e;
+  color-scheme: light;
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-bg2: var(--bg2);
+  --color-bg3: var(--bg3);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-line: var(--line);
+  --color-red: var(--red);
+  --color-red2: var(--red2);
+  --color-on-red: var(--on-red);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-danger: var(--danger);
+  --color-info: var(--info);
+  --color-brand-black: #111111;
+
+  --font-sans: var(--font-archivo), "Helvetica Neue", Arial, sans-serif;
+
+  --radius-card: 10px;
+  --radius-media: 6px;
+
+  --spacing-touch: 48px;
+}
+
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+    background: var(--bg);
+  }
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font-family: var(--font-sans);
+    font-size: 17px;
+    line-height: 1.6;
+    font-weight: 400;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+  :focus-visible {
+    outline: 2px solid var(--red2);
+    outline-offset: 2px;
+  }
+  ::selection {
+    background: var(--red);
+    color: var(--on-red);
+  }
+}
+
+/* Screen titles and key numbers: 900, italic, width 125, uppercase. */
+@utility display {
+  font-weight: 900;
+  font-style: italic;
+  font-stretch: 125%;
+  letter-spacing: -0.02em;
+  line-height: 0.92;
+  text-transform: uppercase;
+}
+
+@utility heading {
+  font-weight: 800;
+  font-style: italic;
+  font-stretch: 112%;
+  line-height: 1.15;
+}
+
+/* Field labels: 12px, 700, uppercase, 0.08em. */
+@utility label {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+@utility eyebrow {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.32em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+@utility skew-band {
+  transform: skewX(-14deg);
+}
+
+/* Speed lines as a loading indicator. */
+@keyframes jkn-speed {
+  0% {
+    transform: translateX(40%);
+    opacity: 0;
+  }
+  40% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(-40%);
+    opacity: 0;
+  }
+}
+
+/* Red-and-black curtain, played once between sign-in and the first screen. */
+@keyframes jkn-curtain {
+  0% {
+    transform: translateX(0) skewX(-14deg);
+  }
+  100% {
+    transform: translateX(-160%) skewX(-14deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

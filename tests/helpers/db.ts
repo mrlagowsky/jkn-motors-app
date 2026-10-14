@@ -1,0 +1,121 @@
+import { desc, eq, sql } from "drizzle-orm";
+import { generate } from "otplib";
+import { hashPassword } from "@/server/auth/password";
+import { newTotpSecret } from "@/server/auth/totp";
+import { decryptSecret } from "@/server/auth/crypto";
+import type { Actor } from "@/server/authz/actor";
+import { db } from "@/server/db/client";
+import { customerProfiles, outboundMessages, users } from "@/server/db/schema";
+import type { SessionUser } from "@/server/auth/sessions";
+
+/** Wipe all app data (TRUNCATE skips the append-only row triggers by design). */
+export async function resetDb() {
+  await db.execute(sql`
+    TRUNCATE users, customer_profiles, consents, auth_tokens, sessions, rate_limit_hits,
+      settings, message_templates, outbound_messages, audit_log, service_actions, service_categories
+    RESTART IDENTITY CASCADE
+  `);
+  await db.execute(sql`DELETE FROM pgboss.job`);
+}
+
+export const TEST_PASSWORD = "correct horse battery staple";
+
+let passwordHash: string | undefined;
+
+export async function createStaff(opts: {
+  email: string;
+  role?: "employee" | "admin";
+  capabilities?: string[];
+  firstName?: string;
+  withTotp?: boolean;
+}) {
+  passwordHash ??= await hashPassword(TEST_PASSWORD);
+  const totp = opts.withTotp === false ? null : newTotpSecret();
+  const [u] = await db
+    .insert(users)
+    .values({
+      role: opts.role ?? "employee",
+      status: "active",
+      firstName: opts.firstName ?? "Test",
+      lastName: "Pracownik",
+      email: opts.email,
+      capabilities: opts.capabilities ?? [],
+      passwordHash,
+      totpSecretEnc: totp?.sealed ?? null,
+      totpEnabledAt: totp ? new Date() : null,
+    })
+    .returning();
+  return u;
+}
+
+export async function createCustomerRow(opts: { phone: string; email?: string | null; firstName?: string; activated?: boolean }) {
+  const [u] = await db
+    .insert(users)
+    .values({
+      role: "customer",
+      status: opts.activated === false ? "invited" : "active",
+      firstName: opts.firstName ?? "Klient",
+      lastName: "Testowy",
+      phone: opts.phone,
+      email: opts.email ?? null,
+    })
+    .returning();
+  await db.insert(customerProfiles).values({
+    userId: u.id,
+    inviteStatus: opts.activated === false ? "sent" : "activated",
+    activatedAt: opts.activated === false ? null : new Date(),
+  });
+  return u;
+}
+
+export async function totpFor(userId: string, at?: Date) {
+  const [u] = await db.select().from(users).where(eq(users.id, userId));
+  return generate({ secret: decryptSecret(u.totpSecretEnc!), ...(at ? { epoch: Math.floor(at.getTime() / 1000) } : {}) });
+}
+
+export function actorFor(user: typeof users.$inferSelect, opts: { mfaAt?: Date | null } = {}): Actor {
+  const sessionUser: SessionUser = {
+    id: user.id,
+    role: user.role,
+    status: user.status,
+    firstName: user.firstName,
+    lastName: user.lastName,
+    email: user.email,
+    phone: user.phone,
+    photoUrl: user.photoUrl,
+    capabilities: user.capabilities,
+  };
+  return { user: sessionUser, sessionId: "00000000-0000-0000-0000-000000000000", mfaAt: opts.mfaAt === undefined ? new Date() : opts.mfaAt, ip: "127.0.0.1", userAgent: "vitest" };
+}
+
+/** The latest message sent to an address (fake providers keep the body in the DB). */
+export async function lastMessageTo(to: string) {
+  const [m] = await db
+    .select()
+    .from(outboundMessages)
+    .where(eq(outboundMessages.to, to))
+    .orderBy(desc(outboundMessages.createdAt))
+    .limit(1);
+  return m;
+}
+
+export function codeIn(body: string) {
+  return body.match(/\b(\d{6})\b/)?.[1] ?? null;
+}
+
+export function linkIn(body: string) {
+  return body.match(/(https?:\/\/\S+)/)?.[1] ?? null;
+}
+
+export const META = { ip: "127.0.0.1", userAgent: "vitest" };
+
+/** Drizzle wraps driver errors; the PostgreSQL message is on `cause`. */
+export async function dbErrorOf(promise: PromiseLike<unknown>): Promise<string> {
+  try {
+    await promise;
+  } catch (err) {
+    const e = err as Error & { cause?: Error };
+    return e.cause?.message ?? e.message;
+  }
+  throw new Error("Expected the query to fail");
+}

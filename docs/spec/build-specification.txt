@@ -1,0 +1,1929 @@
+﻿
+
+===== Page 1 =====
+
+JKN Motors Service App — Build
+Specification
+
+ Oct 14, 2026 · @Kacper
+1. Purpose and how to use this spec
+Build a mobile-first web app (installable PWA) that keeps a digital service book for every
+car JKN Motors works on, turns that history into timely reminders, and keeps customers
+informed with progress photos, SMS and campaigns. It has three roles: customer,
+employee and admin.
+The app exists to make the premium promise visible: the customer always knows what
+was done, what it cost, what comes next and when. Staff should be able to do all of this
+from their own phones in the hall.
+How to read this document
+This spec is written for an AI builder. It uses the same tags as the business package ( jkn-
+motors-specyfikacja-dla-agenta-AI.zip ):
+[FAKT] settled; rely on it.
+[PROPOZYCJA] a default proposed here; build it, keep it configurable, list it in the
+assumptions summary.
+[BRAK] unknown; never invent it. Use a setting or environment variable and add it to
+the open questions.
+Untagged requirements are firm requirements from the owner's brief.
+What wins when sources disagree
+
+Topic Source of truth
+Company facts, address, team, services
+catalogue
+Package SPEC.md §2 and §4, data/*.json
+
+Brand: colours, typography, logo rules,
+motion, tone of voice
+Package SPEC.md §3, brand/
+
+Workshop rules R1–R8 Package SPEC.md §5.2, applied as described
+in section 4 here
+
+JKN Motors Service App — Build Speciﬁcation
+
+Page 1 of 39
+
+===== Page 2 =====
+
+Premium-feel principles (apply to every screen and message)
+1. Personal. Every update shows the employee's first name and photo. Messages are
+signed "Zespół JKN Motors".
+2. Proactive. Reminders arrive before something is due, never after it has failed.
+3. Transparent. "Widzisz to, co my": costs, photos, replaced parts and the reason behind
+every recommendation.
+4. Restrained. Few, relevant messages. Quiet hours, frequency caps, no "super promocja"
+language.
+5. Polished. Dark theme, Archivo, branded emails and PDFs, fast on LTE.
+6. Zero effort for the customer. Reminders and updates reach them by SMS or email
+even if they never open the app.
+Success measures [PROPOZYCJA]
+
+Out of scope for this build
+Online payments, invoicing and accounting integration, parts ordering, native App Store /
+Google Play apps. A full slot-booking calendar comes in phase 2; phase 1 has a simple
+appointment request (section 8).
+
+Topic Source of truth
+Roles, functional scope, screens, phasing This document (replaces package §6.1, §7,
+§10 and §13)
+Security, privacy, non-functional
+requirements
+Both; the stricter requirement wins
+
+Goal Measure
+Records are complete ≥ 90% of visits closed in the app within 24 h of
+handover
+Customers use the app ≥ 60% of invited customers activate within 30 days
+Reminders bring cars back ≥ 30% of due reminders lead to an appointment
+request within 30 days
+Messages stay welcome Marketing opt-out rate < 2% per campaign
+
+JKN Motors Service App — Build Speciﬁcation
+
+Page 2 of 39
+
+===== Page 3 =====
+
+2. Roles and permissions
+The app has exactly three roles: customer , employee , admin . The package proposed six
+roles; instead, admins switch per-employee capabilities on or off, so the owner can (for
+example) hide costs from assistants without new roles. An admin can do everything an
+employee can, plus the admin tools.
+Initial accounts [FAKT team, PROPOZYCJA mapping]
+
+Employee capabilities (admin sets per employee) [PROPOZYCJA defaults]
+
+Person (from
+data/team.json )
+Role Capabilities
+
+Kuba, owner admin all
+Bartek, workshop
+manager
+employee (or second admin,
+see open questions)
+all
+
+Krzysztof, mechanic employee default set
+Mechanic assistants ×2 employee default set, costs hidden
+[PROPOZYCJA]
+Video operator employee default set, costs hidden
+[PROPOZYCJA]
+Service advisor (planned
+hire)
+employee all
+
+Capability key What it allows Default
+customers.create Create customer accounts and vehicles On
+customers.vip Mark or unmark a customer as VIP On
+costs.view See costs on records and totals On
+costs.edit Enter and change costs On
+sms.send Send a custom SMS to one customer On
+records.close Mark a visit ready for pickup and close it On
+records.edit_closed Edit a visit after it was closed (reason required,
+logged)
+Off
+
+JKN Motors Service App — Build Speciﬁcation
+
+Page 3 of 39
+
+===== Page 4 =====
+
+Permissions matrix
+
+Action Customer Employee Admin
+Sign in Passwordless:
+email link or SMS
+code
+Password + 2FA (TOTP)
+or passkey
+Password +
+2FA (TOTP) or
+passkey
+View vehicles, service
+history, reminders,
+recommendations
+Own vehicles only All All
+
+Look up customers and
+vehicles
+No Yes Yes
+
+Create customer
+account and add
+vehicles
+No customers.create Yes
+
+Edit customer and
+vehicle details
+Own contact
+details and mileage
+Yes Yes
+
+Mark VIP No customers.vip Yes
+Create and update
+visits and service items
+No Yes Yes
+
+Upload photos and
+videos, post progress
+updates
+Photos on an
+appointment
+request (phase 2)
+Yes Yes
+
+See costs Own visits costs.view Yes
+Set next-due dates and
+reminders
+No Yes Yes
+
+Send a custom SMS to
+one customer
+No sms.send Yes
+
+Create, schedule and
+send campaigns and
+events
+No No Yes
+
+Manage service actions,
+intervals, message
+templates, settings
+No No Yes
+
+Add, deactivate and
+edit employees
+No No Yes
+
+JKN Motors Service App — Build Speciﬁcation
+
+Page 4 of 39
+
+===== Page 5 =====
+
+Rules the code must enforce
+Every customer-facing query is scoped by customer_id on the server. Hiding things in
+the UI is not enough.
+"Removing" an employee deactivates the account: sessions are revoked at once, and
+their name stays on records they wrote. Hard deletion of staff who authored records is
+not allowed.
+The last active admin cannot be deactivated or demoted.
+Sensitive admin actions ask for 2FA again: sending a campaign, deleting or anonymising
+a customer, changing an employee's role.
+Consent toggles can only be switched by the customer, on their own device or on the
+employee's phone handed to them (section 3).
+3. Customers and vehicles
+Staff create the customer and their first car at the counter, on their own phone, in under 3
+minutes [PROPOZYCJA target]. The customer then gets an activation email and never
+needs a password.
+New customer flow (employee phone)
+1. Search first. The "New customer" button opens search. A match on phone, email or
+VIN shows "This customer may already exist" with an "Open" button.
+2. Customer details. First and last name; phone (required, stored as E.164, default prefix
++48); email (needed for the invite; if missing, the invite goes by SMS); type: private or
+company (company adds company name and NIP, checksum validated); preferred
+contact channel; staff-only notes; VIP toggle with an optional note (e.g. "prefers a
+phone call").
+3. Vehicle. VIN, make, model, version, model year, colour, registration plate, current
+mileage, origin (EU / USA / other), optional engine and fuel, optional technical
+inspection valid-until date, and a photo of the car (see vehicle fields below).
+
+Action Customer Employee Admin
+Grant or withdraw
+marketing and media
+consent
+Own consents only No (can show the
+consent screen to the
+customer)
+No (same)
+
+Export or delete a
+customer's data, view
+audit log and reports
+Request own
+export or deletion
+No Yes
+
+JKN Motors Service App — Build Speciﬁcation
+
+Page 5 of 39
+
+===== Page 6 =====
+
+4. Consents, by the customer. A "Hand the phone to the customer" screen shows a short
+privacy notice and four toggles, all off by default: service reminders, marketing SMS,
+marketing email, and use of photos of my car in JKN marketing (rule R8). The customer
+taps "Potwierdzam". The record stores time, policy version, method
+in_person_staff_device and the witnessing employee. The customer may skip; the
+toggles then appear at activation.
+5. Save. The invite goes out automatically. The confirmation screen says where it went
+and offers "Start a visit for this car".
+Vehicle fields
+
+Field Rule
+VIN 17 characters, letters I, O and Q rejected. Check
+digit (position 9) verified for North American VINs;
+mismatch warns, does not block. Unique in the
+system.
+Scan VIN Camera button reads the VIN barcode (common on
+US cars) with a JS barcode library; text recognition
+is phase 2.
+Decode VIN Pre-fills make, model, year and engine from the
+NHTSA vPIC API (free; best for US imports). Staff
+confirm before saving.
+Make, model, version, model year Required: make, model. Make and model offer
+suggestions from earlier entries.
+Colour Free text (e.g. "Rosso Corsa") plus an optional
+colour swatch for the UI.
+Registration plate Normalised for search (spaces and dashes
+ignored). Treated as personal data.
+Mileage Stored in km. For USA origin, staff may type miles;
+the app stores the original value and unit and
+converts. Every reading is kept with date and
+source.
+Technical inspection valid until Optional date; drives the inspection reminder
+(section 5).
+Photo Taken with the phone camera; becomes the cover
+photo (cropped 16:9). More photos go in the vehicle
+gallery.
+
+JKN Motors Service App — Build Speciﬁcation
+
+Page 6 of 39
+
+===== Page 7 =====
+
+A customer can have many cars; company customers (e.g. US importers) may have
+dozens. If a VIN already exists under another customer, phase 1 blocks the save with "This
+VIN is already registered, ask an admin". Phase 2 adds an ownership-transfer flow.
+Invitation and customer access
+Invite email (branded, Polish): subject "Twoje konto JKN Motors jest gotowe". It greets
+the customer by first name, names the car, says what they will find (history, photos,
+reminders) and has one button: "Aktywuj konto".
+Activation link: single use, valid 7 days [PROPOZYCJA]. It confirms name and
+consents, then shows an "Add to home screen" guide for iOS or Android and asks to
+enable notifications.
+No customer passwords. Later sign-ins: email or phone, then a magic link or 6-digit
+code (valid 10 minutes, 5 attempts). Device session lasts 90 days [PROPOZYCJA].
+Invite status on the customer card: not sent, sent, opened, activated, bounced.
+"Resend invite" button. A bounce creates a task to fix the email.
+No app needed. Customers who never activate still get reminders and updates by SMS
+or email (with consent). Each link opens a secure, time-limited page for that item and
+offers activation.
+Lookup (employee)
+One search field on the employee home screen. It searches as you type across name,
+phone in any format, email, plate, full VIN or its last 6 characters, make and model.
+Polish diacritics are ignored ("lukasz" finds "Łukasz").
+Each result shows the name, VIP badge, phone and one chip per car ("Porsche 911 · WX
+12345"). Tapping a chip opens that car; tapping the name opens the customer card.
+Customer card: call, SMS and email buttons; VIP status; consent summary; invite
+status; cars (an active visit is badged); communication log; notes; "Add vehicle".
+Vehicle page (the main working screen): cover photo and key data; an active-visit
+banner; buttons "New visit", "Add update", "Add reminder"; tabs History, Reminders,
+Recommendations, Photos, Details.
+Recent: the last 10 customers and cars this employee opened.
+
+Field Rule
+Status Active or archived (sold or scrapped). Archived
+cars keep their history.
+
+JKN Motors Service App — Build Speciﬁcation
+
+Page 7 of 39
+
+===== Page 8 =====
+
+4. Service records
+A visit is one stay of one car in the workshop (the package calls it zlecenie ). It holds
+service items, costs, mileage, photos and videos, progress updates and a status the
+customer can follow. The car's service history is the list of its closed visits.
+Visit statuses
+Reuse data/order-statuses.json with its Polish labels. Phase 1 flow: checked_in →
+diagnosing → in_progress ( ⇄ waiting_parts , on_hold ) → quality_check → ready
+→ delivered , plus cancelled . The statuses requested , scheduled and
+quote_pending switch on with booking and online quotes in phase 2.
+Every status change stores who, when and an optional comment. Admin settings decide
+which changes notify the customer [PROPOZYCJA default: checked_in ,
+waiting_parts , ready ].
+Check-in
+Visit number generated as JKN-2026-0001 , sequential per year [PROPOZYCJA].
+Mileage in (required) and the customer's request in their words (the phone keyboard's
+dictation works here).
+Intake photos of the car's condition: optional, internal by default.
+Protection checklist (R7): seat covers, steering-wheel film, gloves. All three are
+required before leaving checked_in .
+Assigned employees and an estimated ready date shown to the customer.
+Scope approved by customer (R1): method (in person, phone, SMS, app) and time.
+Required before in_progress .
+Service items (what was replaced, fixed or done)
+
+Field Rule
+Service action Picked from the catalogue (section 9) or typed
+free. The catalogue pre-fills name, category and
+next-due interval.
+Kind Wymieniono (replaced), Naprawiono (repaired),
+Sprawdzono (inspected), Wyregulowano
+(adjusted), Wyczyszczono / zabezpieczono
+(cleaned or protected), Inne (other).
+
+JKN Motors Service App — Build Speciﬁcation
+
+Page 8 of 39
+
+===== Page 9 =====
+
+The customer sees gross amounts per item and per visit. Company customers also see
+net and VAT. Item entry should take about 30 seconds: "quick add" chips list the 8 most-
+used actions, and an item can be duplicated.
+Recommendations (found, not yet done)
+What the team noticed but did not fix is part of the premium promise. Each
+recommendation has a title, the reason, a severity (Pilne / Wkrótce / Do obserwacji), a
+suggested date or mileage, optional photo or video and an optional cost range (visible only
+with costs.view ).
+Customers see recommendations on the car page with "Umów wizytę" and "Mam
+pytanie" buttons. Status runs open → scheduled → done (set automatically when a later
+item is linked to it) or declined (with a reason). Open recommendations also feed
+reminders.
+
+Field Rule
+Component and description E.g. "Klocki hamulcowe, oś przednia" plus what and
+why, in plain words.
+Parts Zero or more: name, brand, part number, quantity.
+Costs Parts net and labour net (hours × configurable rate,
+or an amount), VAT rate per line (default 23%,
+configurable), gross computed. No prices are hard-
+coded.
+Performed by, date Defaults to the current employee and today.
+Torque confirmed (R5) Required checkbox when the action's category is
+wheels, suspension or brakes (catalogue flag
+requires_torque ).
+Extra-work approval (R2) Items added after scope approval need their own
+approval: method and time.
+Next due Date and/or mileage, pre-filled from the catalogue
+interval, editable or clearable. Creates or updates a
+reminder (section 5).
+Media Photos and videos attached to this item.
+Visible to customer Default on. Off keeps an item internal.
+
+JKN Motors Service App — Build Speciﬁcation
+
+Page 9 of 39
+
+===== Page 10 =====
+
+Photos, videos and progress updates
+Upload from camera or gallery, several at once, with captions and a stage tag: przyjęcie,
+diagnoza, w trakcie, wymienione części, gotowe. Media can be linked to an item.
+Video: up to 5 minutes and 2 GB per file [PROPOZYCJA]. Uploads are resumable (tus
+protocol), continue in the background and retry from an offline queue when signal
+returns. The server transcodes to HLS plus an MP4 fallback and a thumbnail.
+Photos: resized to WebP/AVIF, longest edge 2560 px, EXIF location removed.
+Visibility per file: "visible to customer" (default on, off for intake photos) and "OK for
+JKN marketing". The second can only be set if the customer gave media consent, and
+plates must be blurred first (R8).
+Progress update = a short text plus media, posted on the visit timeline as "Krzysztof ·
+14:20 · 6 zdjęć". The poster chooses notification: none, push + email, or SMS. Updates
+posted within 30 minutes are bundled into one notification [PROPOZYCJA].
+Long projects (renovations, project cars) can tag updates with stages; renovations use
+the 6 steps from package §4.
+Diagnosis video (R3): diagnosing closes with a video report or a written reason why
+there is none.
+Quality check and handover
+ready requires a quality check (R4) by a different employee than the ones who
+performed the items: an admin-configured checklist plus the checker's name. An
+admin can override with a logged reason.
+Handover ( delivered ): mileage out, "replaced parts shown to the customer"
+checkbox with optional photo (R6), a summary note for the customer, final totals.
+On close the customer gets a thank-you message linking to the visit summary. The visit
+then locks; edits need records.edit_closed , a reason, and are kept in the audit log
+with before and after values.
+Past records (backfill)
+Staff can add a visit dated in the past, from paper cards or another workshop. Visits from
+elsewhere are flagged "Serwis poza JKN Motors" with the workshop's name, so the digital
+service book is complete but honest.
+5. Reminders and service intervals
+Every reminder belongs to one car and falls due on a date, a mileage, or whichever comes
+first. A daily job decides who gets notified and when; VIP customers get a personal call
+before any automatic message [PROPOZYCJA].
+
+JKN Motors Service App — Build Speciﬁcation
+
+Page 10 of 39
+
+===== Page 11 =====
+
+Where reminders come from
+
+Default intervals for the catalogue [PROPOZYCJA, to confirm with Bartek and
+Kuba]
+These seed the service-action catalogue. Admins edit them; employees can override them
+on any item.
+
+Source Created when Due rule
+Service item "next
+due"
+The item is saved Date and/or mileage set on the
+item
+Recommendation The recommendation is saved Its suggested date or mileage
+Technical inspection The car's "inspection valid until"
+date is entered or updated
+That date. JKN prepares the
+car; the inspection itself
+happens at a vehicle
+inspection station (SKP), and
+messages say so.
+Seasonal action An item uses a seasonal catalogue
+action (e.g. underbody wash after
+winter)
+Next start of the season
+window; repeats yearly until
+dismissed
+Manual An employee adds one (title, date
+and/or mileage, note)
+As entered
+
+Service action Default interval Note
+Olej silnikowy i filtr 12 months or 15,000 km Performance cars may need
+shorter
+Kontrola hamulców (klocki,
+tarcze)
+12 months or 15,000 km
+
+Płyn hamulcowy 24 months
+Filtr kabinowy 12 months
+Filtr powietrza 24 months or 30,000 km
+Rozrząd (pasek / łańcuch) No default Employee must enter km and/or
+years from the manufacturer's
+schedule
+
+JKN Motors Service App — Build Speciﬁcation
+
+Page 11 of 39
+
+===== Page 12 =====
+
+Mileage-based due dates
+With 2 or more mileage readings, the app computes average km per day over the last 12
+months and projects when the car reaches the due mileage.
+With a single reading it assumes 15,000 km per year [PROPOZYCJA] until more data
+arrives.
+The reminder uses the earlier of the date-based and projected mileage-based due
+dates.
+Mileage-based reminder messages include a link "Podaj aktualny przebieg" so the
+customer can correct the projection in two taps.
+Reminder states
+upcoming → due_soon (inside the first notice window) → due → overdue → closed as
+done (linked to an item in a later visit), booked , or dismissed (with reason). Customers
+can snooze for 1 month ("Przypomnij za miesiąc").
+Notification schedule [PROPOZYCJA, admin-configurable]
+
+Service action Default interval Note
+Płyn chłodniczy, świece, olej
+w skrzyni
+No default Per manufacturer
+
+Kontrola zabezpieczenia
+antykorozyjnego
+12 months, seasonal
+window 1 Sept – 31 Oct
+Pre-winter check
+
+Mycie podwozia po zimie Seasonal window 15 Mar
+– 30 Apr, yearly
+Suggested after anticorrosion
+work
+Kontrola przed sezonem
+torowym
+Seasonal window 1–31
+Mar, yearly
+Only for modification / track
+customers
+Badanie techniczne From the car's date Reminder only
+
+Step When Default channels
+First notice 30 days before due (or 1,000 km before projected
+mileage)
+SMS + email
+
+Second notice 7 days before due Push + email
+Overdue 14 days after due SMS
+
+JKN Motors Service App — Build Speciﬁcation
+
+Page 12 of 39
+
+===== Page 13 =====
+
+After the overdue step the app stops messaging; the item stays visible in the app and on
+the staff call list.
+Bundling: all reminders for one car falling due within the same 30 days go in one
+message ("2 pozycje do sprawdzenia").
+Cap: at most 1 reminder message per customer per 7 days, across all their cars.
+Quiet hours: sends only Monday–Saturday 9:00–19:00 Europe/Warsaw, never on Polish
+public holidays. Messages queued outside the window go at the next allowed time.
+Consent: automatic messages need the service_reminders consent. Without it, the
+reminder shows in the app and on the staff call list only.
+VIP personal touch [PROPOZYCJA]
+For VIP customers, a reminder reaching its first notice goes to the staff call list first,
+assigned to the VIP's contact person. Staff call and log the outcome: booked, call back,
+declined, no answer. If nobody logs an outcome within 3 working days, the automatic
+message goes out.
+Staff call list ("Do kontaktu")
+Due and overdue reminders plus open "Pilne" recommendations, VIPs first, then by due
+date. Actions per row: call, SMS with a pre-filled template, mark booked, snooze, dismiss
+with reason. Each row shows the customer's consents.
+Reminder engine (background job)
+1. Runs daily at 08:00 Europe/Warsaw, and again for one car whenever its items, mileage
+or dates change.
+2. Recomputes projected dates and moves reminders between states.
+3. Builds one batch per car, applying consents, the frequency cap, quiet hours and the
+VIP rule.
+4. Queues each send for the next allowed time.
+5. Logs every decision, including skips and their reason ("no consent", "cap reached").
+6. Is idempotent: each step of each reminder is sent at most once (unique key: reminder
+id + step).
+6. Communication: SMS, email, push
+The app sends through three channels (SMS, email, web push) and copies every customer
+message into an in-app inbox. Service messages and marketing are kept apart by consent
+and by template kind, and every message is logged on the customer's card.
+
+JKN Motors Service App — Build Speciﬁcation
+
+Page 13 of 39
+
+===== Page 14 =====
+
+Channels
+
+Custom SMS to one customer
+Available to employees with sms.send , from the customer card or the vehicle page
+("Wyślij SMS").
+Pick a template or write free text. Placeholders: {imię} , {pojazd} , {link_do_auta} ,
+{godziny} .
+A live counter shows characters, SMS parts and estimated cost (price per part is a
+setting [BRAK]). Polish letters switch the SMS to Unicode: 70 characters per part
+instead of 160 (67 and 153 for multi-part messages). A "Bez polskich znaków" toggle
+transliterates; default is to keep Polish letters for one-to-one messages
+[PROPOZYCJA].
+If the customer has no marketing consent, a warning reads "Ta wiadomość może
+dotyczyć tylko spraw serwisowych".
+Preview, then send. The message lands in the communication log with the sender's
+name.
+A named sender cannot receive replies, so every SMS ends with a short link or the
+workshop phone [BRAK]. Two-way SMS on a dedicated number is phase 3.
+
+Channel Used for Requirement
+SMS Reminders, "ready for pickup",
+custom one-to-one messages,
+campaigns, sign-in codes
+EU-based provider with a data
+processing agreement (e.g. SMSAPI or
+SerwerSMS), behind a swappable
+interface. Registered sender name
+"JKN Motors" [BRAK: confirm with
+provider]. Delivery reports by
+webhook.
+Email Invites, sign-in links, visit summaries,
+reminders, campaigns
+Provider with EU data residency.
+Sender on jknmotors.pl with SPF,
+DKIM and DMARC. Marketing from a
+separate subdomain [PROPOZYCJA]
+to protect the main domain's
+reputation.
+Web push Progress updates, reminders, status
+changes
+VAPID keys. On iPhone only after the
+PWA is installed (iOS 16.4+), so SMS
+and email remain the fallback.
+In-app
+inbox
+A copy of every message the
+customer receives
+Unread badge on the customer's
+navigation
+
+JKN Motors Service App — Build Speciﬁcation
+
+Page 14 of 39
+
+===== Page 15 =====
+
+Sending to many customers is only possible through campaigns (admin, section 7).
+Message templates [PROPOZYCJA; admins edit them; tone per package §3.2, "Ty"
+form]
+Package §8.2 templates (appointment, ready for pickup, waiting for parts, rating) stay
+valid. New templates for this app:
+
+Event Channel Text (pl-PL)
+Account invite Email Subject: "Twoje konto JKN Motors jest gotowe".
+Body: "Cześć {imię}, założyliśmy dla Ciebie konto w
+aplikacji JKN Motors. Znajdziesz tam historię
+serwisową {pojazd}, zdjęcia z naszej pracy i
+przypomnienia o kolejnych wizytach." Button
+"Aktywuj konto". Footer: "Link jest ważny 7 dni."
+Account invite, no email SMS "JKN Motors: {imię}, Twoje konto z historią
+serwisową {pojazd} jest gotowe. Aktywuj: {link}"
+Sign-in code SMS "{kod} to Twój kod logowania do JKN Motors.
+Ważny 10 minut."
+Progress update Push / SMS "Nowe zdjęcia z prac przy {pojazd}. Zobacz: {link}"
+Visit summary Email "Dziękujemy za wizytę. Podsumowanie prac przy
+{pojazd}, zdjęcia i terminy kolejnych przeglądów
+znajdziesz tutaj: {link}"
+Reminder, by date SMS "JKN Motors: {imię}, w {pojazd} zbliża się termin:
+{pozycje} (do {data}). Umów wizytę: {link}"
+Reminder, by mileage SMS "JKN Motors: {pojazd} zbliża się do {przebieg} km,
+czas na: {pozycje}. Podaj przebieg lub umów wizytę:
+{link}"
+Technical inspection SMS "JKN Motors: badanie techniczne {pojazd} jest
+ważne do {data}. Chcesz, żebyśmy wcześniej
+sprawdzili auto? {link}"
+Underbody wash SMS "JKN Motors: zima minęła, sól została pod autem.
+Zapraszamy na mycie podwozia i kontrolę
+zabezpieczenia ({pojazd}). Umów: {link}"
+Overdue SMS "JKN Motors: termin {pozycje} w {pojazd} minął
+{data}. Jeśli to już za Tobą, daj znać, zaktualizujemy
+historię: {link}"
+
+JKN Motors Service App — Build Speciﬁcation
+
+Page 15 of 39
+
+===== Page 16 =====
+
+Links in messages
+Short links on the app's own domain (e.g. app.jknmotors.pl/s/x7K2p ) keep SMS
+short and count clicks.
+A link opens the exact screen it refers to. If the customer is not signed in, its token
+allows a read-only view of that one item for 30 days [PROPOZYCJA]: progress photos
+and status, no costs, no other cars. Costs and full history need sign-in.
+Delivery, failures and the log
+Each message is stored with channel, template, rendered text, recipient, sender
+(employee, system or campaign), status (queued, sent, delivered, failed; opened and
+clicked for email), provider id, SMS parts and cost.
+Failed sends retry 3 times with back-off. A failed operational SMS falls back to email,
+and failures show on the staff home screen.
+Customer preferences
+In Konto → Powiadomienia the customer picks channels for three message types: Postęp
+prac, Przypomnienia, Oferty i wydarzenia. Consents sit on the same screen. Staff cannot
+change them.
+7. Marketing campaign creator (admin)
+Admins build a campaign in five steps on a phone: type, audience, message, schedule,
+review. It is designed for a five-bay premium workshop: small, precise audiences instead
+of mass mailings, automatic consent filtering, the SMS cost shown before sending, and
+sending spread out so the hall is not flooded.
+Campaign status: draft → scheduled → sending (can be paused) → sent , or
+cancelled . Drafts autosave.
+Step 1: Type
+
+Type Purpose Examples that fit JKN Extra fields
+Seasonal
+service
+Bring cars in for
+season-specific work
+Before winter:
+anticorrosion check and
+protection (Sep–Oct).
+After winter: underbody
+wash (Mar–Apr). Before
+track season (Mar).
+
+Linked service action;
+"Umów wizytę" button
+creates an appointment
+request tagged with the
+campaign
+
+JKN Motors Service App — Build Speciﬁcation
+
+Page 16 of 39
+
+===== Page 17 =====
+
+Step 2: Audience
+Filters combine with AND; values inside one filter combine with OR.
+VIP: only VIP, exclude VIP, or everyone.
+Vehicle: make, model, model-year range, origin (e.g. USA), fuel.
+Service history: has (or never had) a service category or action, optionally within a
+period (e.g. any "Renowacje" item in the last 3 years).
+Last visit: more than N months ago (win-back) or within N months.
+Due soon: has a reminder of a given action due within N days.
+Customer type: private or company. Account: activated or not.
+Events: attended, or RSVP'd to, a given event.
+Manual: add or remove named customers.
+The count updates live, for example: "48 klientów pasuje · 41 ze zgodą na SMS · 37 ze zgodą
+na e-mail · 7 pominiętych (brak zgody)", with 5 sample names. Admins can save an
+audience as a reusable segment ("VIP", "Auta z USA", "Klienci renowacji"). The audience is
+recomputed at send time.
+
+Type Purpose Examples that fit JKN Extra fields
+Offer A time-limited offer
+on one service
+"Przegląd po imporcie"
+for US cars; a VIP-only
+package
+Valid from / to, terms
+text
+
+Event Invitation with RSVP Open day in the new
+hall, Cars & Coffee, track
+day, a project-car reveal
+Date and time, place
+(default Kasztanowa
+34), capacity, RSVP
+deadline, VIP-only or
+VIP early access, plus-
+ones
+News Announcement "JKN Motors, dawniej
+Kasoku Renovation", a
+new service, new
+opening hours
+
+None
+
+Showcase Show finished work JKN's own projects (e.g.
+the three MX-5s) or a
+customer car
+Media picker limited to
+files marked OK for
+marketing, with plates
+blurred (R8)
+
+JKN Motors Service App — Build Speciﬁcation
+
+Page 17 of 39
+
+===== Page 18 =====
+
+Consent filtering is automatic and cannot be overridden: SMS goes only to customers
+with marketing_sms , email only with marketing_email , push only with marketing
+consent and push enabled. Frequency cap [PROPOZYCJA]: skip customers who received
+a marketing message in the last 14 days; at most 2 per calendar month. Skips are counted
+by reason.
+Step 3: Message
+Channels: any of SMS, email, push. Delivery mode: "one channel per customer" (first
+available of push → email → SMS, to save cost) [PROPOZYCJA default] or "all selected
+channels".
+SMS editor: text, placeholders ( {imię} , {pojazd} = first matching car,
+{data_wydarzenia} , {link} ), character, part and cost counter. An opt-out line
+"Rezygnacja: {link}" is appended automatically and cannot be removed.
+Email editor: block-based, inside a fixed branded frame (dark header with the white
+logo, Archivo headings with fallbacks, red button). Blocks: heading, text, image (upload,
+auto-resized), button (Umów wizytę / Potwierdź udział / Zadzwoń / custom link), the
+customer's own car photo, speed-lines divider. Subject and preheader. Footer with
+company details [BRAK], the reason they receive it, and an unsubscribe link. A plain-
+text version is generated. Preview on phone and desktop.
+Push: title up to 50 characters, body up to 120, deep link.
+Tone check: the editor flags words the brand avoids ("okazja", "najtaniej", "super
+promocja", package §3.2).
+Test send to the admin's own phone and email is required before scheduling.
+Step 4: Schedule
+Send now, at a date and time, or every year on a date (seasonal campaigns re-check
+their audience each run).
+Quiet hours apply (Mon–Sat 9:00–19:00).
+Spread for capacity: "maks. X klientów dziennie" sends a large seasonal campaign over
+several days, so replies and bookings arrive at a pace the five bays can absorb
+[PROPOZYCJA default: 20 per day].
+Step 5: Review and send
+One summary screen: audience per channel, skips by reason, estimated SMS cost (parts ×
+recipients × price per part), a preview per channel and the schedule. "Wyślij" asks for 2FA
+again. Scheduled campaigns can be cancelled; sending ones can be paused.
+
+JKN Motors Service App — Build Speciﬁcation
+
+Page 18 of 39
+
+===== Page 19 =====
+
+Results
+Per campaign: recipients, delivered, failed, email opens (approximate), clicks, RSVPs,
+appointment requests created within 30 days, visits that followed, opt-outs and actual
+SMS cost. Every campaign message also appears in each customer's communication log.
+Events and RSVP
+A branded event page (opened from the message link): title, date, place with a map
+link, description, photo, places left.
+Buttons "Będę" / "Nie dam rady", number of guests, and optionally which car they will
+bring (from their garage).
+A waitlist opens when full. Guests who said "Będę" get a reminder the day before.
+Admins see the guest list, export it, and tick arrivals on the phone at the door.
+Guardrails
+Only admins create and send campaigns.
+Customer car photos are never used in marketing without that customer's media
+consent.
+An opt-out takes effect immediately and is stored as a consent withdrawal.
+8. Customer app
+The customer app answers "what is happening with my car, and when do I come back?"
+within 3 seconds of opening. Bottom navigation has four items, Garaż · Terminy ·
+Wiadomości · Konto , and one primary button, Umów wizytę .
+Priority: M = first release, S = second release, C = later (phases in section 15).
+
+Screen Content Prio
+Sign-in Full white logo, one field (email or phone), then a
+magic link or 6-digit code.
+M
+
+Garaż (home) Greeting by first name. One card per car: cover
+photo, name, colour, status chip. A car in the
+workshop shows a banner, e.g. "W warsztacie ·
+Naprawa w toku · odbiór ok. 18.10". With one car, the
+app opens straight on that car. Swipe or a selector
+switches cars.
+
+M
+
+JKN Motors Service App — Build Speciﬁcation
+
+Page 19 of 39
+
+===== Page 20 =====
+
+Screen Content Prio
+Car page Hero photo; make, model, year, colour; VIN masked
+to the last 6 characters (tap to reveal); mileage
+with "Aktualizuj przebieg". Sections: Teraz (active
+visit), Najbliższe terminy (next 3 reminders with
+"Umów"), Rekomendacje, Historia, Zdjęcia.
+
+M
+
+Active visit Status timeline with Polish labels, estimated ready
+date, progress feed with photos and videos (full-
+screen gallery, swipe, pinch zoom; video never
+autoplays with sound), names and photos of the
+team working on the car.
+
+M
+
+Service history Timeline of visits: date, mileage, one-line summary,
+total. Filter by category, search. Visit detail: items
+grouped by kind, parts, costs, photos, who did the
+work, who did the quality check, "replaced parts
+shown". Labels for "Wpis historyczny" and "Serwis
+poza JKN Motors".
+
+M
+
+Terminy (reminders) All cars or one car; upcoming and overdue. Each
+shows due date or mileage and the reason, with
+"Umów", "Przypomnij za miesiąc" and "To już
+zrobione" (staff are told and update the record).
+
+M
+
+Recommendations By severity, with photo and reason; "Umów", "Mam
+pytanie", "Nie teraz".
+M
+
+Appointment request Car; what for (pre-filled from a reminder or
+recommendation); up to 3 preferred days with
+morning or afternoon; note. Creates a request in
+the staff inbox. Confirmation: "Odezwiemy się w
+godzinach pracy." When staff confirm a date, the
+customer gets it with an "Add to calendar" (.ics)
+link.
+
+M
+
+Wiadomości Every message received (updates, reminders,
+campaigns) plus a "Mam pytanie" form that
+reaches the staff inbox. Threaded chat comes in S.
+M
+
+Events Invitations and RSVP (section 7). M
+
+JKN Motors Service App — Build Speciﬁcation
+
+Page 20 of 39
+
+===== Page 21 =====
+
+Customers can edit only their contact details, mileage and a car nickname. Everything
+else comes from the workshop.
+9. Staff app: employee screens and admin tools
+Employees and admins use the same app on their own phones; admins see an extra
+"Administracja" area. Bottom navigation: Szukaj · W warsztacie · Do kontaktu · Więcej ,
+plus a "+" button for New customer, New visit and Quick photo (pick a car in the
+workshop, camera opens: two taps, usable in gloves).
+Employee screens
+
+Screen Content Prio
+Konto Contact details (changes verified by code),
+consents, notification preferences, "Install the
+app" guide, request account deletion, sign out.
+Contact and directions: Kasztanowa 34, Dybów-
+Kolonia, near the S8, "Wyznacz trasę" (Google
+Maps), phone [BRAK], opening hours [BRAK].
+
+M
+
+Digital service book PDF of the car's full history in JKN branding, plus a
+share link valid 14 days for a buyer or insurer
+[PROPOZYCJA].
+S
+
+Download my data Export of the customer's data (GDPR right of
+access).
+S
+
+Before / after Slider comparing intake and finished photos of a
+visit.
+S
+
+Screen Content Prio
+Szukaj (home) Search field (section 3), recently opened, today's
+counts: cars in the workshop, ready for pickup,
+requests waiting.
+M
+
+W warsztacie Cars currently in, grouped by status, filter "Moje".
+VIP badge; overdue ready dates in red.
+M
+
+Vehicle page As in section 3. M
+Visit Tabs: Przegląd (status, ready date, approvals),
+Pozycje (items), Media, Aktualności (progress
+updates), Kontrola (quality check and handover).
+M
+
+JKN Motors Service App — Build Speciﬁcation
+
+Page 21 of 39
+
+===== Page 22 =====
+
+Admin tools
+
+Screen Content Prio
+Do kontaktu Call list (section 5), appointment requests,
+customer questions, failed messages, bounced
+invites. Each row can be assigned to a person and
+closed with an outcome.
+
+M
+
+Profil Name and photo shown to customers on updates,
+2FA, notification settings.
+M
+
+Tool What it does Prio
+Zespół (team) Add employee (name, email, phone,
+photo, role, capabilities): they get an
+email to set a password and 2FA.
+Deactivate (sessions revoked at once),
+reset 2FA, change capabilities, see last
+sign-in.
+
+M
+
+Katalog czynności
+(service actions)
+Create, edit, archive actions: Polish
+name, category from
+data/services.json , default kind,
+default interval (months and/or km),
+optional seasonal window,
+requires_torque , show in quick add,
+reminder template, and a one-line
+customer explanation "Dlaczego to
+ważne" shown next to reminders.
+
+M
+
+Szablony wiadomości Edit templates per event and channel,
+with preview and placeholder checks.
+M
+
+Kampanie Campaign creator and events (section
+7).
+M
+
+Klienci Customer list with filters (VIP, no
+consent, not activated), CSV export.
+Merge duplicates and CSV import are
+S.
+
+M
+
+JKN Motors Service App — Build Speciﬁcation
+
+Page 22 of 39
+
+===== Page 23 =====
+
+10. Added features beyond the brief
+These features were not in the owner's brief but make the premium promise work; the M
+items are already specified in the sections above. Each is [PROPOZYCJA]: the owner can
+drop any of them before the build starts.
+
+Tool What it does Prio
+Ustawienia Business data: name and address
+[FAKT], phone, opening hours, legal
+details [BRAK]. Reminder schedule,
+quiet hours, caps, SMS sender and
+price per part, default VAT, labour rate
+[BRAK], intake and quality checklists,
+which statuses notify the customer,
+"show VIP label to customer" (default
+off), link validity, retention periods.
+
+M
+
+Raporty Visits and revenue per month and
+category (from service records, not
+accounting), reminders due in 30 days,
+reminder → request → visit conversion,
+campaign results, SMS spend,
+activation rate, top customers by 12-
+month spend as VIP candidates.
+
+M basic, S advanced
+
+Dziennik zmian (audit
+log)
+Searchable who, what, when, before
+and after; CSV export.
+M
+
+RODO tools Consent history per customer,
+anonymise or delete a customer,
+export a customer's data.
+M (delete, history), S
+(export)
+
+Feature Why it matters for JKN Prio Where
+Recommendations with severity and
+photo
+"Widzisz to, co my"; turns findings
+into future visits
+M §4
+
+Staff call list, VIP called before any
+automatic message
+Personal service for the best
+customers
+M §5
+
+Mileage projection Reminders stay accurate for low-
+and high-mileage cars
+M §5
+
+JKN Motors Service App — Build Speciﬁcation
+
+Page 23 of 39
+
+===== Page 24 =====
+
+Feature Why it matters for JKN Prio Where
+VIN scan and decode Fast, error-free intake, especially
+for US imports
+M §3
+
+Consent captured on the staff phone Lawful reminders and marketing
+from the first visit
+M §3
+
+Quick photo and offline upload queue Works in gloves and with weak
+signal in the hall
+M §4, §9
+
+Quality check, torque and parts-
+shown records (R4–R6)
+The workshop's promises become
+visible proof
+M §4
+
+Read-only links for customers who
+never activate
+Value without installing anything M §6
+
+Capacity-aware campaign sending Seasonal campaigns do not
+overload five bays
+M §7
+
+Events with RSVP and door check-in Community for enthusiast and
+project-car owners
+M §7
+
+Past and external records A complete digital service book
+from day one
+M §4
+
+Digital service book PDF with share
+link
+Better resale value; a reason to
+keep servicing at JKN
+S §8
+
+Online booking against 5-bay
+capacity
+Package US-C03 S §15
+
+Online quote and extra-work
+approval
+Package US-C06/C07; replaces
+logged verbal approval (R1, R2)
+S §15
+
+Threaded messaging Package US-C09/US-S10 S §15
+Rating after pickup, Google review
+prompt on 5 stars
+Package US-C15 S §15
+
+Ownership transfer when a car is
+sold
+History follows the VIN S §3
+
+Automatic plate blurring for
+marketing images
+Rule R8 S §4
+
+CSV import of existing customers Fast start with Kasoku Renovation-
+era customers
+S §9
+
+Win-back automation (no visit in 12
+months)
+Brings lapsed customers back S §7
+
+JKN Motors Service App — Build Speciﬁcation
+
+Page 24 of 39
+
+===== Page 25 =====
+
+11. Data model
+The core chain is Customer → Vehicle → Visit → Service item → Reminder; everything else
+hangs off it. This model replaces package §9 where they differ.
+Conventions: UUID id ; every table has created_at , updated_at , created_by . Money
+as integers in grosze, currency PLN. Timestamps in UTC, displayed in Europe/Warsaw as
+DD.MM.RRRR and 1 234,56 zł . [PII] marks personal data. Audit log and consents are
+append-only.
+
+Feature Why it matters for JKN Prio Where
+Two-way SMS on a dedicated number Customers can reply by SMS C §6
+English interface Architecture is i18n-ready from the
+start
+C §13
+
+Payments, invoicing and accounting
+integration
+Package §12 C —
+
+Pick-up and delivery of cars Package US-C16 C —
+
+Entity Key fields Relations and rules
+User role (customer / employee /
+admin), first_name , last_name
+[PII], email [PII], phone [PII, E.164],
+status (invited / active /
+deactivated), photo ,
+capabilities (employees),
+password_hash and totp_secret
+(staff only), last_login_at ,
+locale
+
+Email and phone unique
+when present. Customers
+have no password.
+
+CustomerProfile type (private / company),
+company_name , nip ,
+billing_address [PII], vip ,
+vip_since , vip_note ,
+contact_person_id ,
+preferred_channel , staff_notes ,
+invite_status
+
+1:1 with a customer User.
+Staff notes never reach the
+customer.
+
+JKN Motors Service App — Build Speciﬁcation
+
+Page 25 of 39
+
+===== Page 26 =====
+
+Entity Key fields Relations and rules
+Consent type (terms, privacy,
+service_reminders, marketing_sms,
+marketing_email, marketing_push,
+media_use), granted , at ,
+policy_version , method (app,
+in_person_staff_device,
+opt_out_link),
+witness_employee_id
+
+Append-only; current state
+= latest row per type.
+
+Vehicle vin (unique), make , model ,
+version , model_year , colour ,
+colour_hex , plate [PII], origin
+(eu / usa / other), engine , fuel ,
+inspection_valid_until ,
+cover_photo_id , nickname ,
+status (active / archived),
+km_per_day (computed)
+
+current_owner_id →
+CustomerProfile.
+
+VehicleOwnership vehicle_id , customer_id , from ,
+to
+History of owners;
+customers only see visits
+from their own ownership
+period.
+MileageReading value , unit (km / mi), value_km ,
+read_at , source (visit / staff /
+customer)
+Feeds mileage projection.
+
+Visit number (JKN-YYYY-NNNN),
+status , checked_in_at , eta ,
+delivered_at , mileage_in_km ,
+mileage_out_km ,
+customer_request ,
+intake_checklist (R7),
+scope_approval (method, at,
+employee; R1),
+assigned_employee_ids ,
+quality_check (checked_by, at,
+items, passed, override_reason; R4),
+parts_shown (R6),
+summary_for_customer ,
+is_backfill ,
+external_workshop_name ,
+locked_at
+
+Belongs to a Vehicle and the
+owner at that time. Totals
+are computed from items.
+
+JKN Motors Service App — Build Speciﬁcation
+
+Page 26 of 39
+
+===== Page 27 =====
+
+Entity Key fields Relations and rules
+VisitStatusChange from , to , by , at , comment ,
+notified
+Every transition; transitions
+validated against rules R1,
+R3, R4.
+ServiceItem service_action_id , kind ,
+component , description , parts
+(name, brand, part_no, qty,
+unit_net), labour_hours ,
+labour_net , parts_net ,
+vat_rate , gross (computed),
+performed_by , performed_at ,
+torque_confirmed (R5),
+extra_approval (R2),
+next_due_date , next_due_km ,
+visible_to_customer ,
+resolves_recommendation_id
+
+Saving with a next-due
+value upserts its Reminder.
+
+Recommendation title , reason , severity (urgent /
+soon / monitor), due_date , due_km ,
+cost_min , cost_max , status
+(open / scheduled / done / declined),
+declined_reason
+
+Belongs to Vehicle and the
+Visit where it was found.
+
+ServiceAction name_pl , category_id (from
+services.json ), default_kind ,
+interval_months , interval_km ,
+season_start , season_end (MM-
+DD), requires_torque , quick_add ,
+reminder_template_id ,
+why_it_matters_pl , active
+
+Admin-managed catalogue.
+
+Reminder source_type (item /
+recommendation / inspection /
+seasonal / manual), source_id ,
+title , due_date , due_km ,
+projected_due_date , state ,
+snoozed_until , assigned_to ,
+closed_reason
+
+Belongs to Vehicle.
+
+ReminderNotification reminder_id , step (first / second /
+overdue / vip_call), decision (sent
+/ skipped + reason),
+outbound_message_id
+
+Unique ( reminder_id ,
+step ) makes sending
+idempotent.
+
+JKN Motors Service App — Build Speciﬁcation
+
+Page 27 of 39
+
+===== Page 28 =====
+
+Entity Key fields Relations and rules
+MediaAsset type (photo / video), stage ,
+caption , storage_key , variants
+(image sizes, HLS manifest, MP4,
+thumbnail), size , duration ,
+status (uploading / processing /
+ready / failed),
+visible_to_customer ,
+marketing_ok , plates_blurred ,
+uploaded_by
+
+Attached to a Visit,
+ServiceItem,
+ProgressUpdate or Vehicle.
+
+ProgressUpdate visit_id , author_id , text ,
+stage , media_ids ,
+notify_channels , published_at
+Bundled notifications per
+section 4.
+
+MessageTemplate key , channel , kind (operational /
+marketing), subject , body_pl ,
+placeholders , active
+Seeded from section 6.
+
+OutboundMessage customer_id , channel ,
+template_id , campaign_id ,
+reminder_id , sender ,
+body_rendered , to [PII], status ,
+provider_message_id , sms_parts ,
+cost , error , sent_at ,
+delivered_at , opened_at ,
+clicked_at
+
+The customer's
+communication log.
+
+ShortLink token (random, at least 128 bits),
+target , customer_id , scope ,
+expires_at , clicks
+Read-only access to one
+item (section 6).
+
+CustomerRequest type (appointment / question /
+done_elsewhere), vehicle_id ,
+payload , source (reminder,
+recommendation, campaign),
+status (new / in_progress /
+closed), assigned_to , outcome
+
+Feeds "Do kontaktu".
+
+ContactLog customer_id , employee_id , type
+(call / sms / email / in person),
+outcome , note , reminder_id
+Logged calls and their
+outcomes.
+
+JKN Motors Service App — Build Speciﬁcation
+
+Page 28 of 39
+
+===== Page 29 =====
+
+Seed data: categories from data/services.json ; status labels from data/order-
+statuses.json ; employees from data/team.json (emails [BRAK]); business settings
+from data/business.json ; service actions and intervals from section 5; templates from
+section 6; plus about 10 demo customers with cars, visits and photos for testing,
+removable with one command.
+
+Entity Key fields Relations and rules
+Campaign name , type , status ,
+audience_filter , segment_id ,
+channels , delivery_mode ,
+content (per channel), schedule
+(at, or yearly rule), daily_limit ,
+estimated_cost , stats
+
+Admin only.
+
+CampaignRecipient campaign_id , customer_id ,
+channel , outbound_message_id ,
+skipped_reason
+One row per customer per
+run.
+
+Segment name , filter Saved audiences.
+Event campaign_id , title , starts_at ,
+ends_at , place , capacity ,
+rsvp_deadline , vip_only ,
+vip_early_access_until ,
+plus_ones_allowed
+EventRsvp event_id , customer_id , status
+(yes / no / waitlist), guests ,
+vehicle_id , checked_in_at
+AuthToken user_id , token_hash , purpose
+(activation / magic_link / otp /
+staff_invite), expires_at ,
+used_at , attempts
+
+Only hashes are stored.
+
+Settings Typed keys: business, reminders,
+quiet hours, caps, SMS, VAT, labour
+rate, checklists, retention
+Missing [BRAK] values
+show as "do uzupełnienia"
+in admin.
+AuditLog actor_id , entity , entity_id ,
+action , before , after , at , ip ,
+user_agent
+Every change to visits,
+items, costs, statuses,
+consents, roles and
+campaigns.
+
+JKN Motors Service App — Build Speciﬁcation
+
+Page 29 of 39
+
+===== Page 30 =====
+
+12. Technical architecture
+One codebase serves both customers and staff as an installable web app (PWA), so every
+employee can use their own phone with nothing to install from a store. One background
+worker sends every message, so quiet hours, caps and consent checks live in one place.
+
+The app calls the VIN decoder (NHTSA vPIC) directly; all outgoing SMS, email and push go
+through the worker's queue.
+Default stack [PROPOZYCJA; the builder may propose equivalents in its plan]
+
+system architecture · 2 apps, 1 server, 3 back-end parts, 3 providers
+
+Layer Default choice Rules
+App Next.js (App Router), TypeScript,
+React, Tailwind CSS mapped to
+brand tokens
+Package §14 recommends this.
+Role and capability checks on the
+server.
+Database PostgreSQL 16 with Prisma or
+Drizzle; pg_trgm and unaccent
+extensions
+Diacritic-insensitive fuzzy search
+for lookup. Migrations in the repo.
+
+Jobs pg-boss (queue inside PostgreSQL)
+or BullMQ with Redis
+Reminder run, sends, campaigns,
+transcoding. Retries with back-
+off, idempotency keys.
+
+JKN Motors Service App — Build Speciﬁcation
+
+Page 30 of 39
+
+===== Page 31 =====
+
+Configuration
+Secrets in environment variables: database URL, storage keys, SMS and email API keys,
+VAPID keys, session secret.
+Business facts that may change (phone, hours, legal details, labour rate, SMS price) live
+in the admin Settings, not in environment variables or code.
+Time zone Europe/Warsaw for all scheduling; Polish public holidays computed in code
+(including Easter-based dates).
+
+Layer Default choice Rules
+Media S3-compatible storage in an EU
+region plus CDN; tus resumable
+uploads; FFmpeg in the worker (HLS,
+MP4 fallback, thumbnails); sharp for
+images
+
+Private bucket; signed URLs only.
+
+Auth Auth.js or equivalent Customers: magic link and OTP.
+Staff: password + TOTP or
+passkey (WebAuthn).
+SMS, email,
+push
+SmsProvider , EmailProvider ,
+PushProvider interfaces, with fake
+implementations for tests
+Providers swap by configuration,
+not code changes.
+
+VIN NHTSA vPIC API for decoding; ZXing
+for barcode scanning in the browser
+Decoding is a suggestion; staff
+confirm.
+PDF (S) Server-side HTML to PDF with
+headless Chromium, brand template
+Black logo on white.
+
+Hosting EU region (e.g. Frankfurt), managed
+platform or one Docker host; staging
+and production; app.jknmotors.pl
+[BRAK: confirm]
+
+All processors in the EU/EEA with
+data processing agreements.
+
+Observability Error tracking, uptime monitor,
+structured logs
+Alerts as in section 14.
+
+Tests Vitest (unit), Playwright (end-to-end
+on a phone viewport)
+Scenarios in section 15.
+
+JKN Motors Service App — Build Speciﬁcation
+
+Page 31 of 39
+
+===== Page 32 =====
+
+13. UI, UX and branding
+Apply the package brand exactly: dark theme by default, Archivo, red as an accent only,
+the three speed lines. The app is a tool, so clarity and speed come before visual effects
+(package §3.7).
+Brand application
+Tokens from brand/brand-tokens.json and brand/brand.css . Fonts self-hosted
+from brand/fonts/ (no external font requests: privacy and offline use).
+Logo: full white logo on sign-in and splash; "bez hasła" variant in mobile headers and
+email footers; the sygnet for icons and avatars. Never altered; minimum sizes per
+package §3.3.
+Display style (900, italic, width 125, uppercase) only for screen titles and key numbers:
+mileage, days until due, visit total.
+Red only for primary buttons, speed lines and active states, never as a screen
+background. Reminder states use the semantic colours: overdue = danger, due soon =
+warning, done = success.
+Speed lines as section eyebrows and as the loading indicator.
+Motion: fast entrances. The red-and-black curtain plays only between sign-in and the
+first screen, so it never slows staff work [PROPOZYCJA]. prefers-reduced-motion is
+always respected.
+Light theme optional for customers. PDFs use the black logo on white. Emails use a
+dark header and a light body, which renders reliably across email apps
+[PROPOZYCJA].
+Photos: real workshop and team photos, dark cinematic grade, no stock images.
+Phone ergonomics
+Touch targets at least 48 px. Staff primary actions sit in the lower third of the screen,
+within thumb reach. One primary action per screen.
+Numeric keypad for mileage and costs; native date pickers.
+Visit drafts autosave, so a dropped connection never loses work.
+Offline: recently opened customers, cars and visits stay readable; item saves and
+uploads queue and sync later, with a clear indicator.
+First screen under 2.5 s on LTE (package §11); lists paginate, images lazy-load.
+Language and formats
+Interface in Polish (pl-PL); every string in translation files, ready for English later.
+
+JKN Motors Service App — Build Speciﬁcation
+
+Page 32 of 39
+
+===== Page 33 =====
+
+Customers are addressed as "Ty"; staff screens use short labels.
+Formats: 14.10.2026 , 1 234,56 zł , 60 000 km .
+Empty and error states (examples, brand tone)
+
+PWA
+Manifest: name "JKN Motors", short name "JKN", theme and background #0A0A0B ,
+display standalone , icons and splash from brand/icons/ (including maskable icons).
+Custom install guide on iPhone (Share → "Do ekranu początkowego"); native prompt on
+Android.
+Unread badge on the app icon where the Badging API is supported.
+One app, two experiences: after sign-in, routing follows the role. Customers never load
+staff code or screens.
+Accessibility
+WCAG 2.2 AA: contrast at least 4.5:1, labelled fields, keyboard support, alt text on photos
+(staff captions double as alt text), captions or a text summary for diagnosis videos.
+14. Security, privacy and GDPR (RODO)
+Customer data isolation, consent records and media privacy are build requirements, not
+extras. All legal texts and the consent model must be confirmed by a lawyer or data
+protection officer before launch [BRAK].
+
+Situation Text
+No history yet "Tu pojawi się historia serwisowa Twojego auta.
+Pierwszy wpis dodamy przy najbliższej wizycie."
+No reminders "Na razie nic nie czeka. Damy znać z
+wyprzedzeniem."
+Upload without signal "Brak zasięgu. Zdjęcia wyślą się same, gdy wróci
+sieć."
+Server error "Coś poszło nie tak po naszej stronie. Spróbuj za
+chwilę, Twoje dane są bezpieczne."
+
+JKN Motors Service App — Build Speciﬁcation
+
+Page 33 of 39
+
+===== Page 34 =====
+
+Authentication
+Customers: passwordless. Magic link or 6-digit code by email or SMS, valid 10 minutes,
+5 attempts, rate-limited per phone, email and IP. Sessions in secure httpOnly cookies,
+90 days, revocable.
+Staff: password (at least 12 characters, checked against known breached passwords)
+plus mandatory TOTP 2FA, or a passkey. Sessions last 30 days on the employee's
+phone; sensitive actions ask for 2FA again.
+Lost phone: an admin revokes the employee's sessions and resets their 2FA in one
+step.
+Standard web protections: CSRF tokens, strict Content Security Policy, HSTS, secure
+headers.
+Authorisation
+Role and capability checks on the server for every endpoint. Customer access is
+checked by ownership, including the ownership period of a car.
+Automated tests prove that customer A cannot reach customer B's cars, visits, media
+or links by guessing IDs.
+Media sit in a private bucket. Photos and video streams are served only through signed
+URLs that expire after 15 minutes [PROPOZYCJA].
+Short links use random tokens of at least 128 bits, are limited to one item, expire and
+can be revoked.
+Legal bases and consent
+Service records and operational messages (status, ready for pickup, sign-in codes):
+performance of the service contract.
+Service reminders and marketing: separate consents per type and channel, all off by
+default. Polish law (Prawo komunikacji elektronicznej) requires prior consent for direct
+marketing by SMS and email; this spec treats reminders as consent-based too, pending
+legal advice.
+Use of photos and videos of a customer's car in JKN marketing: separate media_use
+consent; plates blurred (R8).
+Each consent record stores the policy version and method. Withdrawal is as easy as
+giving: a toggle in Konto and a link in every marketing message.
+The information notice (klauzula informacyjna) shows at account creation and in Konto
+[BRAK: text from the lawyer, package §16 question 15].
+
+JKN Motors Service App — Build Speciﬁcation
+
+Page 34 of 39
+
+===== Page 35 =====
+
+Data subject rights and retention
+Access and export: customer data export as JSON and PDF (S).
+Rectification: in Konto, or by staff.
+Deletion: personal data is anonymised; visit records needed for tax or warranty are
+kept without personal data; media are deleted.
+Retention [BRAK, configurable]. Proposed defaults: media 24 months after visit close
+(package §11); service records anonymised 5 years after the customer's last visit
+[PROPOZYCJA].
+VIN and plates are personal data: masked in lists where not needed, blurred in
+marketing.
+Employees appear in videos (voice, face): the team gets an information notice
+(package §11).
+Processors and tracking
+Hosting, database, storage, SMS and email providers in the EU/EEA, each with a data
+processing agreement (umowa powierzenia).
+No third-party tracking scripts. Analytics, if any, are self-hosted and cookie-free
+[PROPOZYCJA].
+Email open and click tracking only on marketing emails to customers who consented.
+Operations
+HTTPS only; database and storage encrypted at rest; secrets in a secret manager or
+environment variables, never in code.
+Daily database backups kept 30 days with point-in-time recovery; storage versioning; a
+restore test every quarter [PROPOZYCJA].
+Error tracking and alerts for failed sends, failed video processing, a reminder job that
+did not run, and downtime.
+Dependency and vulnerability scanning in CI.
+15. Delivery plan and acceptance
+The first release is phases 0–2 and covers everything the owner asked for (all M items).
+Each phase ends with a gate the owner checks on real phones before the next starts.
+Durations are rough estimates for the builder to confirm [PROPOZYCJA].
+
+JKN Motors Service App — Build Speciﬁcation
+
+Page 35 of 39
+
+===== Page 36 =====
+
+End-to-end acceptance scenarios
+Run with Playwright on a phone-sized viewport, with a simulated clock for reminders and
+fake SMS and email providers.
+
+Phase Scope Exit gate
+0. Foundation (~2
+weeks)
+Project setup, design system
+from brand/ , PWA shell,
+customer passwordless sign-in,
+staff password + 2FA, roles and
+capabilities, settings, catalogue
+and template seed, CI, EU
+staging deploy.
+
+Every employee signs in on
+their own phone; a test
+customer receives an invite
+and activates.
+
+1. Digital service book
+(~5 weeks)
+Customers and cars (lookup,
+VIN scan and decode, VIP,
+consents), visits and items,
+recommendations, media
+pipeline (resumable upload,
+offline queue, transcoding),
+progress updates and
+notifications, quality check and
+handover, past records,
+customer app (garage, car page,
+active visit, history), custom
+SMS, audit log.
+
+2-week pilot with 5–10 real
+customers; at least 90% of
+pilot visits recorded in the
+app.
+
+2. Reminders and
+engagement (~4 weeks)
+Reminder engine and schedule,
+VIP call-first, staff call list,
+appointment requests,
+campaign creator, events and
+RSVP, reports, RODO tools.
+
+First real campaign sent to
+consenting customers; one
+month of reminder logs
+reviewed by the owner.
+
+Release 2 (S) Online booking against bay
+capacity, online quote approval,
+threaded messaging, service
+book PDF, ratings and Google
+reviews, ownership transfer,
+plate blurring, CSV import, win-
+back automation, data export.
+
+Prioritised by the owner
+after phase 2.
+
+Later (C) Two-way SMS, English UI,
+payments and invoicing, pick-up
+and delivery.
+—
+
+JKN Motors Service App — Build Speciﬁcation
+
+Page 36 of 39
+
+===== Page 37 =====
+
+1. Onboarding: an employee creates a customer and car with a scanned VIN; a duplicate
+phone number triggers the warning; the customer sets consents on the staff phone;
+the invite email arrives; activation works; the customer sees the car.
+2. Visit and rules: check-in is blocked without mileage and the R7 checklist;
+in_progress is blocked without scope approval (R1); a brake item cannot be saved
+without torque confirmation (R5); an item added after approval needs extra approval
+(R2); the same employee cannot pass quality check (R4), another can; handover
+records parts shown (R6); the closed visit locks, and editing it needs the capability and
+a reason, visible in the audit log.
+3. Media and updates: 2 photos and 1 video uploaded offline sync when back online; the
+video is transcoded and plays on iPhone and Android; 2 updates posted 10 minutes
+apart produce one notification.
+4. Reminders: an oil item with 12 months / 15,000 km creates a reminder; the first notice
+goes out once at T−30 days by SMS and email, and re-running the job sends nothing; a
+customer without consent is skipped with a reason and appears on the call list; a VIP
+lands on the call list first and gets the automatic SMS after 3 working days; a job at
+20:00 queues sends to 9:00 next day; a customer mileage update moves the projected
+due date.
+5. Isolation: customer B cannot open customer A's car, visit, media URL or short link;
+expired signed URLs and links fail.
+6. SMS counter: with Polish letters, 70 characters = 1 part and 71 = 2 parts; without them,
+160 = 1 part and 161 = 2 parts; the no-marketing-consent warning appears when
+expected.
+7. Campaign: audience "VIP + Porsche" excludes customers without consent and those
+over the frequency cap; scheduling is blocked before a test send; a daily limit of 20
+spreads 50 recipients over 3 days; an opt-out withdraws consent at once; results show
+deliveries and cost.
+8. Events: RSVPs beyond capacity go to the waitlist; "Będę" guests get the day-before
+reminder.
+9. Team: deactivating an employee revokes their sessions immediately and keeps their
+name on records; the last admin cannot be deactivated.
+Definition of done (every phase)
+Passing unit and end-to-end tests, a deployed staging build, a README with setup and
+deployment steps, refreshed seed data, an assumptions list (every [PROPOZYCJA] used)
+and an open-questions list (every [BRAK] hit).
+
+JKN Motors Service App — Build Speciﬁcation
+
+Page 37 of 39
+
+===== Page 38 =====
+
+Starter prompt for the AI builder
+Paste this as the first message, with this document exported as Markdown and the
+package ZIP attached.
+You are an experienced product engineer and UX designer. Build the JKN Motors 
+service app described in "JKN Motors Service App — Build Specification" 
+(attached as Markdown). Also read the attached package jkn-motors-
+specyfikacja-dla-agenta-AI (SPEC.md, data/, brand/) before you start.
+
+Rules:
+1. The build specification defines roles, scope, screens and phases. The 
+package defines company facts, brand, tone, services and workshop rules R1–
+R8. Section 1 of the build specification says which wins.
+2. [FAKT] = rely on it. [PROPOZYCJA] = build it as a configurable default and 
+list it in your assumptions. [BRAK] = never invent it; use a setting or 
+environment variable and add it to the open questions.
+3. Start with a short plan: stack (default: section 12), architecture, data 
+model, phases. Wait for approval before coding.
+4. Build in the phase order of section 15. After each phase, summarise what 
+was built, the assumptions made and what is missing.
+5. Interface in Polish (pl-PL), all strings in translation files, brand 
+tokens, fonts and logos from brand/.
+6. Enforce business rules, consents and customer data isolation in server 
+code, covered by tests.
+7. Deliver working code, a README with setup and deployment, seed data 
+(section 11), end-to-end tests for the section 15 scenarios, an assumptions 
+list and an open-questions list.
+
+16. Open questions for the owner
+Answer these before phase 0 ends; the builder uses the [PROPOZYCJA] defaults until
+then. Package §16 questions still apply where not repeated here.
+VIP: who may mark VIP, should customers see a VIP label, and is "personal call before
+automatic reminder, early event access, VIP-only offers" the right set of VIP benefits?
+Bartek's role: employee with all capabilities, or a second admin?
+Costs visibility: should assistants and the video operator see costs?
+Service intervals: Bartek and Krzysztof to confirm or correct the defaults in section 5.
+SMS: provider, registered sender name, monthly budget and price per part.
+Email: access to jknmotors.pl DNS for SPF, DKIM and DMARC; is app.jknmotors.pl
+the app's address (package question 9)?
+
+JKN Motors Service App — Build Speciﬁcation
+
+Page 38 of 39
+
+===== Page 39 =====
+
+Business details: phone, opening hours, legal name, NIP, REGON (package questions 1–
+2).
+Costs to customers: labour rate; show private customers gross only, or net and gross;
+any customers without VAT (package questions 3–4)?
+Legal texts: who writes the consent texts, information notice and privacy policy, and
+does the lawyer agree that service reminders need consent (package questions 14–
+15)?
+Retention: how long to keep photos, videos and service records (package question 8).
+Existing customers: is there a Kasoku Renovation-era list or spreadsheet to import,
+and in what format?
+Who answers: who works the call list and customer questions day to day until the
+service advisor is hired (package question 11)?
+Events: are open days, Cars & Coffee or track days planned for 2027, so events belong
+in the first release?
+Diagnosis video (R3): mandatory with a written exception, as specified, or optional in
+this app?
+Status notifications: besides checked_in , waiting_parts and ready , which status
+changes should message the customer?
+
+JKN Motors Service App — Build Speciﬁcation
+
+Page 39 of 39

@@ -1,0 +1,41 @@
+{
+  "_note": "Odwzorowanie papierowej karty pracy mechanika (A4, jedna karta = jedno auto). Aplikacja ma ją zastąpić.",
+  "header": {
+    "vehicle_make_model": "string",
+    "plate": "string",
+    "work_order_no": "string"
+  },
+  "tasks": {
+    "min_rows": 12,
+    "fields": [
+      {
+        "name": "no",
+        "type": "int"
+      },
+      {
+        "name": "description",
+        "type": "text",
+        "hint": "zadanie do wykonania przy tym aucie"
+      },
+      {
+        "name": "done",
+        "type": "bool"
+      },
+      {
+        "name": "not_done_reason",
+        "type": "text",
+        "required_if": "done == false"
+      }
+    ]
+  },
+  "notes": {
+    "type": "text",
+    "label": "Uwagi i informacje o aucie"
+  },
+  "footer": {
+    "date": "date",
+    "mechanic_name": "string",
+    "signature": "signature_or_pin"
+  },
+  "rule": "Zadanie ma stan: wykonane LUB niewykonane z powodem. Brak trzeciego stanu 'puste' przy zamknięciu karty."
+}

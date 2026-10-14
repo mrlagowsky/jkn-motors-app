@@ -1,0 +1,34 @@
+{
+  "_note": "Nazwiska i telefony do uzupełnienia. Zdjęcia zespołu są na stronie www.",
+  "members": [
+    {
+      "name": "Kuba",
+      "role": "właściciel",
+      "app_role_proposal": "admin"
+    },
+    {
+      "name": "Bartek",
+      "role": "kierownik warsztatu",
+      "app_role_proposal": "manager"
+    },
+    {
+      "name": "Krzysztof",
+      "role": "mechanik, ok. 20 lat doświadczenia",
+      "app_role_proposal": "mechanic"
+    },
+    {
+      "name": null,
+      "role": "asystent mechanika (x2)",
+      "app_role_proposal": "mechanic_assistant"
+    },
+    {
+      "name": null,
+      "role": "operator wideo (pełny etat)",
+      "app_role_proposal": "media"
+    }
+  ],
+  "planned_hire": {
+    "role": "doradca serwisowy",
+    "note": "Pierwszy planowany etat po zmianie strategii; główny użytkownik panelu przyjęć i komunikacji z klientem."
+  }
+}

@@ -1,0 +1,17 @@
+/* JKN Motors — tokeny marki. Wygenerowano z brand-tokens.json */
+@font-face { font-family: 'Archivo'; font-style: normal; font-weight: 100 900; font-stretch: 62% 125%; font-display: swap; src: url('fonts/archivo-variable.woff2') format('woff2'); }
+@font-face { font-family: 'Archivo'; font-style: italic; font-weight: 100 900; font-stretch: 62% 125%; font-display: swap; src: url('fonts/archivo-italic-variable.woff2') format('woff2'); }
+:root {
+  --jkn-black: #111111; --jkn-red: #C8102E; --jkn-white: #FFFFFF;
+  --bg: #0A0A0B; --bg2: #111113; --bg3: #18181B;
+  --ink: #F3F3F1; --muted: #A6A6AB; --line: #2A2A2E;
+  --red: #C8102E; --red2: #E3173A;
+  --success: #2E9E5B; --warning: #E0A100; --danger: #E3173A; --info: #3A86FF;
+  --radius-card: 10px; --radius-btn: 999px; --radius-media: 6px; --touch: 48px;
+  --font: 'Archivo', 'Helvetica Neue', Arial, sans-serif;
+}
+body { background: var(--bg); color: var(--ink); font: 400 17px/1.6 var(--font); }
+.display { font-weight: 900; font-style: italic; font-stretch: 125%; letter-spacing: -0.02em; line-height: .92; text-transform: uppercase; }
+.eyebrow { font-size: 13px; font-weight: 600; letter-spacing: .32em; text-transform: uppercase; color: var(--muted); }
+.btn-primary { min-height: var(--touch); padding: 0 24px; border-radius: var(--radius-btn); background: var(--red); color: #fff; font-weight: 700; border: 0; }
+.btn-primary:hover { background: var(--red2); }

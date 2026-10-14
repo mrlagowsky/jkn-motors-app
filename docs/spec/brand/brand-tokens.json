@@ -1,0 +1,110 @@
+{
+  "_note": "Źródło prawdy dla kolorów i typografii. brand.css jest wygenerowany z tego pliku.",
+  "color": {
+    "brand": {
+      "black": "#111111",
+      "red": "#C8102E",
+      "white": "#FFFFFF"
+    },
+    "ui_dark": {
+      "bg": "#0A0A0B",
+      "bg2": "#111113",
+      "bg3": "#18181B",
+      "ink": "#F3F3F1",
+      "muted": "#A6A6AB",
+      "line": "#2A2A2E",
+      "red": "#C8102E",
+      "red_bright": "#E3173A",
+      "tagline_on_dark": "#BDBDBD"
+    },
+    "ui_light_optional": {
+      "bg": "#FFFFFF",
+      "ink": "#111111",
+      "muted": "#555555",
+      "line": "#D9D9DC",
+      "red": "#C8102E"
+    },
+    "semantic": {
+      "success": "#2E9E5B",
+      "warning": "#E0A100",
+      "danger": "#E3173A",
+      "info": "#3A86FF"
+    },
+    "usage_rules": [
+      "Czerwony #C8102E to kolor akcentu i przycisków głównych, nie tła całych ekranów.",
+      "Tekst na czerwonym: biały lub #111111, nigdy szary.",
+      "Czerwony jasny #E3173A tylko na ciemnym tle (hover, wyróżnienie tekstu).",
+      "Kontrast tekstu min. WCAG AA (4.5:1)."
+    ]
+  },
+  "typography": {
+    "family": "Archivo",
+    "license": "SIL Open Font License 1.1 (wolno używać komercyjnie)",
+    "files": [
+      "fonts/archivo-variable.woff2",
+      "fonts/archivo-italic-variable.woff2"
+    ],
+    "axes": {
+      "wght": "100–900",
+      "wdth": "62–125"
+    },
+    "styles": {
+      "display": {
+        "weight": 900,
+        "style": "italic",
+        "width": 125,
+        "transform": "uppercase",
+        "letter_spacing": "-0.02em",
+        "line_height": 0.92,
+        "use": "nagłówki ekranów, liczby w statusach"
+      },
+      "heading": {
+        "weight": 800,
+        "style": "italic",
+        "width": 112,
+        "line_height": 1.15
+      },
+      "body": {
+        "weight": 400,
+        "style": "normal",
+        "width": 100,
+        "size_px": 17,
+        "line_height": 1.6
+      },
+      "label": {
+        "weight": 700,
+        "size_px": 12,
+        "letter_spacing": "0.08em",
+        "transform": "uppercase"
+      },
+      "eyebrow": {
+        "weight": 600,
+        "size_px": 13,
+        "letter_spacing": "0.32em",
+        "transform": "uppercase",
+        "color": "muted"
+      }
+    }
+  },
+  "shape": {
+    "radius": {
+      "card": "10px",
+      "button": "999px",
+      "media": "6px"
+    },
+    "border": "1px solid #2A2A2E",
+    "min_touch_target_px": 48
+  },
+  "motifs": {
+    "speed_lines": "Trzy poziome czerwone linie (szerokości 26/18/10 px, wysokość 3 px, wyrównane do prawej) — element identyfikacji, używać jako separator sekcji/eyebrow.",
+    "skew": "Skos -12° do -16° dla pasów i przejść.",
+    "motion": "Szybkie wejścia (expo.out), przejścia między ekranami: czerwono-czarna kurtyna ~0,9 s. Zawsze respektować prefers-reduced-motion."
+  },
+  "logo": {
+    "primary_on_dark": "logo/svg/jkn-logo-pelne-biale.svg",
+    "primary_on_light": "logo/svg/jkn-logo-pelne-czarne.svg",
+    "on_red": "logo/svg/jkn-logo-pelne-na-czerwonym.svg",
+    "compact": "logo/svg/jkn-logo-bez-hasla-biale.svg",
+    "mark": "logo/svg/jkn-sygnet-biale.svg"
+  }
+}

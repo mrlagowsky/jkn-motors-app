@@ -1,0 +1,78 @@
+{
+  "_note": "PROPOZYCJA do zatwierdzenia. Klucze techniczne po angielsku, etykiety po polsku.",
+  "statuses": [
+    {
+      "key": "requested",
+      "label_pl": "Zapytanie wysłane",
+      "visible_to_customer": true
+    },
+    {
+      "key": "scheduled",
+      "label_pl": "Termin potwierdzony",
+      "visible_to_customer": true
+    },
+    {
+      "key": "checked_in",
+      "label_pl": "Auto przyjęte",
+      "visible_to_customer": true
+    },
+    {
+      "key": "diagnosing",
+      "label_pl": "Diagnoza w toku",
+      "visible_to_customer": true
+    },
+    {
+      "key": "quote_pending",
+      "label_pl": "Wycena czeka na Twoją decyzję",
+      "visible_to_customer": true,
+      "action_required_by": "customer"
+    },
+    {
+      "key": "waiting_parts",
+      "label_pl": "Czekamy na części",
+      "visible_to_customer": true
+    },
+    {
+      "key": "in_progress",
+      "label_pl": "Naprawa w toku",
+      "visible_to_customer": true
+    },
+    {
+      "key": "quality_check",
+      "label_pl": "Kontrola jakości",
+      "visible_to_customer": true
+    },
+    {
+      "key": "ready",
+      "label_pl": "Gotowe do odbioru",
+      "visible_to_customer": true,
+      "action_required_by": "customer"
+    },
+    {
+      "key": "delivered",
+      "label_pl": "Wydane",
+      "visible_to_customer": true
+    },
+    {
+      "key": "on_hold",
+      "label_pl": "Wstrzymane",
+      "visible_to_customer": true
+    },
+    {
+      "key": "cancelled",
+      "label_pl": "Anulowane",
+      "visible_to_customer": true
+    }
+  ],
+  "typical_flow": [
+    "requested",
+    "scheduled",
+    "checked_in",
+    "diagnosing",
+    "quote_pending",
+    "in_progress",
+    "quality_check",
+    "ready",
+    "delivered"
+  ]
+}

@@ -1,0 +1,44 @@
+{
+  "customer_journey": [
+    {
+      "step": 1,
+      "id": "kontakt",
+      "name": "Kontakt i termin",
+      "promise": "Odpowiadamy szybko i umawiamy konkretną godzinę przyjęcia — bez czekania przy ladzie."
+    },
+    {
+      "step": 2,
+      "id": "przyjecie",
+      "name": "Przyjęcie i obchód auta",
+      "promise": "Oglądamy auto razem z klientem, zapisujemy stan i od razu zabezpieczamy wnętrze (pokrowce, folia na kierownicę, rękawiczki)."
+    },
+    {
+      "step": 3,
+      "id": "diagnoza-wycena",
+      "name": "Diagnoza i raport wideo",
+      "promise": "Pokazujemy, co znaleźliśmy, i przedstawiamy wycenę przed rozpoczęciem pracy. Zero niespodzianek na fakturze."
+    },
+    {
+      "step": 4,
+      "id": "naprawa-kontrola",
+      "name": "Naprawa i kontrola jakości",
+      "promise": "Pracę przy każdym aucie sprawdza druga osoba według listy kontrolnej."
+    },
+    {
+      "step": 5,
+      "id": "wydanie",
+      "name": "Wydanie auta",
+      "promise": "Omawiamy wykonane prace, pokazujemy wymienione części i oddajemy auto czyste i gotowe do drogi."
+    }
+  ],
+  "business_rules": [
+    "R1 Wycena jest przedstawiona klientowi PRZED rozpoczęciem prac.",
+    "R2 Żadna dodatkowa praca nie powstaje bez zgody klienta (zgoda zapisana: kto, kiedy, jak).",
+    "R3 Z diagnozy klient dostaje raport wideo (krótkie wideo z komentarzem mechanika).",
+    "R4 Każde zlecenie przechodzi kontrolę drugiej osoby wg listy kontrolnej, zanim trafi do statusu 'gotowe'.",
+    "R5 Elementy ruchome i hamulcowe dokręcane kluczem dynamometrycznym (potwierdzenie na karcie pracy).",
+    "R6 Wymienione części są pokazywane klientowi przy wydaniu.",
+    "R7 Auto klienta jest zabezpieczone (pokrowce/folia/rękawiczki) od przyjęcia do wydania.",
+    "R8 Zdjęcia i wideo auta klienta nie są publikowane bez jego zgody; tablice rejestracyjne zasłaniane."
+  ]
+}

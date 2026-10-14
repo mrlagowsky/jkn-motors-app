@@ -1,0 +1,26 @@
+{
+  "mission": "Misją JKN Motors jest zapewnianie właścicielom samochodów premium i aut z USA opieki mechanicznej na najwyższym poziomie — z precyzją godną ich aut, pełną przejrzystością na każdym etapie i osobistym podejściem, dzięki któremu powierzają nam swoje auta bez obaw.",
+  "team_motto": "Każde auto opuszcza JKN Motors w lepszym stanie, niż do nas przyjechało — a jego właściciel wie dokładnie, dlaczego.",
+  "values": [
+    {
+      "name": "Precyzja",
+      "motto": "Robimy dobrze za pierwszym razem. I sprawdzamy dwa razy."
+    },
+    {
+      "name": "Przejrzystość",
+      "motto": "Widzisz to, co my."
+    },
+    {
+      "name": "Pasja",
+      "motto": "Motoryzacja to dla nas coś więcej niż praca."
+    },
+    {
+      "name": "Szacunek",
+      "motto": "Twoje auto traktujemy jak najcenniejsze w warsztacie."
+    },
+    {
+      "name": "Zespół",
+      "motto": "Dwie pary oczu widzą więcej."
+    }
+  ]
+}

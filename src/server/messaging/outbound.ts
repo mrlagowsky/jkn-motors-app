@@ -1,0 +1,73 @@
+import { smsInfo } from "@/lib/sms";
+import { db, type DbOrTx, type Tx } from "../db/client";
+import { outboundMessages } from "../db/schema";
+import { enqueue } from "../jobs/boss";
+import { QUEUES, type OutboundSendJob } from "../jobs/queues";
+import { getSettings } from "../settings/service";
+import { renderEmailHtml } from "./email-html";
+import { renderTemplate, type Channel, type TemplateVars } from "./templates";
+
+export type QueueMessageInput = {
+  userId: string | null;
+  channel: Channel;
+  to: string;
+  templateKey: string;
+  vars: TemplateVars;
+  senderType?: "employee" | "system" | "campaign";
+  senderId?: string | null;
+  /** Copy into the recipient's in-app inbox (off for sign-in codes). */
+  inInbox?: boolean;
+  sendAfter?: Date | null;
+};
+
+async function footerLines(conn: DbOrTx) {
+  const b = await getSettings("business", conn);
+  const name = b.showFormerly && b.formerly ? `${b.name}, dawniej ${b.formerly}` : b.name;
+  const address = [b.address.street, b.address.postalCode, b.address.locality].filter(Boolean).join(", ");
+  return [name, address, b.email, b.phone].filter((l): l is string => !!l);
+}
+
+/**
+ * Render a template and record the message as queued, then enqueue delivery
+ * in the same transaction. Every outgoing message goes through here and the
+ * worker (spec §12: one place for quiet hours, caps and consent checks).
+ */
+export async function queueMessage(input: QueueMessageInput, tx?: Tx): Promise<string> {
+  const run = async (t: Tx) => {
+    const rendered = await renderTemplate(input.templateKey, input.channel, input.vars, t);
+    const html =
+      input.channel === "email"
+        ? renderEmailHtml({
+            subject: rendered.subject ?? "JKN Motors",
+            text: rendered.body,
+            footerLines: await footerLines(t),
+          })
+        : null;
+    const [row] = await t
+      .insert(outboundMessages)
+      .values({
+        userId: input.userId,
+        channel: input.channel,
+        kind: rendered.kind,
+        templateKey: input.templateKey,
+        senderType: input.senderType ?? "system",
+        senderId: input.senderId ?? null,
+        to: input.to,
+        subject: rendered.subject,
+        bodyRendered: rendered.body,
+        htmlRendered: html,
+        inInbox: input.inInbox ?? true,
+        smsParts: input.channel === "sms" ? smsInfo(rendered.body).parts : null,
+        sendAfter: input.sendAfter ?? null,
+        createdBy: input.senderId ?? null,
+      })
+      .returning({ id: outboundMessages.id });
+    await enqueue<OutboundSendJob>(
+      QUEUES.outboundSend,
+      { outboundMessageId: row.id },
+      { tx: t, ...(input.sendAfter ? { startAfter: input.sendAfter } : {}) },
+    );
+    return row.id;
+  };
+  return tx ? run(tx) : db.transaction(run);
+}
