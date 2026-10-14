@@ -10,6 +10,7 @@ import { issueLinkToken } from "@/server/auth/tokens";
 import { closeDb, db } from "@/server/db/client";
 import { users } from "@/server/db/schema";
 import { env } from "@/server/env";
+import { stopProducer } from "@/server/jobs/boss";
 import { normalizeEmail } from "@/lib/identity";
 import { queueMessage } from "@/server/messaging/outbound";
 
@@ -39,11 +40,19 @@ async function main() {
   });
   console.log(`✓ admin ${email} created (status: invited)`);
   console.log(`  Invite link (valid 7 days): ${link}`);
+}
+
+// The invite is queued through pg-boss, whose connection pool keeps Node
+// alive; close it as well as the database pool, or the script never exits.
+async function shutdown() {
+  await stopProducer();
   await closeDb();
 }
 
-main().catch(async (err) => {
-  console.error(err instanceof Error ? err.message : err);
-  await closeDb();
-  process.exit(1);
-});
+main()
+  .then(shutdown)
+  .catch(async (err) => {
+    console.error(err instanceof Error ? err.message : err);
+    await shutdown();
+    process.exit(1);
+  });
