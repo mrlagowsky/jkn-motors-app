@@ -19,6 +19,7 @@ Everything the build relies on that the owner has not confirmed. `[PROPOZYCJA]` 
 | A-11 | Customer data deletion request is a mailto link to biuro@ in phase 0. | RODO tools (anonymise/delete, export) are phase 2 per build spec §15. | — |
 | A-12 | Demo data lives on the reserved `.test` domain and `+486000001xx` numbers and is removed with `npm run db:demo:remove` (the only code path allowed to delete consent rows). | Spec §11: demo data "removable with one command". | — |
 | A-13 | Phone validation uses libphonenumber's compact metadata (validates by length per country). | Small client bundle; Polish numbers are the norm. | False positives appear. |
+| A-14 | `next-intl/plugin` is not used; `next.config.ts` sets the `next-intl/config` alias itself (Turbopack + webpack fallback). | Importing the plugin loads `@swc/core`, whose native addon is extracted at runtime and blocked by Windows Smart App Control on the dev machine, so `next dev` could not start. The alias is the plugin's only effect for this app. | We adopt next-intl's experimental message extraction/catalogs (then the plugin is required), or a next-intl upgrade changes how `next-intl/config` is resolved. |
 
 ## [PROPOZYCJA] defaults in use
 

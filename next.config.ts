@@ -1,7 +1,16 @@
+import path from "node:path";
 import type { NextConfig } from "next";
-import createNextIntlPlugin from "next-intl/plugin";
 
-const withNextIntl = createNextIntlPlugin("./src/i18n/request.ts");
+/**
+ * next-intl's request config, wired without `next-intl/plugin`.
+ *
+ * The plugin's only effect for this app is this alias (we use none of its
+ * experimental message-extraction features), but importing it loads
+ * `@swc/core`, whose runtime-extracted native addon is blocked by Windows
+ * Smart App Control on the dev machine ("Zasady kontroli aplikacji
+ * zablokowały ten plik"). See docs/assumptions.md (A-14).
+ */
+const I18N_REQUEST_CONFIG = "./src/i18n/request.ts";
 
 const nextConfig: NextConfig = {
   // Cache Components is deliberately off: every screen is per-user, and the
@@ -20,6 +29,15 @@ const nextConfig: NextConfig = {
         as: "*.css",
       },
     },
+    // Turbopack aliases must be relative (as next-intl's plugin sets them).
+    resolveAlias: { "next-intl/config": I18N_REQUEST_CONFIG },
+  },
+  // Fallback for `--webpack` builds; webpack aliases must be absolute.
+  webpack(config: { resolve?: { alias?: Record<string, string> }; context?: string }) {
+    config.resolve ??= {};
+    config.resolve.alias ??= {};
+    config.resolve.alias["next-intl/config"] = path.resolve(config.context ?? process.cwd(), I18N_REQUEST_CONFIG);
+    return config;
   },
   async headers() {
     return [
@@ -35,4 +53,4 @@ const nextConfig: NextConfig = {
   },
 };
 
-export default withNextIntl(nextConfig);
+export default nextConfig;
