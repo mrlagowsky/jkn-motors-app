@@ -15,6 +15,27 @@
       "when": 1791970153096,
       "tag": "0001_append_only_triggers",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1792495800004,
+      "tag": "0002_service_book",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1792495802168,
+      "tag": "0003_search_indexes",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1792496634891,
+      "tag": "0004_outbound_url",
+      "breakpoints": true
     }
   ]
 }

@@ -2,10 +2,10 @@ import { and, eq } from "drizzle-orm";
 import { smsCost, smsInfo } from "@/lib/sms";
 import { now } from "../clock";
 import { db } from "../db/client";
-import { outboundMessages, users } from "../db/schema";
+import { outboundMessages, pushSubscriptions, users } from "../db/schema";
 import { getSettings } from "../settings/service";
 import { renderEmailHtml } from "./email-html";
-import { emailProvider, pushProvider, smsProvider } from "./providers";
+import { emailProvider, pushProvider, PushSubscriptionGone, smsProvider } from "./providers";
 
 /** Matches the outbound queue's retryLimit (src/server/jobs/queues.ts). */
 export const MAX_RETRIES = 3;
@@ -40,11 +40,7 @@ export async function deliverMessage(id: string, retryCount: number): Promise<De
         html: msg.htmlRendered,
       }));
     } else {
-      ({ providerMessageId } = await pushProvider().send({
-        endpoint: msg.to,
-        title: msg.subject ?? "JKN Motors",
-        body: msg.bodyRendered,
-      }));
+      providerMessageId = await deliverPush(msg);
     }
     // Only flip queued → sent, never overwrite a concurrent outcome.
     await db
@@ -63,6 +59,36 @@ export async function deliverMessage(id: string, retryCount: number): Promise<De
     await fallbackToEmail(msg);
     return "failed";
   }
+}
+
+/**
+ * Push goes to every device the recipient subscribed. Gone subscriptions are
+ * removed; the message fails only if no device accepted it.
+ */
+async function deliverPush(msg: typeof outboundMessages.$inferSelect): Promise<string> {
+  if (!msg.userId) throw new Error("push message without recipient");
+  const subs = await db.select().from(pushSubscriptions).where(eq(pushSubscriptions.userId, msg.userId));
+  if (subs.length === 0) throw new Error("no push subscriptions");
+  const ids: string[] = [];
+  let lastError: unknown = null;
+  for (const s of subs) {
+    try {
+      const { providerMessageId } = await pushProvider().send({
+        subscription: { endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } },
+        title: msg.subject ?? "JKN Motors",
+        body: msg.bodyRendered,
+        url: msg.url,
+      });
+      ids.push(providerMessageId);
+      await db.update(pushSubscriptions).set({ lastUsedAt: now(), failedAt: null }).where(eq(pushSubscriptions.id, s.id));
+    } catch (err) {
+      lastError = err;
+      if (err instanceof PushSubscriptionGone) await db.delete(pushSubscriptions).where(eq(pushSubscriptions.id, s.id));
+      else await db.update(pushSubscriptions).set({ failedAt: now() }).where(eq(pushSubscriptions.id, s.id));
+    }
+  }
+  if (ids.length === 0) throw lastError ?? new Error("push failed");
+  return ids.join(",");
 }
 
 /** Spec §6: a failed operational SMS falls back to email. */

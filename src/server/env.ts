@@ -7,8 +7,16 @@ const schema = z.object({
   APP_URL: z.string().url().default("http://localhost:3000"),
   SMS_PROVIDER: z.enum(["fake"]).default("fake"),
   EMAIL_PROVIDER: z.enum(["fake"]).default("fake"),
-  PUSH_PROVIDER: z.enum(["fake"]).default("fake"),
+  PUSH_PROVIDER: z.enum(["fake", "webpush"]).default("fake"),
+  /** Web push (VAPID). Generate with: npx web-push generate-vapid-keys */
+  VAPID_PUBLIC_KEY: z.string().optional(),
+  VAPID_PRIVATE_KEY: z.string().optional(),
+  VAPID_SUBJECT: z.string().default("mailto:biuro@jknmotors.pl"),
   PASSWORD_BREACH_CHECK: z.enum(["on", "off"]).default("on"),
+  /** Private media storage on disk (dev / single host). */
+  STORAGE_DIR: z.string().default("./storage"),
+  /** Optional path to ffmpeg; without it videos are kept as uploaded (no HLS). */
+  FFMPEG_PATH: z.string().optional(),
 });
 
 export type Env = z.infer<typeof schema>;

@@ -1,0 +1,297 @@
+import { and, asc, desc, eq, inArray } from "drizzle-orm";
+import { sumTotals } from "@/lib/money";
+import { assertStaff, type Actor } from "../authz/actor";
+import { hasCapability } from "../authz/capabilities";
+import { db } from "../db/client";
+import { customerProfiles, serviceItems, users, vehicles, visits, visitStatusChanges } from "../db/schema";
+import { DomainError } from "../errors";
+import { coverUrlFor, mediaForVehicle, mediaForVisit } from "../media/service";
+import { openRemindersForVehicle, openRemindersForVehicles } from "../reminders/service";
+import { latestMileage, ownershipWindow } from "../vehicles/service";
+import { recommendationsForVehicle } from "./items";
+import { ACTIVE_STATUSES } from "./rules";
+import { updatesForVisit } from "./updates";
+
+type Item = typeof serviceItems.$inferSelect;
+
+/** Strip money from items for staff without costs.view (spec §2). */
+function maskCosts<T extends Item>(items: T[], canSee: boolean) {
+  if (canSee) return items;
+  return items.map((i) => ({ ...i, labourNetGrosze: 0, partsNetGrosze: 0, grossGrosze: 0, vatRate: 0, costsHidden: true as const }));
+}
+
+async function namesFor(ids: (string | null | undefined)[]) {
+  const list = [...new Set(ids.filter((x): x is string => !!x))];
+  if (!list.length) return new Map<string, { firstName: string; lastName: string; photoUrl: string | null }>();
+  const rows = await db
+    .select({ id: users.id, firstName: users.firstName, lastName: users.lastName, photoUrl: users.photoUrl })
+    .from(users)
+    .where(inArray(users.id, list));
+  return new Map(rows.map((r) => [r.id, r]));
+}
+
+export async function staffDirectory() {
+  return db
+    .select({ id: users.id, firstName: users.firstName, lastName: users.lastName, role: users.role })
+    .from(users)
+    .where(and(inArray(users.role, ["employee", "admin"]), eq(users.status, "active")))
+    .orderBy(asc(users.firstName));
+}
+
+/** Everything the staff visit screen needs (tabs: Przegląd, Pozycje, Media, Aktualności, Kontrola). */
+export async function getVisitForStaff(actor: Actor, visitId: string) {
+  assertStaff(actor);
+  if (!/^[0-9a-f-]{36}$/i.test(visitId)) throw new DomainError("not_found");
+  const [row] = await db
+    .select({ visit: visits, vehicle: vehicles, customer: { id: users.id, firstName: users.firstName, lastName: users.lastName, phone: users.phone, email: users.email } , profile: { vip: customerProfiles.vip, type: customerProfiles.type } })
+    .from(visits)
+    .innerJoin(vehicles, eq(vehicles.id, visits.vehicleId))
+    .innerJoin(users, eq(users.id, visits.customerId))
+    .innerJoin(customerProfiles, eq(customerProfiles.userId, users.id))
+    .where(eq(visits.id, visitId))
+    .limit(1);
+  if (!row) throw new DomainError("not_found");
+  const canSeeCosts = hasCapability(actor.user, "costs.view");
+  const [items, changes, media, updates, recs] = await Promise.all([
+    db.select().from(serviceItems).where(eq(serviceItems.visitId, visitId)).orderBy(asc(serviceItems.sortOrder), asc(serviceItems.createdAt)),
+    db.select().from(visitStatusChanges).where(eq(visitStatusChanges.visitId, visitId)).orderBy(desc(visitStatusChanges.at)),
+    mediaForVisit(visitId),
+    updatesForVisit(visitId),
+    recommendationsForVehicle(row.vehicle.id),
+  ]);
+  const names = await namesFor([
+    ...items.map((i) => i.performedBy),
+    ...changes.map((c) => c.by),
+    ...row.visit.assignedEmployeeIds,
+    row.visit.qualityCheck?.checkedBy,
+    row.visit.scopeApproval?.employeeId,
+    ...media.map((m) => m.uploadedBy),
+  ]);
+  return {
+    ...row,
+    items: maskCosts(items, canSeeCosts),
+    totals: canSeeCosts ? sumTotals(items) : null,
+    canSeeCosts,
+    changes,
+    media,
+    updates,
+    recommendations: recs,
+    names,
+    performerIds: [...new Set(items.map((i) => i.performedBy).filter((x): x is string => !!x))],
+  };
+}
+
+/** "W warsztacie": cars currently in, grouped by status in the UI; filter "Moje" (spec §9). */
+export async function workshopBoard(actor: Actor, opts: { mine?: boolean } = {}) {
+  assertStaff(actor);
+  const rows = await db
+    .select({
+      id: visits.id,
+      number: visits.number,
+      status: visits.status,
+      eta: visits.eta,
+      checkedInAt: visits.checkedInAt,
+      assignedEmployeeIds: visits.assignedEmployeeIds,
+      vehicleId: vehicles.id,
+      make: vehicles.make,
+      model: vehicles.model,
+      plate: vehicles.plate,
+      customerFirst: users.firstName,
+      customerLast: users.lastName,
+      vip: customerProfiles.vip,
+    })
+    .from(visits)
+    .innerJoin(vehicles, eq(vehicles.id, visits.vehicleId))
+    .innerJoin(users, eq(users.id, visits.customerId))
+    .innerJoin(customerProfiles, eq(customerProfiles.userId, users.id))
+    .where(and(inArray(visits.status, ACTIVE_STATUSES), eq(visits.isBackfill, false)))
+    .orderBy(asc(visits.eta), asc(visits.checkedInAt));
+  if (!opts.mine) return rows;
+  const mine = await db
+    .selectDistinct({ visitId: serviceItems.visitId })
+    .from(serviceItems)
+    .where(and(eq(serviceItems.performedBy, actor.user.id), inArray(serviceItems.visitId, rows.map((r) => r.id).concat("00000000-0000-0000-0000-000000000000"))));
+  const mineIds = new Set(mine.map((m) => m.visitId));
+  return rows.filter((r) => r.assignedEmployeeIds.includes(actor.user.id) || mineIds.has(r.id));
+}
+
+export async function vehicleHistoryForStaff(actor: Actor, vehicleId: string) {
+  assertStaff(actor);
+  const list = await db.select().from(visits).where(eq(visits.vehicleId, vehicleId)).orderBy(desc(visits.checkedInAt));
+  const items = list.length
+    ? await db.select().from(serviceItems).where(inArray(serviceItems.visitId, list.map((v) => v.id)))
+    : [];
+  const canSeeCosts = hasCapability(actor.user, "costs.view");
+  return list.map((v) => {
+    const its = items.filter((i) => i.visitId === v.id);
+    return { ...v, itemCount: its.length, itemNames: its.map((i) => i.name), total: canSeeCosts ? sumTotals(its).gross : null };
+  });
+}
+
+export async function staffCounts(actor: Actor) {
+  assertStaff(actor);
+  const rows = await db
+    .select({ status: visits.status })
+    .from(visits)
+    .where(and(inArray(visits.status, ACTIVE_STATUSES), eq(visits.isBackfill, false)));
+  return { inWorkshop: rows.length, ready: rows.filter((r) => r.status === "ready").length };
+}
+
+// ------------------------------------------------------------------ customer
+
+function customerMoney(items: Item[], isCompany: boolean) {
+  const t = sumTotals(items);
+  return { gross: t.gross, net: isCompany ? t.net : null, vat: isCompany ? t.vat : null };
+}
+
+/** Garaż (home): one card per car, the workshop banner and next reminders. */
+export async function customerGarage(actor: Actor) {
+  if (actor.user.role !== "customer") throw new DomainError("forbidden");
+  const cars = await db
+    .select()
+    .from(vehicles)
+    .where(and(eq(vehicles.currentOwnerId, actor.user.id), eq(vehicles.status, "active")))
+    .orderBy(asc(vehicles.createdAt));
+  const ids = cars.map((c) => c.id);
+  const [active, covers, reminders] = await Promise.all([
+    ids.length
+      ? db
+          .select()
+          .from(visits)
+          .where(and(inArray(visits.vehicleId, ids), eq(visits.customerId, actor.user.id), inArray(visits.status, ACTIVE_STATUSES), eq(visits.isBackfill, false)))
+      : Promise.resolve([]),
+    coverUrlFor(cars.map((c) => c.coverPhotoId)),
+    openRemindersForVehicles(ids),
+  ]);
+  return cars.map((c) => ({
+    ...c,
+    coverUrl: c.coverPhotoId ? covers.get(c.coverPhotoId) ?? null : null,
+    activeVisit: active.find((v) => v.vehicleId === c.id) ?? null,
+    nextReminder: reminders.find((r) => r.vehicleId === c.id) ?? null,
+  }));
+}
+
+/** Car page for its owner: data, current visit, next reminders, recommendations, history, photos. */
+export async function customerVehiclePage(actor: Actor, vehicleId: string) {
+  if (actor.user.role !== "customer" || !/^[0-9a-f-]{36}$/i.test(vehicleId)) throw new DomainError("not_found");
+  const [vehicle] = await db
+    .select()
+    .from(vehicles)
+    .where(and(eq(vehicles.id, vehicleId), eq(vehicles.currentOwnerId, actor.user.id)))
+    .limit(1);
+  if (!vehicle) throw new DomainError("not_found");
+  const window = await ownershipWindow(vehicleId, actor.user.id);
+  const myVisits = await db
+    .select()
+    .from(visits)
+    .where(and(eq(visits.vehicleId, vehicleId), eq(visits.customerId, actor.user.id)))
+    .orderBy(desc(visits.checkedInAt));
+  const [profile] = await db.select({ type: customerProfiles.type }).from(customerProfiles).where(eq(customerProfiles.userId, actor.user.id));
+  const visitIds = myVisits.map((v) => v.id);
+  const [items, reminders, recs, mileage, photos, covers] = await Promise.all([
+    visitIds.length
+      ? db.select().from(serviceItems).where(and(inArray(serviceItems.visitId, visitIds), eq(serviceItems.visibleToCustomer, true)))
+      : Promise.resolve([] as Item[]),
+    openRemindersForVehicle(vehicleId, 3),
+    recommendationsForVehicle(vehicleId, { customerView: true }),
+    latestMileage(db, vehicleId),
+    mediaForVehicle(vehicleId, { customerView: true, visitIds, limit: 24 }),
+    coverUrlFor([vehicle.coverPhotoId]),
+  ]);
+  const isCompany = profile?.type === "company";
+  return {
+    vehicle,
+    coverUrl: vehicle.coverPhotoId ? covers.get(vehicle.coverPhotoId) ?? null : null,
+    ownedSince: window?.from ?? null,
+    mileage,
+    activeVisit: myVisits.find((v) => ACTIVE_STATUSES.includes(v.status) && !v.isBackfill) ?? null,
+    reminders,
+    recommendations: recs,
+    history: myVisits
+      .filter((v) => v.status === "delivered")
+      .map((v) => {
+        const its = items.filter((i) => i.visitId === v.id);
+        return { ...v, summary: its.map((i) => i.name).join(", "), money: customerMoney(its, isCompany), categories: [...new Set(its.map((i) => i.categoryId).filter(Boolean))] };
+      }),
+    photos,
+    isCompany,
+  };
+}
+
+/** One visit for its customer: timeline, ETA, progress feed, items (gross), media, team (spec §8). */
+export async function customerVisitPage(actor: Actor, vehicleId: string, visitId: string) {
+  if (actor.user.role !== "customer" || !/^[0-9a-f-]{36}$/i.test(visitId)) throw new DomainError("not_found");
+  const [row] = await db
+    .select({ visit: visits, vehicle: vehicles })
+    .from(visits)
+    .innerJoin(vehicles, eq(vehicles.id, visits.vehicleId))
+    .where(and(eq(visits.id, visitId), eq(visits.vehicleId, vehicleId), eq(visits.customerId, actor.user.id)))
+    .limit(1);
+  if (!row) throw new DomainError("not_found");
+  return visitViewForCustomer(row.visit, row.vehicle, actor.user.id, { withCosts: true });
+}
+
+/** Shared by the signed-in view and read-only short links (which never show costs). */
+export async function visitViewForCustomer(
+  visit: typeof visits.$inferSelect,
+  vehicle: typeof vehicles.$inferSelect,
+  customerId: string,
+  opts: { withCosts: boolean },
+) {
+  const [profile] = await db.select({ type: customerProfiles.type }).from(customerProfiles).where(eq(customerProfiles.userId, customerId));
+  const [items, changes, media, updates] = await Promise.all([
+    db
+      .select()
+      .from(serviceItems)
+      .where(and(eq(serviceItems.visitId, visit.id), eq(serviceItems.visibleToCustomer, true)))
+      .orderBy(asc(serviceItems.sortOrder)),
+    db.select().from(visitStatusChanges).where(eq(visitStatusChanges.visitId, visit.id)).orderBy(asc(visitStatusChanges.at)),
+    mediaForVisit(visit.id, { customerView: true }),
+    updatesForVisit(visit.id, { customerView: true }),
+  ]);
+  const team = await namesFor([...visit.assignedEmployeeIds, ...items.map((i) => i.performedBy)]);
+  const qcBy = visit.qualityCheck?.checkedBy ? (await namesFor([visit.qualityCheck.checkedBy])).get(visit.qualityCheck.checkedBy) : null;
+  const isCompany = profile?.type === "company";
+  const customerItems = items.map((i) => ({
+    id: i.id,
+    name: i.name,
+    kind: i.kind,
+    component: i.component,
+    description: i.description,
+    parts: i.parts,
+    performedBy: i.performedBy ? team.get(i.performedBy)?.firstName ?? null : null,
+    performedAt: i.performedAt,
+    torqueConfirmed: i.torqueConfirmed,
+    gross: opts.withCosts ? i.grossGrosze : null,
+    net: opts.withCosts && isCompany ? i.labourNetGrosze + i.partsNetGrosze : null,
+    vatRate: opts.withCosts && isCompany ? i.vatRate : null,
+  }));
+  return {
+    visit: {
+      id: visit.id,
+      number: visit.number,
+      status: visit.status,
+      checkedInAt: visit.checkedInAt,
+      eta: visit.eta,
+      deliveredAt: visit.deliveredAt,
+      mileageInKm: visit.mileageInKm,
+      mileageOutKm: visit.mileageOutKm,
+      customerRequest: visit.customerRequest,
+      summaryForCustomer: visit.summaryForCustomer,
+      partsShown: visit.partsShown,
+      isBackfill: visit.isBackfill,
+      externalWorkshopName: visit.externalWorkshopName,
+      qualityCheckedBy: qcBy?.firstName ?? null,
+    },
+    vehicle: { id: vehicle.id, make: vehicle.make, model: vehicle.model, nickname: vehicle.nickname, plate: vehicle.plate },
+    items: customerItems,
+    totals: opts.withCosts ? customerMoney(items, isCompany) : null,
+    changes: changes.map((c) => ({ to: c.to, at: c.at })),
+    media,
+    updates,
+    team: [...new Map([...visit.assignedEmployeeIds, ...items.map((i) => i.performedBy)].filter((x): x is string => !!x).map((id) => [id, team.get(id)])).values()]
+      .filter((x): x is NonNullable<typeof x> => !!x)
+      .map((t) => ({ firstName: t.firstName, photoUrl: t.photoUrl })),
+    isCompany,
+  };
+}

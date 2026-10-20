@@ -12,7 +12,10 @@ import type { SessionUser } from "@/server/auth/sessions";
 export async function resetDb() {
   await db.execute(sql`
     TRUNCATE users, customer_profiles, consents, auth_tokens, sessions, rate_limit_hits,
-      settings, message_templates, outbound_messages, audit_log, service_actions, service_categories
+      settings, message_templates, outbound_messages, audit_log, service_actions, service_categories,
+      vehicles, vehicle_ownerships, mileage_readings, recent_views, visit_counters, visits,
+      visit_status_changes, service_items, recommendations, reminders, media_assets,
+      progress_updates, push_subscriptions, short_links
     RESTART IDENTITY CASCADE
   `);
   await db.execute(sql`DELETE FROM pgboss.job`);
@@ -108,6 +111,22 @@ export function linkIn(body: string) {
 }
 
 export const META = { ip: "127.0.0.1", userAgent: "vitest" };
+
+/** Service categories (services.json) and the §5 catalogue, as `npm run db:seed` would. */
+export async function seedCatalog() {
+  const { readFileSync } = await import("node:fs");
+  const { serviceActions, serviceCategories } = await import("@/server/db/schema");
+  const { CATALOG_SEED } = await import("@/server/seed/catalog");
+  const services = JSON.parse(readFileSync("docs/spec/data/services.json", "utf8")) as {
+    categories: { id: string; name: string; items: { id: string; name: string; desc: string }[] }[];
+  };
+  for (const [i, c] of services.categories.entries()) {
+    await db.insert(serviceCategories).values({ id: c.id, name: c.name, sortOrder: i, items: c.items }).onConflictDoNothing();
+  }
+  await db.insert(serviceActions).values(CATALOG_SEED).onConflictDoNothing();
+  const rows = await db.select().from(serviceActions);
+  return (name: string) => rows.find((r) => r.namePl === name)!;
+}
 
 /** Drizzle wraps driver errors; the PostgreSQL message is on `cause`. */
 export async function dbErrorOf(promise: PromiseLike<unknown>): Promise<string> {

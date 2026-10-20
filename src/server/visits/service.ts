@@ -1,0 +1,496 @@
+import { and, eq, inArray, isNotNull, ne, sql } from "drizzle-orm";
+import { STATUS_LABELS_PL } from "@/lib/statuses";
+import { toKm, vehicleLabel } from "@/lib/vehicle";
+import { recordAudit } from "../audit/log";
+import { assertAdmin, assertCapability, assertStaff, auditContext, type Actor } from "../authz/actor";
+import { hasCapability } from "../authz/capabilities";
+import { now } from "../clock";
+import { db, type Tx } from "../db/client";
+import {
+  mediaAssets,
+  serviceItems,
+  users,
+  vehicles,
+  visitCounters,
+  visits,
+  visitStatusChanges,
+  type Approval,
+} from "../db/schema";
+import { DomainError, validationError } from "../errors";
+import { notifyCustomer } from "../notify/service";
+import { getSettings } from "../settings/service";
+import { addMileageReading } from "../vehicles/service";
+import {
+  ACTIVE_STATUSES,
+  formatVisitNumber,
+  partsShownBlocker,
+  qualityCheckBlocker,
+  transitionBlocker,
+  type VisitStatus,
+} from "./rules";
+
+export type Visit = typeof visits.$inferSelect;
+type Vehicle = typeof vehicles.$inferSelect;
+
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+export const customerVisitPath = (vehicleId: string, visitId: string) => `/garaz/${vehicleId}/wizyty/${visitId}`;
+
+function warsawYear(d: Date) {
+  return Number(new Intl.DateTimeFormat("en", { timeZone: "Europe/Warsaw", year: "numeric" }).format(d));
+}
+
+async function nextVisitNumber(tx: Tx, year: number) {
+  const [row] = await tx
+    .insert(visitCounters)
+    .values({ year, last: 1 })
+    .onConflictDoUpdate({ target: visitCounters.year, set: { last: sql`${visitCounters.last} + 1` } })
+    .returning();
+  return formatVisitNumber(year, row.last);
+}
+
+async function lockVisit(tx: Tx, visitId: string) {
+  const [row] = await tx
+    .select({ visit: visits, vehicle: vehicles })
+    .from(visits)
+    .innerJoin(vehicles, eq(vehicles.id, visits.vehicleId))
+    .where(eq(visits.id, visitId))
+    .for("update", { of: visits })
+    .limit(1);
+  if (!row) throw new DomainError("not_found");
+  return row;
+}
+
+/**
+ * A closed (locked) visit can only be edited with records.edit_closed and a
+ * reason; the change is audited with before and after values (spec §4).
+ */
+export function assertEditable(actor: Actor, visit: Visit, reason?: string | null) {
+  if (visit.status === "cancelled") throw new DomainError("invalid_state");
+  if (visit.lockedAt) {
+    if (!hasCapability(actor.user, "records.edit_closed")) throw new DomainError("visit_locked");
+    if (!reason?.trim()) throw new DomainError("reason_required");
+  }
+}
+
+async function assertStaffIds(tx: Tx, ids: string[]) {
+  const unique = [...new Set(ids)];
+  if (unique.length === 0) return [];
+  const rows = await tx
+    .select({ id: users.id })
+    .from(users)
+    .where(and(inArray(users.id, unique), inArray(users.role, ["employee", "admin"]), ne(users.status, "deactivated")));
+  if (rows.length !== unique.length) throw validationError([{ field: "assignedEmployeeIds", code: "invalid" }]);
+  return unique;
+}
+
+async function writeChange(tx: Tx, visitId: string, from: VisitStatus | null, to: VisitStatus, actorId: string, comment?: string | null) {
+  const [row] = await tx
+    .insert(visitStatusChanges)
+    .values({ visitId, from, to, by: actorId, at: now(), comment: comment?.trim() || null, createdBy: actorId })
+    .returning({ id: visitStatusChanges.id });
+  return row.id;
+}
+
+/** Status notifications the admin switched on (default: checked_in, waiting_parts, ready). */
+async function notifyStatus(
+  tx: Tx,
+  visit: Visit,
+  vehicle: Vehicle,
+  to: VisitStatus,
+  changeId: string,
+  actorId: string,
+  extra: { parts?: string | null; partsEta?: string | null } = {},
+) {
+  if (visit.isBackfill) return;
+  const { notifyStatuses } = await getSettings("notifications", tx);
+  if (!notifyStatuses.includes(to)) return;
+  const business = await getSettings("business", tx);
+  const key = to === "checked_in" || to === "waiting_parts" || to === "ready" ? `visit_${to}` : "visit_status_changed";
+  const ids = await notifyCustomer(tx, {
+    customerId: visit.customerId,
+    templateKey: key,
+    vars: {
+      pojazd: vehicleLabel(vehicle),
+      status: STATUS_LABELS_PL[to],
+      części: extra.parts ?? null,
+      data: extra.partsEta ? extra.partsEta.split("-").reverse().join(".") : null,
+      godziny: business.openingHours.pickup ?? business.openingHours.reception,
+    },
+    path: customerVisitPath(vehicle.id, visit.id),
+    scope: { type: "visit", visitId: visit.id },
+    senderId: actorId,
+  });
+  if (ids.length) await tx.update(visitStatusChanges).set({ notified: true }).where(eq(visitStatusChanges.id, changeId));
+}
+
+// ---------------------------------------------------------------- check-in
+
+export type CheckInInput = {
+  mileage?: { value: number; unit: "km" | "mi" } | null;
+  customerRequest?: string | null;
+  assignedEmployeeIds?: string[];
+  eta?: string | null;
+  intakeChecked?: string[];
+  /** Past record from paper cards or another workshop (spec §4). */
+  backfill?: { date: string; externalWorkshopName?: string | null } | null;
+};
+
+export async function checkIn(actor: Actor, vehicleId: string, input: CheckInInput) {
+  assertStaff(actor);
+  const backfill = input.backfill ?? null;
+  if (input.eta && !DATE_RE.test(input.eta)) throw validationError([{ field: "eta", code: "invalid_date" }]);
+  if (backfill && (!DATE_RE.test(backfill.date) || new Date(`${backfill.date}T00:00:00Z`) > now())) {
+    throw validationError([{ field: "backfillDate", code: "invalid_date" }]);
+  }
+  if (!backfill && !input.mileage) throw new DomainError("mileage_required");
+  if (input.mileage && (!Number.isFinite(input.mileage.value) || input.mileage.value < 0)) {
+    throw validationError([{ field: "mileage", code: "invalid_mileage" }]);
+  }
+  return db.transaction(async (tx) => {
+    const [vehicle] = await tx.select().from(vehicles).where(eq(vehicles.id, vehicleId)).for("update").limit(1);
+    if (!vehicle) throw new DomainError("not_found");
+    if (!backfill) {
+      if (vehicle.status === "archived") throw new DomainError("invalid_state");
+      const [active] = await tx
+        .select({ id: visits.id })
+        .from(visits)
+        .where(and(eq(visits.vehicleId, vehicleId), inArray(visits.status, ACTIVE_STATUSES), eq(visits.isBackfill, false)))
+        .limit(1);
+      if (active) throw new DomainError("invalid_state", { activeVisitId: active.id });
+    }
+    const checkedInAt = backfill ? new Date(`${backfill.date}T10:00:00Z`) : now();
+    const number = await nextVisitNumber(tx, warsawYear(checkedInAt));
+    const mileageKm = input.mileage ? toKm(input.mileage.value, input.mileage.unit) : null;
+    const assigned = await assertStaffIds(tx, input.assignedEmployeeIds ?? []);
+    const status: VisitStatus = backfill ? "delivered" : "checked_in";
+    const [visit] = await tx
+      .insert(visits)
+      .values({
+        number,
+        vehicleId,
+        customerId: vehicle.currentOwnerId,
+        status,
+        checkedInAt,
+        eta: input.eta || null,
+        mileageInKm: mileageKm,
+        mileageOutKm: backfill ? mileageKm : null,
+        deliveredAt: backfill ? checkedInAt : null,
+        customerRequest: input.customerRequest?.trim() || null,
+        intakeChecklist: input.intakeChecked?.length
+          ? { checked: input.intakeChecked, by: actor.user.id, at: now().toISOString() }
+          : null,
+        assignedEmployeeIds: assigned,
+        isBackfill: !!backfill,
+        externalWorkshopName: backfill?.externalWorkshopName?.trim() || null,
+        createdBy: actor.user.id,
+      })
+      .returning();
+    const changeId = await writeChange(tx, visit.id, null, status, actor.user.id, backfill ? "Wpis historyczny" : null);
+    if (input.mileage) {
+      await addMileageReading(tx, {
+        vehicleId,
+        ...input.mileage,
+        source: "visit",
+        visitId: visit.id,
+        actorId: actor.user.id,
+        readAt: checkedInAt,
+      });
+    }
+    await recordAudit(tx, auditContext(actor), {
+      entity: "visit",
+      entityId: visit.id,
+      action: backfill ? "backfill" : "check_in",
+      after: { number, vehicleId, mileageKm, eta: visit.eta, assigned, externalWorkshopName: visit.externalWorkshopName },
+    });
+    if (!backfill) await notifyStatus(tx, visit, vehicle, "checked_in", changeId, actor.user.id);
+    return visit;
+  });
+}
+
+// ------------------------------------------------------------ visit details
+
+export async function updateVisitDetails(
+  actor: Actor,
+  visitId: string,
+  input: { eta?: string | null; assignedEmployeeIds?: string[]; customerRequest?: string | null; editReason?: string | null },
+) {
+  assertStaff(actor);
+  if (input.eta && !DATE_RE.test(input.eta)) throw validationError([{ field: "eta", code: "invalid_date" }]);
+  await db.transaction(async (tx) => {
+    const { visit } = await lockVisit(tx, visitId);
+    assertEditable(actor, visit, input.editReason);
+    const next = {
+      eta: input.eta !== undefined ? input.eta || null : visit.eta,
+      assignedEmployeeIds: input.assignedEmployeeIds ? await assertStaffIds(tx, input.assignedEmployeeIds) : visit.assignedEmployeeIds,
+      customerRequest: input.customerRequest !== undefined ? input.customerRequest?.trim() || null : visit.customerRequest,
+    };
+    await tx.update(visits).set(next).where(eq(visits.id, visitId));
+    await recordAudit(tx, auditContext(actor), {
+      entity: "visit",
+      entityId: visitId,
+      action: "update",
+      before: { eta: visit.eta, assignedEmployeeIds: visit.assignedEmployeeIds, customerRequest: visit.customerRequest },
+      after: next,
+      reason: input.editReason ?? null,
+    });
+  });
+}
+
+/** R7: protection checklist (seat covers, steering-wheel film, gloves). */
+export async function setIntakeChecklist(actor: Actor, visitId: string, checked: string[]) {
+  assertStaff(actor);
+  await db.transaction(async (tx) => {
+    const { visit } = await lockVisit(tx, visitId);
+    assertEditable(actor, visit);
+    const { intake } = await getSettings("checklists", tx);
+    const valid = checked.filter((c) => intake.includes(c));
+    const value = { checked: valid, by: actor.user.id, at: now().toISOString() };
+    await tx.update(visits).set({ intakeChecklist: value }).where(eq(visits.id, visitId));
+    await recordAudit(tx, auditContext(actor), {
+      entity: "visit",
+      entityId: visitId,
+      action: "intake_checklist",
+      before: visit.intakeChecklist,
+      after: value,
+    });
+  });
+}
+
+const APPROVAL_METHODS = ["in_person", "phone", "sms", "app"] as const;
+
+export function parseApproval(input: { method?: string | null; at?: string | null; note?: string | null }, actorId: string): Approval | null {
+  if (!input.method) return null;
+  if (!(APPROVAL_METHODS as readonly string[]).includes(input.method)) throw validationError([{ field: "approvalMethod", code: "invalid" }]);
+  const at = input.at ? new Date(input.at) : now();
+  if (Number.isNaN(at.getTime()) || at > new Date(now().getTime() + 5 * 60_000)) throw validationError([{ field: "approvalAt", code: "invalid_date" }]);
+  return { method: input.method as Approval["method"], at: at.toISOString(), employeeId: actorId, note: input.note?.trim() || null };
+}
+
+/** R1: the customer approved the scope — method (in person, phone, SMS, app) and time. */
+export async function recordScopeApproval(
+  actor: Actor,
+  visitId: string,
+  input: { method: string; at?: string | null; note?: string | null; editReason?: string | null },
+) {
+  assertStaff(actor);
+  const approval = parseApproval(input, actor.user.id);
+  if (!approval) throw validationError([{ field: "approvalMethod", code: "required" }]);
+  await db.transaction(async (tx) => {
+    const { visit } = await lockVisit(tx, visitId);
+    assertEditable(actor, visit, input.editReason);
+    await tx.update(visits).set({ scopeApproval: approval }).where(eq(visits.id, visitId));
+    await recordAudit(tx, auditContext(actor), {
+      entity: "visit",
+      entityId: visitId,
+      action: "scope_approval",
+      before: visit.scopeApproval,
+      after: approval,
+      reason: input.editReason ?? null,
+    });
+  });
+}
+
+/** R3: a written reason when there is no diagnosis video. */
+export async function setDiagnosisNoVideoReason(actor: Actor, visitId: string, reason: string) {
+  assertStaff(actor);
+  await db.transaction(async (tx) => {
+    const { visit } = await lockVisit(tx, visitId);
+    assertEditable(actor, visit);
+    const value = reason.trim() || null;
+    await tx.update(visits).set({ diagnosisNoVideoReason: value }).where(eq(visits.id, visitId));
+    await recordAudit(tx, auditContext(actor), {
+      entity: "visit",
+      entityId: visitId,
+      action: "diagnosis_no_video_reason",
+      before: visit.diagnosisNoVideoReason,
+      after: value,
+    });
+  });
+}
+
+async function hasDiagnosisVideo(tx: Tx, visitId: string) {
+  const [row] = await tx
+    .select({ id: mediaAssets.id })
+    .from(mediaAssets)
+    .where(and(eq(mediaAssets.visitId, visitId), eq(mediaAssets.type, "video"), eq(mediaAssets.stage, "diagnosis"), ne(mediaAssets.status, "failed")))
+    .limit(1);
+  return !!row;
+}
+
+// ------------------------------------------------------------- transitions
+
+export async function changeStatus(
+  actor: Actor,
+  visitId: string,
+  to: VisitStatus,
+  input: { comment?: string | null; parts?: string | null; partsEta?: string | null } = {},
+) {
+  assertStaff(actor);
+  if (input.partsEta && !DATE_RE.test(input.partsEta)) throw validationError([{ field: "partsEta", code: "invalid_date" }]);
+  await db.transaction(async (tx) => {
+    const { visit, vehicle } = await lockVisit(tx, visitId);
+    if (visit.lockedAt || visit.isBackfill) throw new DomainError("visit_locked");
+    const { intake } = await getSettings("checklists", tx);
+    const blocker = transitionBlocker({
+      from: visit.status,
+      to,
+      requiredIntake: intake,
+      checkedIntake: visit.intakeChecklist?.checked ?? [],
+      hasScopeApproval: !!visit.scopeApproval,
+      hasDiagnosisVideo: visit.status === "diagnosing" ? await hasDiagnosisVideo(tx, visitId) : false,
+      hasNoVideoReason: !!visit.diagnosisNoVideoReason?.trim(),
+    });
+    if (blocker) throw new DomainError(blocker, { from: visit.status, to });
+    const comment = to === "waiting_parts" && input.parts ? [input.parts, input.comment].filter(Boolean).join(" — ") : input.comment;
+    await tx
+      .update(visits)
+      .set({ status: to, ...(to === "cancelled" ? { lockedAt: now() } : {}) })
+      .where(eq(visits.id, visitId));
+    const changeId = await writeChange(tx, visitId, visit.status, to, actor.user.id, comment);
+    await recordAudit(tx, auditContext(actor), {
+      entity: "visit",
+      entityId: visitId,
+      action: "status",
+      before: { status: visit.status },
+      after: { status: to },
+      reason: comment ?? null,
+    });
+    await notifyStatus(tx, { ...visit, status: to }, vehicle, to, changeId, actor.user.id, {
+      parts: input.parts ?? null,
+      partsEta: input.partsEta ?? null,
+    });
+  });
+}
+
+/** Employees who performed the visit's items (R4 forbids them from checking it). */
+async function performerIds(tx: Tx, visitId: string) {
+  const rows = await tx
+    .selectDistinct({ id: serviceItems.performedBy })
+    .from(serviceItems)
+    .where(and(eq(serviceItems.visitId, visitId), isNotNull(serviceItems.performedBy)));
+  return rows.map((r) => r.id!).filter(Boolean);
+}
+
+/**
+ * R4 quality check by a different employee: the admin-configured checklist
+ * plus the checker. Passed → "ready" (needs records.close); otherwise back to
+ * "in_progress".
+ */
+export async function recordQualityCheck(actor: Actor, visitId: string, input: { checked: string[]; comment?: string | null }) {
+  assertStaff(actor);
+  return db.transaction(async (tx) => {
+    const { visit, vehicle } = await lockVisit(tx, visitId);
+    if (visit.status !== "quality_check") throw new DomainError("invalid_state");
+    const blocker = qualityCheckBlocker({ checkerId: actor.user.id, performerIds: await performerIds(tx, visitId) });
+    if (blocker) throw new DomainError(blocker);
+    const { quality } = await getSettings("checklists", tx);
+    const checked = input.checked.filter((c) => quality.includes(c));
+    const passed = quality.every((q) => checked.includes(q));
+    if (passed) assertCapability(actor, "records.close");
+    const qc = { checkedBy: actor.user.id, at: now().toISOString(), items: checked, passed, comment: input.comment?.trim() || null };
+    const to: VisitStatus = passed ? "ready" : "in_progress";
+    await tx.update(visits).set({ qualityCheck: qc, status: to }).where(eq(visits.id, visitId));
+    const changeId = await writeChange(tx, visitId, "quality_check", to, actor.user.id, qc.comment);
+    await recordAudit(tx, auditContext(actor), { entity: "visit", entityId: visitId, action: "quality_check", before: visit.qualityCheck, after: qc });
+    if (passed) await notifyStatus(tx, { ...visit, status: to }, vehicle, to, changeId, actor.user.id);
+    return { passed };
+  });
+}
+
+/** An admin can override R4 with a logged reason (spec §4). */
+export async function overrideQualityCheck(actor: Actor, visitId: string, reason: string) {
+  assertAdmin(actor);
+  if (!reason.trim()) throw new DomainError("reason_required");
+  await db.transaction(async (tx) => {
+    const { visit, vehicle } = await lockVisit(tx, visitId);
+    if (visit.status !== "quality_check") throw new DomainError("invalid_state");
+    const qc = {
+      checkedBy: actor.user.id,
+      at: now().toISOString(),
+      items: [],
+      passed: true,
+      overrideBy: actor.user.id,
+      overrideReason: reason.trim(),
+    };
+    await tx.update(visits).set({ qualityCheck: qc, status: "ready" }).where(eq(visits.id, visitId));
+    const changeId = await writeChange(tx, visitId, "quality_check", "ready", actor.user.id, `Nadpisanie kontroli: ${reason.trim()}`);
+    await recordAudit(tx, auditContext(actor), {
+      entity: "visit",
+      entityId: visitId,
+      action: "quality_override",
+      before: visit.qualityCheck,
+      after: qc,
+      reason: reason.trim(),
+    });
+    await notifyStatus(tx, { ...visit, status: "ready" }, vehicle, "ready", changeId, actor.user.id);
+  });
+}
+
+/**
+ * Handover (delivered): mileage out, R6 replaced parts shown, a summary for
+ * the customer, final totals. The visit then locks and the customer gets a
+ * thank-you message linking to the summary (spec §4).
+ */
+export async function handOver(
+  actor: Actor,
+  visitId: string,
+  input: { mileageOut: { value: number; unit: "km" | "mi" }; partsShown: boolean; partsNotShownReason?: string | null; summary?: string | null },
+) {
+  assertStaff(actor);
+  assertCapability(actor, "records.close");
+  await db.transaction(async (tx) => {
+    const { visit, vehicle } = await lockVisit(tx, visitId);
+    if (visit.status !== "ready") throw new DomainError("invalid_state");
+    const outKm = toKm(input.mileageOut.value, input.mileageOut.unit);
+    if (!Number.isFinite(outKm) || outKm < 0 || (visit.mileageInKm != null && outKm < visit.mileageInKm)) {
+      throw validationError([{ field: "mileageOut", code: "invalid_mileage" }]);
+    }
+    const replaced = await tx
+      .select({ id: serviceItems.id })
+      .from(serviceItems)
+      .where(and(eq(serviceItems.visitId, visitId), eq(serviceItems.kind, "replaced")))
+      .limit(1);
+    const blocker = partsShownBlocker({
+      hasReplacedItems: replaced.length > 0,
+      partsShown: input.partsShown,
+      notShownReason: input.partsNotShownReason ?? null,
+    });
+    if (blocker) throw new DomainError(blocker);
+    const at = now();
+    const next = {
+      status: "delivered" as const,
+      deliveredAt: at,
+      lockedAt: at,
+      mileageOutKm: outKm,
+      partsShown: input.partsShown,
+      partsNotShownReason: input.partsShown ? null : input.partsNotShownReason?.trim() || null,
+      summaryForCustomer: input.summary?.trim() || null,
+    };
+    await tx.update(visits).set(next).where(eq(visits.id, visitId));
+    await writeChange(tx, visitId, "ready", "delivered", actor.user.id, null);
+    await addMileageReading(tx, { vehicleId: vehicle.id, ...input.mileageOut, source: "visit", visitId, actorId: actor.user.id });
+    await recordAudit(tx, auditContext(actor), { entity: "visit", entityId: visitId, action: "handover", before: { status: visit.status }, after: next });
+    await notifyCustomer(tx, {
+      customerId: visit.customerId,
+      templateKey: "visit_summary",
+      vars: { pojazd: vehicleLabel(vehicle) },
+      path: customerVisitPath(vehicle.id, visit.id),
+      scope: { type: "visit", visitId },
+      senderId: actor.user.id,
+    });
+  });
+}
+
+/** Finish entering a past record: it locks like any closed visit. */
+export async function closeBackfill(actor: Actor, visitId: string) {
+  assertStaff(actor);
+  await db.transaction(async (tx) => {
+    const { visit } = await lockVisit(tx, visitId);
+    if (!visit.isBackfill || visit.lockedAt) throw new DomainError("invalid_state");
+    await tx.update(visits).set({ lockedAt: now() }).where(eq(visits.id, visitId));
+    await recordAudit(tx, auditContext(actor), { entity: "visit", entityId: visitId, action: "backfill_closed" });
+  });
+}
+
+export { lockVisit };

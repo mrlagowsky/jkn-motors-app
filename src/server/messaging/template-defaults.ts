@@ -70,36 +70,24 @@ export const TEMPLATE_DEFAULTS: TemplateDefault[] = [
     labelPl: "Przypomnienie dzień przed wizytą",
     bodyPl: "Jutro o {godzina} przyjmujemy {pojazd}. Chcesz zmienić termin? Zrobisz to w aplikacji.",
   },
-  {
-    key: "visit_checked_in",
-    channel: "push",
-    kind: "operational",
-    labelPl: "Auto przyjęte",
-    subject: "Przyjęliśmy Twoje auto",
-    bodyPl: "{pojazd} jest u nas. Zaczynamy od diagnozy — dostaniesz raport wideo i wycenę przed jakąkolwiek pracą.",
-  },
-  {
-    key: "visit_waiting_parts",
-    channel: "push",
-    kind: "operational",
-    labelPl: "Czekamy na części",
-    subject: "Czekamy na części",
-    bodyPl: "Do {pojazd} czekamy na: {części}. Przewidywana dostawa: {data}. Damy znać, gdy ruszymy dalej.",
-  },
-  {
-    key: "visit_ready",
-    channel: "sms",
-    kind: "operational",
-    labelPl: "Gotowe do odbioru",
-    bodyPl: "{pojazd} czeka na Ciebie. Pokażemy Ci wykonane prace i wymienione części. Godziny: {godziny}.",
-  },
+  // Status changes. Which statuses notify is an admin setting (default:
+  // checked_in, waiting_parts, ready). Push opens the app directly, so push
+  // bodies carry no link; SMS always ends with one (spec §6).
+  ...statusTemplates("visit_checked_in", "Auto przyjęte", "Przyjęliśmy Twoje auto",
+    "{pojazd} jest u nas. Zaczynamy od diagnozy — dostaniesz raport wideo i wycenę przed jakąkolwiek pracą."),
+  ...statusTemplates("visit_waiting_parts", "Czekamy na części", "Czekamy na części",
+    "Do {pojazd} czekamy na części[[: {części}]].[[ Przewidywana dostawa: {data}.]] Damy znać, gdy ruszymy dalej."),
+  ...statusTemplates("visit_ready", "Gotowe do odbioru", "Twoje auto jest gotowe",
+    "{pojazd} czeka na Ciebie. Pokażemy Ci wykonane prace i wymienione części.[[ Godziny: {godziny}.]]"),
+  ...statusTemplates("visit_status_changed", "Zmiana statusu (pozostałe)", "{pojazd}: {status}",
+    "Nowy status {pojazd}: {status}."),
   {
     key: "progress_update",
     channel: "push",
     kind: "operational",
     labelPl: "Nowe zdjęcia z prac",
     subject: "Nowe zdjęcia z prac",
-    bodyPl: "Nowe zdjęcia z prac przy {pojazd}. Zobacz: {link}",
+    bodyPl: "Nowe zdjęcia z prac przy {pojazd}.",
   },
   {
     key: "progress_update",
@@ -109,6 +97,14 @@ export const TEMPLATE_DEFAULTS: TemplateDefault[] = [
     bodyPl: "Nowe zdjęcia z prac przy {pojazd}. Zobacz: {link}",
   },
   {
+    key: "progress_update",
+    channel: "email",
+    kind: "operational",
+    labelPl: "Nowe zdjęcia z prac (e-mail)",
+    subject: "Nowe zdjęcia z prac przy {pojazd}",
+    bodyPl: "Nowe zdjęcia z prac przy {pojazd}.\n\nZobacz: {link}",
+  },
+  {
     key: "visit_summary",
     channel: "email",
     kind: "operational",
@@ -116,6 +112,13 @@ export const TEMPLATE_DEFAULTS: TemplateDefault[] = [
     subject: "Dziękujemy za wizytę",
     bodyPl:
       "Dziękujemy za wizytę. Podsumowanie prac przy {pojazd}, zdjęcia i terminy kolejnych przeglądów znajdziesz tutaj: {link}",
+  },
+  {
+    key: "visit_summary",
+    channel: "sms",
+    kind: "operational",
+    labelPl: "Podsumowanie wizyty (SMS)",
+    bodyPl: "JKN Motors: dziękujemy za wizytę. Podsumowanie prac przy {pojazd}: {link}",
   },
   {
     key: "rating_request",
@@ -165,6 +168,51 @@ export const TEMPLATE_DEFAULTS: TemplateDefault[] = [
       "JKN Motors: termin {pozycje} w {pojazd} minął {data}. Jeśli to już za Tobą, daj znać, zaktualizujemy historię: {link}",
   },
 ];
+
+/** Push + e-mail + SMS variants of one status notification. */
+function statusTemplates(key: string, labelPl: string, subject: string, body: string): TemplateDefault[] {
+  return [
+    { key, channel: "push", kind: "operational", labelPl, subject, bodyPl: body },
+    { key, channel: "email", kind: "operational", labelPl: `${labelPl} (e-mail)`, subject, bodyPl: `${body}\n\nSzczegóły: {link}` },
+    { key, channel: "sms", kind: "operational", labelPl: `${labelPl} (SMS)`, bodyPl: `JKN Motors: ${body} {link}` },
+  ];
+}
+
+/**
+ * One-to-one SMS templates for staff ("Wyślij SMS", spec §6) [PROPOZYCJA].
+ * Placeholders: {imię}, {pojazd}, {link_do_auta}, {godziny}.
+ */
+TEMPLATE_DEFAULTS.push(
+  {
+    key: "custom_please_call",
+    channel: "sms",
+    kind: "operational",
+    labelPl: "SMS: prośba o kontakt",
+    bodyPl: "JKN Motors: {imię}, prosimy o kontakt w sprawie {pojazd}. {link_do_auta}",
+  },
+  {
+    key: "custom_question_answered",
+    channel: "sms",
+    kind: "operational",
+    labelPl: "SMS: odpowiedź w aplikacji",
+    bodyPl: "JKN Motors: {imię}, odpowiedzieliśmy na Twoje pytanie dotyczące {pojazd}. Szczegóły: {link_do_auta}",
+  },
+);
+
+/**
+ * Earlier built-in texts, by "key:channel". The seed upgrades a stored
+ * template to the current default only if it still holds one of these
+ * (i.e. no admin has edited it).
+ */
+export const LEGACY_BODIES: Record<string, string[]> = {
+  "visit_waiting_parts:push": [
+    "Do {pojazd} czekamy na: {części}. Przewidywana dostawa: {data}. Damy znać, gdy ruszymy dalej.",
+  ],
+  "visit_ready:sms": [
+    "{pojazd} czeka na Ciebie. Pokażemy Ci wykonane prace i wymienione części. Godziny: {godziny}.",
+  ],
+  "progress_update:push": ["Nowe zdjęcia z prac przy {pojazd}. Zobacz: {link}"],
+};
 
 /** Placeholders a body uses, e.g. "{imię}" → "imię". */
 export function placeholdersOf(body: string): string[] {

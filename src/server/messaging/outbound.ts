@@ -18,6 +18,8 @@ export type QueueMessageInput = {
   /** Copy into the recipient's in-app inbox (off for sign-in codes). */
   inInbox?: boolean;
   sendAfter?: Date | null;
+  /** In-app path opened by a push notification. */
+  url?: string | null;
 };
 
 async function footerLines(conn: DbOrTx) {
@@ -56,6 +58,7 @@ export async function queueMessage(input: QueueMessageInput, tx?: Tx): Promise<s
         subject: rendered.subject,
         bodyRendered: rendered.body,
         htmlRendered: html,
+        url: input.url ?? null,
         inInbox: input.inInbox ?? true,
         smsParts: input.channel === "sms" ? smsInfo(rendered.body).parts : null,
         sendAfter: input.sendAfter ?? null,

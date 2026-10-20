@@ -1,0 +1,234 @@
+import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { and, eq } from "drizzle-orm";
+import { setClock } from "@/server/clock";
+import { createCustomerWithVehicle } from "@/server/customers/service";
+import { closeDb, db } from "@/server/db/client";
+import { auditLog, outboundMessages, reminders, visits } from "@/server/db/schema";
+import { stopProducer } from "@/server/jobs/boss";
+import { addItem, updateItem, addRecommendation } from "@/server/visits/items";
+import { getVisitForStaff } from "@/server/visits/queries";
+import {
+  changeStatus,
+  checkIn,
+  closeBackfill,
+  handOver,
+  overrideQualityCheck,
+  recordQualityCheck,
+  recordScopeApproval,
+  setDiagnosisNoVideoReason,
+  setIntakeChecklist,
+} from "@/server/visits/service";
+import { postProgressUpdate } from "@/server/visits/updates";
+import { DEFAULT_EMPLOYEE_CAPABILITIES } from "@/server/authz/capabilities";
+import { actorFor, createStaff, resetDb, seedCatalog } from "../helpers/db";
+
+const INTAKE = ["Pokrowce na fotele", "Folia na kierownicę", "Rękawiczki"];
+const QUALITY = [
+  "Momenty dokręcenia sprawdzone (koła, zawieszenie, hamulce)",
+  "Brak wycieków płynów",
+  "Poziomy płynów uzupełnione",
+  "Brak kontrolek błędów na desce",
+  "Jazda próbna wykonana",
+  "Wymienione części odłożone do pokazania klientowi",
+  "Auto czyste, zabezpieczenia zdjęte",
+];
+
+let action: Awaited<ReturnType<typeof seedCatalog>>;
+
+async function setup() {
+  action = await seedCatalog();
+  const admin = await createStaff({ email: "kuba@t.test", role: "admin", firstName: "Kuba" });
+  const mechanic = await createStaff({ email: "krzysztof@t.test", capabilities: DEFAULT_EMPLOYEE_CAPABILITIES, firstName: "Krzysztof" });
+  const checker = await createStaff({ email: "bartek@t.test", capabilities: DEFAULT_EMPLOYEE_CAPABILITIES, firstName: "Bartek" });
+  const assistant = await createStaff({ email: "asystent@t.test", capabilities: ["customers.create"], firstName: "Asystent" });
+  const created = await createCustomerWithVehicle(actorFor(admin), {
+    customer: { firstName: "Marcin", lastName: "Kowalski", phone: "600100200", email: "marcin@t.test" },
+    vehicle: { make: "Porsche", model: "911", origin: "eu", plate: "WX 12345", mileage: { value: 60000, unit: "km" } },
+    consents: null,
+  });
+  return { admin, mechanic, checker, assistant, customerId: created.userId, vehicleId: created.vehicleId! };
+}
+
+beforeEach(async () => {
+  setClock(null);
+  await resetDb();
+});
+afterAll(async () => {
+  await stopProducer();
+  await closeDb();
+});
+
+describe("visit and rules (build spec §15 scenario 2)", () => {
+  it("enforces R7, R3, R1, R5, R2, R4, R6 in order and locks the closed visit", async () => {
+    const s = await setup();
+    const A = actorFor(s.mechanic);
+    const B = actorFor(s.checker);
+
+    // Check-in needs mileage.
+    await expect(checkIn(A, s.vehicleId, {})).rejects.toMatchObject({ code: "mileage_required" });
+    const visit = await checkIn(A, s.vehicleId, { mileage: { value: 60500, unit: "km" }, customerRequest: "Stuki z przodu" });
+    expect(visit.number).toMatch(/^JKN-\d{4}-0001$/);
+    expect(visit.status).toBe("checked_in");
+    // checked_in notifies the customer by default (spec §4).
+    const [checkinMsg] = await db.select().from(outboundMessages).where(eq(outboundMessages.templateKey, "visit_checked_in"));
+    expect(checkinMsg?.to).toBe("marcin@t.test");
+    expect(checkinMsg?.bodyRendered).toContain("/s/");
+    // Only one active visit per car.
+    await expect(checkIn(A, s.vehicleId, { mileage: { value: 60500, unit: "km" } })).rejects.toMatchObject({ code: "invalid_state" });
+
+    // R7: protection checklist before leaving checked_in.
+    await expect(changeStatus(A, visit.id, "diagnosing")).rejects.toMatchObject({ code: "rule_r7_protection" });
+    await setIntakeChecklist(A, visit.id, INTAKE);
+    await changeStatus(A, visit.id, "diagnosing");
+
+    // R3: diagnosis closes with a video or a written reason.
+    await expect(changeStatus(A, visit.id, "in_progress")).rejects.toMatchObject({ code: "rule_r3_diagnosis_video" });
+    await setDiagnosisNoVideoReason(A, visit.id, "Usterka widoczna od razu, klient był przy diagnozie");
+    // R1: scope approved before in_progress.
+    await expect(changeStatus(A, visit.id, "in_progress")).rejects.toMatchObject({ code: "rule_r1_scope_approval" });
+    // An item planned before approval is in scope.
+    const oil = await addItem(A, visit.id, { serviceActionId: action("Olej silnikowy i filtr").id, name: "Olej silnikowy i filtr", kind: "replaced" });
+    expect(oil.nextDueKm).toBe(60500 + 15000);
+    expect(oil.nextDueDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    await recordScopeApproval(A, visit.id, { method: "phone" });
+    await changeStatus(A, visit.id, "in_progress");
+
+    // R5: brakes need torque confirmation; R2: work added after approval needs its own approval.
+    const brakes = action("Kontrola hamulców (klocki, tarcze)");
+    await expect(addItem(A, visit.id, { serviceActionId: brakes.id, name: brakes.namePl, kind: "inspected" })).rejects.toMatchObject({
+      code: "rule_r5_torque",
+    });
+    await expect(
+      addItem(A, visit.id, { serviceActionId: brakes.id, name: brakes.namePl, kind: "inspected", torqueConfirmed: true }),
+    ).rejects.toMatchObject({ code: "rule_r2_extra_approval" });
+    await addItem(A, visit.id, {
+      serviceActionId: brakes.id,
+      name: brakes.namePl,
+      kind: "inspected",
+      torqueConfirmed: true,
+      extraApproval: { method: "sms" },
+    });
+    const itemReminders = await db.select().from(reminders).where(eq(reminders.sourceType, "item"));
+    expect(itemReminders).toHaveLength(2);
+
+    // ready only via quality check (R4) by someone who didn't do the work.
+    await changeStatus(A, visit.id, "quality_check");
+    await expect(changeStatus(A, visit.id, "ready")).rejects.toMatchObject({ code: "transition_not_allowed" });
+    await expect(recordQualityCheck(A, visit.id, { checked: QUALITY })).rejects.toMatchObject({ code: "rule_r4_same_person" });
+    // Incomplete checklist sends it back to the hall.
+    expect(await recordQualityCheck(B, visit.id, { checked: QUALITY.slice(0, 3), comment: "Wyciek" })).toEqual({ passed: false });
+    await changeStatus(A, visit.id, "quality_check");
+    expect(await recordQualityCheck(B, visit.id, { checked: QUALITY })).toEqual({ passed: true });
+    const ready = await db.select().from(outboundMessages).where(eq(outboundMessages.templateKey, "visit_ready"));
+    expect(ready.length).toBeGreaterThan(0);
+
+    // R6: replaced parts shown (or a reason) at handover.
+    await expect(handOver(B, visit.id, { mileageOut: { value: 60510, unit: "km" }, partsShown: false })).rejects.toMatchObject({
+      code: "rule_r6_parts_shown",
+    });
+    await expect(handOver(B, visit.id, { mileageOut: { value: 100, unit: "km" }, partsShown: true })).rejects.toMatchObject({
+      code: "validation",
+    });
+    await handOver(B, visit.id, { mileageOut: { value: 60510, unit: "km" }, partsShown: true, summary: "Wymieniony olej, hamulce OK." });
+    const [closed] = await db.select().from(visits).where(eq(visits.id, visit.id));
+    expect(closed.status).toBe("delivered");
+    expect(closed.lockedAt).not.toBeNull();
+    const summary = await db.select().from(outboundMessages).where(eq(outboundMessages.templateKey, "visit_summary"));
+    expect(summary).toHaveLength(1);
+
+    // Closed visit: edits need records.edit_closed and a reason, kept in the audit log.
+    const input = { name: "Olej silnikowy i filtr", kind: "replaced" as const, description: "Castrol 5W-30" };
+    await expect(updateItem(A, oil.id, input)).rejects.toMatchObject({ code: "visit_locked" });
+    const admin = actorFor(s.admin);
+    await expect(updateItem(admin, oil.id, input)).rejects.toMatchObject({ code: "reason_required" });
+    await updateItem(admin, oil.id, { ...input, editReason: "Uzupełnienie marki oleju" });
+    const [edit] = await db
+      .select()
+      .from(auditLog)
+      .where(and(eq(auditLog.entityId, oil.id), eq(auditLog.action, "update")));
+    expect(edit.reason).toBe("Uzupełnienie marki oleju");
+    expect(edit.before).toBeTruthy();
+  });
+
+  it("an admin can override the quality check with a logged reason; records.close is required for ready", async () => {
+    const s = await setup();
+    const A = actorFor(s.mechanic);
+    const visit = await checkIn(A, s.vehicleId, { mileage: { value: 61000, unit: "km" }, intakeChecked: INTAKE });
+    await recordScopeApproval(A, visit.id, { method: "in_person" });
+    await changeStatus(A, visit.id, "in_progress");
+    await changeStatus(A, visit.id, "quality_check");
+    // The assistant has no records.close.
+    await expect(recordQualityCheck(actorFor(s.assistant), visit.id, { checked: QUALITY })).rejects.toMatchObject({ code: "forbidden" });
+    await expect(overrideQualityCheck(actorFor(s.admin), visit.id, "")).rejects.toMatchObject({ code: "reason_required" });
+    await overrideQualityCheck(actorFor(s.admin), visit.id, "Kontrolujący na urlopie, sprawdziłem osobiście");
+    const [v] = await db.select().from(visits).where(eq(visits.id, visit.id));
+    expect(v.status).toBe("ready");
+    expect(v.qualityCheck?.overrideReason).toContain("urlopie");
+  });
+
+  it("visit numbers are sequential per year", async () => {
+    const s = await setup();
+    const A = actorFor(s.mechanic);
+    const v1 = await checkIn(A, s.vehicleId, { backfill: { date: "2025-03-01", externalWorkshopName: "Serwis X" } });
+    const v2 = await checkIn(A, s.vehicleId, { backfill: { date: "2025-06-01" } });
+    expect(v1.number).toBe("JKN-2025-0001");
+    expect(v2.number).toBe("JKN-2025-0002");
+  });
+
+  it("past records: no rules for paper history, then they lock", async () => {
+    const s = await setup();
+    const A = actorFor(s.mechanic);
+    const v = await checkIn(A, s.vehicleId, { backfill: { date: "2024-11-20", externalWorkshopName: "ASO Warszawa" } });
+    expect(v.status).toBe("delivered");
+    expect(v.externalWorkshopName).toBe("ASO Warszawa");
+    await addItem(A, v.id, { name: "Rozrząd", kind: "replaced", nextDueKm: 150000 });
+    await closeBackfill(A, v.id);
+    await expect(addItem(A, v.id, { name: "X", kind: "other" })).rejects.toMatchObject({ code: "visit_locked" });
+  });
+
+  it("costs are hidden from staff without costs.view and only costs.edit can enter them", async () => {
+    const s = await setup();
+    const admin = actorFor(s.admin);
+    const assistant = actorFor(s.assistant);
+    const v = await checkIn(admin, s.vehicleId, { mileage: { value: 62000, unit: "km" } });
+    await addItem(admin, v.id, { name: "Diagnostyka", kind: "inspected", labourNetGrosze: 20000, partsNetGrosze: 0, vatRate: 23 });
+    const ignored = await addItem(assistant, v.id, { name: "Mycie", kind: "cleaned_protected", labourNetGrosze: 99999 });
+    expect(ignored.labourNetGrosze).toBe(0);
+    const asAdmin = await getVisitForStaff(admin, v.id);
+    expect(asAdmin.totals?.gross).toBe(24600);
+    const asAssistant = await getVisitForStaff(assistant, v.id);
+    expect(asAssistant.totals).toBeNull();
+    expect(asAssistant.items.every((i) => i.grossGrosze === 0)).toBe(true);
+  });
+
+  it("an item linked to a recommendation marks it done", async () => {
+    const s = await setup();
+    const A = actorFor(s.mechanic);
+    const rec = await addRecommendation(A, s.vehicleId, null, { title: "Klocki hamulcowe, oś przednia", severity: "soon", dueKm: 70000 });
+    const v = await checkIn(A, s.vehicleId, { mileage: { value: 63000, unit: "km" } });
+    await addItem(A, v.id, { name: "Klocki", kind: "replaced", resolvesRecommendationId: rec.id });
+    const staffView = await getVisitForStaff(actorFor(s.admin), v.id);
+    expect(staffView.recommendations.find((r) => r.id === rec.id)?.status).toBe("done");
+  });
+});
+
+describe("progress updates (spec §15 scenario 3, notifications)", () => {
+  it("two updates posted 10 minutes apart produce one notification", async () => {
+    const s = await setup();
+    const A = actorFor(s.mechanic);
+    const v = await checkIn(A, s.vehicleId, { mileage: { value: 64000, unit: "km" } });
+    const t0 = new Date();
+    setClock(() => t0);
+    const first = await postProgressUpdate(A, v.id, { text: "Zdjęte koło", notify: "push_email" });
+    setClock(() => new Date(t0.getTime() + 10 * 60_000));
+    const second = await postProgressUpdate(A, v.id, { text: "Nowe tarcze", notify: "push_email" });
+    expect(first.notified).toBe(true);
+    expect(second.notified).toBe(false);
+    const sent = await db.select().from(outboundMessages).where(eq(outboundMessages.templateKey, "progress_update"));
+    expect(sent).toHaveLength(1);
+    setClock(() => new Date(t0.getTime() + 45 * 60_000));
+    expect((await postProgressUpdate(A, v.id, { text: "Gotowe do kontroli", notify: "sms" })).notified).toBe(true);
+    const sms = await db.select().from(outboundMessages).where(and(eq(outboundMessages.templateKey, "progress_update"), eq(outboundMessages.channel, "sms")));
+    expect(sms[0]?.bodyRendered).toMatch(/^Nowe zdjęcia z prac przy Porsche 911\. Zobacz: http/);
+  });
+});

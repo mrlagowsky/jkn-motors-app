@@ -46,6 +46,8 @@ export const outboundMessages = pgTable(
     bodyRendered: text().notNull(),
     /** Optional HTML body for email. */
     htmlRendered: text(),
+    /** In-app path a push notification opens. */
+    url: text(),
     /** Copied to the customer's in-app inbox (false for sign-in codes). */
     inInbox: boolean().notNull().default(true),
     status: messageStatus().notNull().default("queued"),

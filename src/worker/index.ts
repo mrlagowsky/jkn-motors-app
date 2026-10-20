@@ -12,7 +12,8 @@ import { purgeExpiredTokens } from "@/server/auth/tokens";
 import { closeDb } from "@/server/db/client";
 import { env } from "@/server/env";
 import { BOSS_SCHEMA } from "@/server/jobs/boss";
-import { QUEUES, type OutboundSendJob } from "@/server/jobs/queues";
+import { QUEUES, type MediaProcessJob, type OutboundSendJob } from "@/server/jobs/queues";
+import { processMedia } from "@/server/media/process";
 import { deliverMessage } from "@/server/messaging/deliver";
 
 async function main() {
@@ -27,6 +28,11 @@ async function main() {
 
   await boss.work<OutboundSendJob>(QUEUES.outboundSend, { localConcurrency: 4 }, async ([job]) => {
     const outcome = await deliverMessage(job.data.outboundMessageId, job.retryCount);
+    return { outcome };
+  });
+
+  await boss.work<MediaProcessJob>(QUEUES.mediaProcess, { localConcurrency: 2 }, async ([job]) => {
+    const outcome = await processMedia(job.data.assetId, job.retryCount >= 2);
     return { outcome };
   });
 

@@ -1,15 +1,19 @@
-import { eq, or } from "drizzle-orm";
+import { and, desc, eq, ne, or } from "drizzle-orm";
 import { isValidNip, normalizeEmail, normalizeNip, toE164 } from "@/lib/identity";
+import { vehicleLabel } from "@/lib/vehicle";
 import { recordAudit } from "../audit/log";
-import { revokeTokens, issueLinkToken } from "../auth/tokens";
+import { issueLinkToken, revokeTokens } from "../auth/tokens";
 import { assertCapability, assertStaff, auditContext, type Actor } from "../authz/actor";
+import { hasCapability } from "../authz/capabilities";
 import { now } from "../clock";
+import { getConsents, recordConsents, type CustomerToggle } from "../consents/service";
 import { db, type Tx } from "../db/client";
-import { customerProfiles, users } from "../db/schema";
+import { customerProfiles, outboundMessages, users } from "../db/schema";
 import { env } from "../env";
-import { DomainError } from "../errors";
+import { DomainError, validationError, type FieldIssue } from "../errors";
 import { queueMessage } from "../messaging/outbound";
 import { getSettings } from "../settings/service";
+import { activeVisitsByVehicle, createVehicleTx, vehiclesOfCustomer, type VehicleInput } from "../vehicles/service";
 
 export type NewCustomerInput = {
   firstName: string;
@@ -21,14 +25,14 @@ export type NewCustomerInput = {
   nip?: string | null;
   preferredChannel?: "sms" | "email" | "phone" | null;
   staffNotes?: string | null;
-  /** Shown in the invite ("historię serwisową {pojazd}"). Phase 1 passes the first car. */
+  vip?: boolean;
+  vipNote?: string | null;
+  /** Shown in the invite ("historię serwisową {pojazd}"). */
   vehicleLabel?: string | null;
 };
 
-type ValidationIssue = { field: string; code: string };
-
-function validate(input: NewCustomerInput) {
-  const issues: ValidationIssue[] = [];
+function validateCustomer(input: NewCustomerInput) {
+  const issues: FieldIssue[] = [];
   const firstName = input.firstName.trim();
   const lastName = input.lastName.trim();
   if (!firstName) issues.push({ field: "firstName", code: "required" });
@@ -44,79 +48,220 @@ function validate(input: NewCustomerInput) {
     if (!companyName) issues.push({ field: "companyName", code: "required" });
     if (!nip || !isValidNip(nip)) issues.push({ field: "nip", code: "invalid_nip" });
   }
-  if (issues.length) throw new DomainError("validation", { issues });
-  return { firstName, lastName, phone: phone!, email, type, companyName, nip };
+  if (issues.length) throw validationError(issues);
+  return { firstName, lastName, phone: phone!, email, type, companyName, nip: type === "company" ? nip : null };
+}
+
+async function assertContactFree(conn: Tx | typeof db, phone: string, email: string | null, exceptUserId?: string) {
+  const dupes = await conn
+    .select({ id: users.id, phone: users.phone, email: users.email })
+    .from(users)
+    .where(
+      and(
+        email ? or(eq(users.phone, phone), eq(users.email, email)) : eq(users.phone, phone),
+        exceptUserId ? ne(users.id, exceptUserId) : undefined,
+      ),
+    );
+  const phoneDupe = dupes.find((d) => d.phone === phone);
+  if (phoneDupe) throw new DomainError("duplicate_phone", { userId: phoneDupe.id });
+  const emailDupe = dupes.find((d) => email && d.email === email);
+  if (emailDupe) throw new DomainError("duplicate_email", { userId: emailDupe.id });
+}
+
+async function createCustomerTx(tx: Tx, actor: Actor, input: NewCustomerInput) {
+  assertStaff(actor);
+  assertCapability(actor, "customers.create");
+  if (input.vip && !hasCapability(actor.user, "customers.vip")) throw new DomainError("forbidden", { capability: "customers.vip" });
+  const v = validateCustomer(input);
+  await assertContactFree(tx, v.phone, v.email);
+  const [user] = await tx
+    .insert(users)
+    .values({ role: "customer", status: "invited", firstName: v.firstName, lastName: v.lastName, phone: v.phone, email: v.email, createdBy: actor.user.id })
+    .returning();
+  await tx.insert(customerProfiles).values({
+    userId: user.id,
+    type: v.type,
+    companyName: v.companyName,
+    nip: v.nip,
+    preferredChannel: input.preferredChannel ?? null,
+    staffNotes: input.staffNotes?.trim() || null,
+    vip: !!input.vip,
+    vipSince: input.vip ? now() : null,
+    vipNote: input.vip ? input.vipNote?.trim() || null : null,
+    contactPersonId: actor.user.id,
+    createdBy: actor.user.id,
+  });
+  await recordAudit(tx, auditContext(actor), {
+    entity: "customer",
+    entityId: user.id,
+    action: "create",
+    after: { firstName: v.firstName, lastName: v.lastName, type: v.type, companyName: v.companyName, vip: !!input.vip },
+  });
+  return user;
+}
+
+/** Staff create a customer at the counter (spec §3). Requires customers.create. The invite goes out automatically. */
+export async function createCustomer(actor: Actor, input: NewCustomerInput) {
+  return db.transaction(async (tx) => {
+    const user = await createCustomerTx(tx, actor, input);
+    const invite = await sendInviteTx(tx, user.id, actor.user.id, input.vehicleLabel ?? null);
+    return { userId: user.id, invite };
+  });
 }
 
 /**
- * Staff create a customer at the counter (spec §3). Requires customers.create.
- * The invite goes out automatically.
+ * The full "New customer" flow on the employee phone (spec §3): customer,
+ * first car, consents given by the customer on the handed-over phone (or
+ * skipped), then the invite — all or nothing.
  */
-export async function createCustomer(actor: Actor, input: NewCustomerInput) {
-  assertStaff(actor);
-  assertCapability(actor, "customers.create");
-  const v = validate(input);
-
-  const dupes = await db
-    .select({ id: users.id, phone: users.phone, email: users.email })
-    .from(users)
-    .where(v.email ? or(eq(users.phone, v.phone), eq(users.email, v.email)) : eq(users.phone, v.phone));
-  const phoneDupe = dupes.find((d) => d.phone === v.phone);
-  if (phoneDupe) throw new DomainError("duplicate_phone", { userId: phoneDupe.id });
-  const emailDupe = dupes.find((d) => v.email && d.email === v.email);
-  if (emailDupe) throw new DomainError("duplicate_email", { userId: emailDupe.id });
-
-  const ctx = auditContext(actor);
+export async function createCustomerWithVehicle(
+  actor: Actor,
+  input: {
+    customer: NewCustomerInput;
+    vehicle?: VehicleInput | null;
+    consents?: Record<CustomerToggle, boolean> | null;
+  },
+) {
   return db.transaction(async (tx) => {
-    const [user] = await tx
-      .insert(users)
-      .values({
-        role: "customer",
-        status: "invited",
-        firstName: v.firstName,
-        lastName: v.lastName,
-        phone: v.phone,
-        email: v.email,
-        createdBy: actor.user.id,
-      })
-      .returning();
-    await tx.insert(customerProfiles).values({
-      userId: user.id,
+    const user = await createCustomerTx(tx, actor, input.customer);
+    let vehicleId: string | null = null;
+    let vinWarning: string | null = null;
+    let label: string | null = null;
+    if (input.vehicle) {
+      const created = await createVehicleTx(tx, actor, user.id, input.vehicle);
+      vehicleId = created.vehicle.id;
+      vinWarning = created.vinWarning;
+      label = vehicleLabel(created.vehicle);
+    }
+    if (input.consents) {
+      await recordConsents(
+        tx,
+        user.id,
+        input.consents,
+        { method: "in_person_staff_device", witnessEmployeeId: actor.user.id },
+        auditContext(actor),
+      );
+    }
+    const invite = await sendInviteTx(tx, user.id, actor.user.id, label);
+    return { userId: user.id, vehicleId, vinWarning, invite };
+  });
+}
+
+/** Consents given later on the staff phone handed to the customer. */
+export async function recordConsentsOnStaffDevice(actor: Actor, customerId: string, consents: Record<CustomerToggle, boolean>) {
+  assertStaff(actor);
+  await db.transaction((tx) =>
+    recordConsents(tx, customerId, consents, { method: "in_person_staff_device", witnessEmployeeId: actor.user.id }, auditContext(actor)),
+  );
+}
+
+export type CustomerUpdateInput = Omit<NewCustomerInput, "vehicleLabel" | "vip" | "vipNote">;
+
+export async function updateCustomer(actor: Actor, customerId: string, input: CustomerUpdateInput) {
+  assertStaff(actor);
+  const v = validateCustomer(input);
+  await db.transaction(async (tx) => {
+    const [before] = await tx.select().from(users).where(and(eq(users.id, customerId), eq(users.role, "customer"))).limit(1);
+    if (!before) throw new DomainError("not_found");
+    const [profileBefore] = await tx.select().from(customerProfiles).where(eq(customerProfiles.userId, customerId)).limit(1);
+    await assertContactFree(tx, v.phone, v.email, customerId);
+    await tx.update(users).set({ firstName: v.firstName, lastName: v.lastName, phone: v.phone, email: v.email }).where(eq(users.id, customerId));
+    const profile = {
       type: v.type,
       companyName: v.companyName,
       nip: v.nip,
       preferredChannel: input.preferredChannel ?? null,
       staffNotes: input.staffNotes?.trim() || null,
-      contactPersonId: actor.user.id,
-      createdBy: actor.user.id,
-    });
-    await recordAudit(tx, ctx, {
+    };
+    await tx.update(customerProfiles).set(profile).where(eq(customerProfiles.userId, customerId));
+    await recordAudit(tx, auditContext(actor), {
       entity: "customer",
-      entityId: user.id,
-      action: "create",
-      after: { firstName: v.firstName, lastName: v.lastName, type: v.type, companyName: v.companyName },
+      entityId: customerId,
+      action: "update",
+      before: {
+        firstName: before.firstName,
+        lastName: before.lastName,
+        phone: before.phone,
+        email: before.email,
+        type: profileBefore?.type,
+        companyName: profileBefore?.companyName,
+        nip: profileBefore?.nip,
+        preferredChannel: profileBefore?.preferredChannel,
+      },
+      after: { firstName: v.firstName, lastName: v.lastName, phone: v.phone, email: v.email, ...profile },
     });
-    const invite = await sendInviteTx(tx, user.id, actor.user.id, input.vehicleLabel ?? null);
-    return { userId: user.id, invite };
   });
+}
+
+/** Mark or unmark VIP (capability customers.vip). */
+export async function setVip(actor: Actor, customerId: string, vip: boolean, note: string | null) {
+  assertStaff(actor);
+  assertCapability(actor, "customers.vip");
+  await db.transaction(async (tx) => {
+    const [before] = await tx.select().from(customerProfiles).where(eq(customerProfiles.userId, customerId)).limit(1);
+    if (!before) throw new DomainError("not_found");
+    await tx
+      .update(customerProfiles)
+      .set({ vip, vipSince: vip ? before.vipSince ?? now() : null, vipNote: vip ? note?.trim() || null : null })
+      .where(eq(customerProfiles.userId, customerId));
+    await recordAudit(tx, auditContext(actor), {
+      entity: "customer",
+      entityId: customerId,
+      action: "vip",
+      before: { vip: before.vip, vipNote: before.vipNote },
+      after: { vip, vipNote: note },
+    });
+  });
+}
+
+/** Customer card (spec §3): contact, VIP, consents, invite status, cars, communication log, notes. */
+export async function getCustomerCard(actor: Actor, customerId: string) {
+  assertStaff(actor);
+  if (!/^[0-9a-f-]{36}$/i.test(customerId)) throw new DomainError("not_found");
+  const [row] = await db
+    .select({ user: users, profile: customerProfiles })
+    .from(users)
+    .innerJoin(customerProfiles, eq(customerProfiles.userId, users.id))
+    .where(and(eq(users.id, customerId), eq(users.role, "customer")))
+    .limit(1);
+  if (!row) throw new DomainError("not_found");
+  const [consents, cars, log] = await Promise.all([
+    getConsents(customerId),
+    vehiclesOfCustomer(customerId, { includeArchived: true }),
+    db
+      .select({
+        id: outboundMessages.id,
+        channel: outboundMessages.channel,
+        templateKey: outboundMessages.templateKey,
+        subject: outboundMessages.subject,
+        body: outboundMessages.bodyRendered,
+        status: outboundMessages.status,
+        senderType: outboundMessages.senderType,
+        senderId: outboundMessages.senderId,
+        createdAt: outboundMessages.createdAt,
+      })
+      .from(outboundMessages)
+      .where(eq(outboundMessages.userId, customerId))
+      .orderBy(desc(outboundMessages.createdAt))
+      .limit(30),
+  ]);
+  const active = await activeVisitsByVehicle(cars.map((c) => c.id));
+  const { passwordHash: _p, totpSecretEnc: _t, ...user } = row.user;
+  return { user, profile: row.profile, consents, cars: cars.map((c) => ({ ...c, activeVisit: active.get(c.id) ?? null })), log };
 }
 
 /** Send or resend the activation invite. Previous invite links stop working. */
 export async function resendInvite(actor: Actor, customerId: string) {
   assertStaff(actor);
   return db.transaction(async (tx) => {
-    const result = await sendInviteTx(tx, customerId, actor.user.id, null);
-    await recordAudit(tx, auditContext(actor), {
-      entity: "customer",
-      entityId: customerId,
-      action: "invite_resent",
-      after: result,
-    });
+    const cars = await vehiclesOfCustomer(customerId);
+    const result = await sendInviteTx(tx, customerId, actor.user.id, cars[0] ? vehicleLabel(cars[0]) : null);
+    await recordAudit(tx, auditContext(actor), { entity: "customer", entityId: customerId, action: "invite_resent", after: result });
     return result;
   });
 }
 
-async function sendInviteTx(tx: Tx, customerId: string, actorId: string | null, vehicleLabel: string | null) {
+async function sendInviteTx(tx: Tx, customerId: string, actorId: string | null, label: string | null) {
   const [user] = await tx.select().from(users).where(eq(users.id, customerId)).limit(1);
   if (!user || user.role !== "customer") throw new DomainError("not_found");
   if (user.status === "deactivated") throw new DomainError("invalid_state");
@@ -132,16 +277,13 @@ async function sendInviteTx(tx: Tx, customerId: string, actorId: string | null, 
       channel,
       to: (user.email ?? user.phone)!,
       templateKey: "account_invite",
-      vars: { imię: user.firstName, pojazd: vehicleLabel ?? "Twojego auta", link },
+      vars: { imię: user.firstName, pojazd: label ?? "Twojego auta", link },
       senderType: actorId ? "employee" : "system",
       senderId: actorId,
       inInbox: false,
     },
     tx,
   );
-  await tx
-    .update(customerProfiles)
-    .set({ inviteStatus: "sent", inviteSentAt: now() })
-    .where(eq(customerProfiles.userId, user.id));
+  await tx.update(customerProfiles).set({ inviteStatus: "sent", inviteSentAt: now() }).where(eq(customerProfiles.userId, user.id));
   return { channel, to: channel === "email" ? user.email! : user.phone! };
 }

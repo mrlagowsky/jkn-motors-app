@@ -6,6 +6,8 @@ export const QUEUES = {
   outboundSend: "outbound.send",
   /** Housekeeping: expired tokens, old rate-limit hits, stale sessions. */
   maintenance: "maintenance.daily",
+  /** Resize photos / transcode videos after upload. */
+  mediaProcess: "media.process",
 } as const;
 
 export type QueueName = (typeof QUEUES)[keyof typeof QUEUES];
@@ -22,6 +24,9 @@ export const QUEUE_DEFINITIONS: Array<{ name: QueueName } & Omit<Queue, "name">>
     notify: true,
   },
   { name: QUEUES.maintenance, retryLimit: 1, expireInSeconds: 600 },
+  // Video transcoding can take minutes; photos are quick.
+  { name: QUEUES.mediaProcess, retryLimit: 2, retryDelay: 30, expireInSeconds: 1800, notify: true },
 ];
 
 export type OutboundSendJob = { outboundMessageId: string };
+export type MediaProcessJob = { assetId: string };

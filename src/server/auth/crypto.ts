@@ -9,7 +9,7 @@ import {
 } from "node:crypto";
 import { env } from "../env";
 
-type KeyPurpose = "token-mac" | "totp-enc";
+type KeyPurpose = "token-mac" | "totp-enc" | "media-url";
 
 const keyCache = new Map<KeyPurpose, Buffer>();
 
@@ -39,6 +39,11 @@ export function randomCode(): string {
  */
 export function hashToken(token: string): string {
   return createHmac("sha256", key("token-mac")).update(token).digest("base64url");
+}
+
+/** Short MAC for signed media URLs. */
+export function mediaUrlMac(value: string): string {
+  return createHmac("sha256", key("media-url")).update(value).digest("base64url").slice(0, 32);
 }
 
 export function safeEqual(a: string, b: string): boolean {
