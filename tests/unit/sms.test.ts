@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { smsCost, smsInfo, transliteratePolish } from "@/lib/sms";
+import { composeOneToOneSms, smsCost, smsInfo, transliteratePolish } from "@/lib/sms";
 
 // Build spec §15 scenario 6: SMS counter.
 describe("smsInfo", () => {
@@ -39,5 +39,26 @@ describe("smsInfo", () => {
   it("estimates cost only when the price per part is known", () => {
     expect(smsCost(smsInfo("a".repeat(161)), 9)).toBe(18);
     expect(smsCost(smsInfo("a"), null)).toBeNull();
+  });
+});
+
+describe("composeOneToOneSms (spec §6)", () => {
+  const vars = { imię: "Łukasz", pojazd: "Ford Mustang", godziny: null };
+  const link = "https://app.jkn.test/s/abc";
+
+  it("fills placeholders and keeps an explicit link where it is", () => {
+    expect(composeOneToOneSms("{imię}, {pojazd} gotowy: {link_do_auta} Dzięki!", vars, { link, transliterate: false })).toBe(
+      "Łukasz, Ford Mustang gotowy: https://app.jkn.test/s/abc Dzięki!",
+    );
+  });
+
+  it("appends the link when the text has none (a named sender cannot get replies)", () => {
+    expect(composeOneToOneSms("Prosimy o kontakt.", vars, { link, transliterate: false })).toBe("Prosimy o kontakt. https://app.jkn.test/s/abc");
+  });
+
+  it("drops an optional segment whose fact is unknown and transliterates on request", () => {
+    const body = composeOneToOneSms("Zapraszamy po odbiór auta.[[ Godziny: {godziny}.]]", vars, { link, transliterate: true });
+    expect(body).toBe("Zapraszamy po odbior auta. https://app.jkn.test/s/abc");
+    expect(smsInfo(body).encoding).toBe("gsm7");
   });
 });

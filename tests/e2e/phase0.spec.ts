@@ -41,11 +41,16 @@ test("Phase 0 gate: an employee signs in with 2FA; a new customer gets an invite
   await page.getByRole("button", { name: "Dodaj nowy" }).click();
   await page.getByRole("menuitem", { name: "Nowy klient" }).click();
   await expect(page).toHaveURL(/\/nowy-klient$/);
+  // Search first (spec §3), then details → car (later) → consents (at activation).
+  await page.getByRole("button", { name: "To nowy klient" }).click();
   await page.getByLabel("Imię", { exact: true }).fill("Ola");
   await page.getByLabel("Nazwisko", { exact: true }).fill("Testowa");
   await page.getByLabel("Telefon", { exact: true }).fill("600 700 800");
   await page.getByLabel("E-mail", { exact: true }).fill("ola@e2e.test");
-  await page.getByRole("button", { name: "Zapisz i wyślij zaproszenie" }).click();
+  await page.getByRole("button", { name: "Dalej" }).click();
+  await page.getByText("Dodam auto później").click();
+  await page.getByRole("button", { name: "Dalej" }).click();
+  await page.getByRole("button", { name: "Klient zdecyduje przy aktywacji" }).click();
   await expect(page.getByText("Zaproszenie wysłane e-mailem na ola@e2e.test.")).toBeVisible();
 
   // The invite e-mail (fake provider) carries the activation link.

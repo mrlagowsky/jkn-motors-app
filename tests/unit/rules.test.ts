@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import pl from "../../messages/pl.json";
+import { STATUS_LABELS_PL } from "@/lib/statuses";
 import {
   CAPABILITIES,
   DEFAULT_EMPLOYEE_CAPABILITIES,
@@ -84,6 +85,7 @@ describe("translations", () => {
     };
     for (const s of spec.statuses) {
       expect((pl.statuses as Record<string, string>)[s.key]).toBe(s.label_pl);
+      expect(STATUS_LABELS_PL[s.key]).toBe(s.label_pl); // used in SMS and e-mail
     }
   });
   it("capability labels exist for every capability", () => {

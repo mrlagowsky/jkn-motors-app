@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import { getTranslations } from "next-intl/server";
 import { InstallGuide } from "@/components/pwa/install-guide";
+import { PushToggle } from "@/components/pwa/push-toggle";
+import { vapidPublicKey } from "@/server/messaging/providers";
 import { ButtonLink } from "@/components/ui/button";
 import { requireCustomer } from "@/server/auth/next";
 
@@ -20,6 +22,7 @@ export default async function WelcomePage() {
         <p className="text-muted">{t("lead")}</p>
       </div>
       <InstallGuide />
+      <PushToggle vapidPublicKey={vapidPublicKey()} />
       <ButtonLink href="/garaz" block>
         {t("continue")}
       </ButtonLink>

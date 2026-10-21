@@ -33,5 +33,35 @@ See `docs/assumptions.md` — notably A-01 (Cache Components off for a strict CS
 - Staging deployment in the EU (Q6) — the spec's phase-0 gate includes "EU staging deploy"; not done because hosting isn't chosen.
 - Passkeys for staff (spec allows "TOTP **or** passkey"; TOTP done).
 
-## Phase 1 — Digital service book (next)
-Customers and cars (search, VIN scan/decode, VIP, consents on the staff phone), visits and service items with rules R1–R8, recommendations, media pipeline (resumable upload, offline queue, transcoding), progress updates and notifications, quality check and handover, past records, customer garage/car/visit/history screens, custom SMS, catalogue and template editing, audit log search/export.
+## Phase 1 — Digital service book: built (21.10.2026), pilot pending
+
+**Exit gate (build spec §15):** "2-week pilot with 5–10 real customers; at least 90 % of pilot visits recorded in the app" — for the owner, once the app is deployed with real SMS/e-mail (Q4–Q6). What is verified now: spec scenarios 2, 3, 5 and 6 in `tests/e2e/phase1.spec.ts` (phone viewport), and the whole visit flow walked through by hand in the browser: check-in → diagnosis → approval → items → updates → quality check by a second person → handover → the customer's garage, car, visit and the signed-out short link.
+
+### Built
+
+- **Search and records:** one search box for name, phone, plate, VIN (last 6), company, accent-insensitive with trigram fuzzy matching; recently opened records; duplicate hints while typing.
+- **New customer in under 3 minutes:** one multi-step form (search first → details → first car → consents on the staff phone handed to the customer); VIN check digit, NHTSA decode and camera VIN scan; miles converted to km; invite sent automatically. VIP with note (capability `customers.vip`).
+- **Customer card and car page:** contact actions, consents, invite status, cars, communication log with the sender's name (sign-in messages hidden from staff), notes; car tabs History / Reminders / Recommendations / Photos / Data; mileage readings; archive.
+- **Visits:** numbering JKN-YYYY-NNNN, statuses and transitions from `order-statuses.json`, assigned staff, ETA, customer request, status history. Rules enforced in `src/server/visits/rules.ts` and the services: **R1** scope approval (method, time, who), **R2** extra-work approval for items after approval, **R3** diagnosis video or written reason, **R4** quality check by someone other than the performers (admin override with reason), **R5** torque confirmation on flagged actions, **R6** parts shown or a reason, **R7** protection checklist before work, **R8** marketing use only with consent and plates covered. Closed visits lock; edits need `records.edit_closed` and a reason (audited). Past records (backfill, other workshops).
+- **Service items:** catalogue or free text, kind, component, plain-language description, parts list, labour hours × rate or amount, parts, VAT, gross; performer and date; next due date/km pre-filled from the catalogue and turned into reminders; quick-add chips (most used); duplicate; draft autosave. Costs hidden without `costs.view`.
+- **Recommendations:** severity, reason, due date/km, cost range; scheduled / declined (with reason) / done (closed by an item); shown to the customer with "Umów" and "Mam pytanie".
+- **Media:** camera, video and gallery pickers; offline queue in IndexedDB with resumable tus uploads that continue when signal returns; private storage, sharp web sizes, optional FFmpeg MP4/HLS/poster; signed 15-minute URLs (HLS segments signed too); per-file flags (visible, plates covered, marketing OK with R8 checks), car cover photo; "Szybkie zdjęcie" from the "+" menu.
+- **Progress updates:** text + photos/videos + stage (renovation steps too), notification choice (none / push + e-mail / SMS), internal notes; updates within 30 minutes produce one notification; the "new photos" text only when there are photos.
+- **Notifications:** customer-facing status messages for the configured statuses, web push (VAPID) with an opt-in toggle in Konto, e-mail, SMS; short links (128-bit tokens, stored as HMACs, expire, click count) that open the exact screen; read-only view when signed out; nothing for another signed-in customer.
+- **Customer app:** Garaż (one car opens directly), car page (hero, VIN tap-to-reveal, mileage update, "Teraz", upcoming dates with "Dlaczego to ważne", recommendations, searchable history with net/VAT for companies, photos, own nickname), visit page (timeline, ETA, team, feed, work done, summary), Terminy (read-only), push toggle. Recently opened pages readable offline; cache cleared at sign-out.
+- **Wyślij SMS** (`sms.send`): from the customer card or the car page; templates or free text with `{imię}`, `{pojazd}`, `{link_do_auta}`, `{godziny}`; live counter of characters, parts and cost, "Bez polskich znaków", the no-marketing-consent warning, exact preview; the car link is appended; goes through the queue and the log; audited.
+- **Admin:** catalogue editing (create, edit, archive/restore; intervals, season, torque, quick add, reminder template, "Dlaczego to ważne"); template editing per event and channel with placeholder checks, live preview on sample data, SMS counter, on/off and restore default; audit log search (text incl. before/after values, object, person, dates), paging and CSV export (step-up 2FA, export audited).
+- **Forms:** keep typed values when the server rejects them and mark the fields in error (A-21).
+- **Tests:** 82 unit/integration tests (real PostgreSQL), 7 Playwright end-to-end scenarios (phase 0 + phase 1).
+
+### Assumptions made this phase
+See `docs/assumptions.md` A-15 … A-28 — notably A-15 (strict R2), A-18 (FFmpeg optional), A-22 (sign-in messages hidden from staff), A-25 (short links and other accounts), A-26 (audit CSV with step-up 2FA).
+
+### Missing / next
+- FFmpeg isn't installed on the dev machine, so video transcoding (HLS, posters) is untested here; scenario 3's "plays on iPhone and Android" needs FFmpeg on the host (Q31).
+- Real SMS / e-mail providers (Q4, Q5) and VAPID keys for real push in each environment.
+- Owner review: strict R2 (Q30), drafted texts (Q29, Q33), service intervals (Q11).
+- Staging deployment (Q6) — still open from phase 0.
+
+## Phase 2 — Reminders and engagement (next)
+Reminder engine and schedule (states, mileage projection, quiet hours, caps), VIP call-first, staff call list ("Do kontaktu"), appointment requests, campaign creator, events and RSVP, reports, RODO tools. Exit gate: the first real campaign sent to consenting customers; one month of reminder logs reviewed by the owner.

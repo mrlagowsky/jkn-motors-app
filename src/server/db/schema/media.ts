@@ -107,7 +107,7 @@ export const pushSubscriptions = pgTable(
   (t) => [uniqueIndex("push_subscriptions_endpoint_key").on(t.endpoint), index("push_subscriptions_user_idx").on(t.userId)],
 );
 
-export type ShortLinkScope = { type: "visit"; visitId: string } | { type: "vehicle"; vehicleId: string };
+export type ShortLinkScope = { type: "visit"; visitId: string } | { type: "vehicle"; vehicleId: string } | { type: "garage" };
 
 /**
  * Short links in messages (spec §6). The token (≥ 128 bits) is stored as an

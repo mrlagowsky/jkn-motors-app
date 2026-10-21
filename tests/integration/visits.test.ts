@@ -219,16 +219,26 @@ describe("progress updates (spec §15 scenario 3, notifications)", () => {
     const v = await checkIn(A, s.vehicleId, { mileage: { value: 64000, unit: "km" } });
     const t0 = new Date();
     setClock(() => t0);
-    const first = await postProgressUpdate(A, v.id, { text: "Zdjęte koło", notify: "push_email" });
+    const first = await postProgressUpdate(A, v.id, { text: "Zdjęte koło", notify: "push_email", mediaQueued: 2 });
     setClock(() => new Date(t0.getTime() + 10 * 60_000));
-    const second = await postProgressUpdate(A, v.id, { text: "Nowe tarcze", notify: "push_email" });
+    const second = await postProgressUpdate(A, v.id, { text: "Nowe tarcze", notify: "push_email", mediaQueued: 1 });
     expect(first.notified).toBe(true);
     expect(second.notified).toBe(false);
     const sent = await db.select().from(outboundMessages).where(eq(outboundMessages.templateKey, "progress_update"));
     expect(sent).toHaveLength(1);
     setClock(() => new Date(t0.getTime() + 45 * 60_000));
-    expect((await postProgressUpdate(A, v.id, { text: "Gotowe do kontroli", notify: "sms" })).notified).toBe(true);
+    expect((await postProgressUpdate(A, v.id, { text: "Gotowe do kontroli", notify: "sms", mediaQueued: 3 })).notified).toBe(true);
     const sms = await db.select().from(outboundMessages).where(and(eq(outboundMessages.templateKey, "progress_update"), eq(outboundMessages.channel, "sms")));
     expect(sms[0]?.bodyRendered).toMatch(/^Nowe zdjęcia z prac przy Porsche 911\. Zobacz: http/);
+  });
+
+  it("a text-only update does not promise photos", async () => {
+    const s = await setup();
+    const A = actorFor(s.mechanic);
+    const v = await checkIn(A, s.vehicleId, { mileage: { value: 64000, unit: "km" } });
+    expect((await postProgressUpdate(A, v.id, { text: "Czekamy na decyzję co do tarcz", notify: "sms" })).notified).toBe(true);
+    const sms = await db.select().from(outboundMessages).where(and(eq(outboundMessages.templateKey, "progress_note"), eq(outboundMessages.channel, "sms")));
+    expect(sms[0]?.bodyRendered).toMatch(/^JKN Motors: mamy nowe informacje z prac przy Porsche 911\. Zobacz: http/);
+    await expect(postProgressUpdate(A, v.id, { text: "  ", notify: "sms" })).rejects.toMatchObject({ code: "validation" });
   });
 });

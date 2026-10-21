@@ -1,21 +1,85 @@
-import type { Metadata } from "next";
+import type { Metadata, Route } from "next";
+import Link from "next/link";
 import { getTranslations } from "next-intl/server";
+import { ChevronRightIcon } from "@/components/ui/icons";
 import { EmptyState, Page, ScreenHeader } from "@/components/ui/layout";
+import { StatusChip } from "@/components/ui/status";
 import { requireStaff } from "@/server/auth/next";
+import { workshopBoard } from "@/server/visits/queries";
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getTranslations("staff.workshop");
   return { title: t("title") };
 }
 
-/** Cars currently in the workshop, grouped by status (phase 1). */
-export default async function WorkshopPage() {
-  await requireStaff();
+const ORDER = ["checked_in", "diagnosing", "in_progress", "waiting_parts", "on_hold", "quality_check", "ready"];
+
+/** Cars currently in, grouped by status; filter "Moje"; VIP badge; overdue ready dates in red (spec §9). */
+export default async function WorkshopPage({ searchParams }: PageProps<"/warsztat">) {
+  const actor = await requireStaff();
+  const { filtr } = await searchParams;
+  const mine = filtr === "moje";
   const t = await getTranslations("staff.workshop");
+  const tw = await getTranslations("workshopBoard");
+  const ts = await getTranslations("statuses");
+  const tl = await getTranslations("labels");
+  const rows = await workshopBoard(actor, { mine });
+  const today = new Date().toISOString().slice(0, 10);
+  const groups = ORDER.map((s) => ({ status: s, rows: rows.filter((r) => r.status === s) })).filter((g) => g.rows.length);
   return (
     <Page>
       <ScreenHeader title={t("title")} />
-      <EmptyState>{t("empty")}</EmptyState>
+      <div className="mb-5 flex gap-2">
+        {[
+          { key: "all", href: "/warsztat", label: tw("all"), active: !mine },
+          { key: "mine", href: "/warsztat?filtr=moje", label: tw("mine"), active: mine },
+        ].map((f) => (
+          <Link key={f.key} href={f.href as Route} aria-current={f.active ? "page" : undefined} className={`min-h-touch rounded-full border px-5 pt-3 font-semibold ${f.active ? "border-red bg-red/15" : "border-line"}`}>
+            {f.label}
+          </Link>
+        ))}
+      </div>
+      {groups.length === 0 ? (
+        <EmptyState>{t("empty")}</EmptyState>
+      ) : (
+        <div className="space-y-6">
+          {groups.map((g) => (
+            <section key={g.status} aria-label={ts(g.status as "ready")}>
+              <h2 className="mb-2 flex items-center gap-2">
+                <StatusChip status={g.status} />
+                <span className="text-muted">{g.rows.length}</span>
+              </h2>
+              <ul className="divide-y divide-line border-y border-line">
+                {g.rows.map((r) => {
+                  const overdue = r.eta != null && r.eta < today && r.status !== "ready";
+                  return (
+                    <li key={r.id}>
+                      <Link href={`/wizyty/${r.id}` as Route} className="flex min-h-touch items-center justify-between gap-3 py-3 hover:text-red2">
+                        <span className="min-w-0">
+                          <span className="flex items-center gap-2 font-bold">
+                            {r.make} {r.model}
+                            {r.vip && <span className="rounded border border-red px-1 text-[11px] text-red2">{tl("vip")}</span>}
+                          </span>
+                          <span className="block text-[15px] text-muted">
+                            {[r.plate, `${r.customerFirst} ${r.customerLast}`, r.number].filter(Boolean).join(" · ")}
+                          </span>
+                          {r.eta && (
+                            <span className={`text-[13px] ${overdue ? "font-bold text-danger" : "text-muted"}`}>
+                              {tw("eta", { date: r.eta.split("-").reverse().join(".") })}
+                              {overdue ? ` · ${tw("overdue")}` : ""}
+                            </span>
+                          )}
+                        </span>
+                        <ChevronRightIcon className="shrink-0 text-muted" />
+                      </Link>
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          ))}
+        </div>
+      )}
     </Page>
   );
 }

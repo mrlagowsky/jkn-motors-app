@@ -41,6 +41,7 @@ export default defineConfig({
       DATABASE_URL: TEST_DB,
       APP_URL: BASE_URL,
       NEXT_DIST_DIR: ".next-e2e",
+      STORAGE_DIR: "./storage-e2e",
       PASSWORD_BREACH_CHECK: "off",
     },
   },

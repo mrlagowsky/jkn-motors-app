@@ -1,4 +1,5 @@
 import { and, desc, eq, ne, or } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { isValidNip, normalizeEmail, normalizeNip, toE164 } from "@/lib/identity";
 import { vehicleLabel } from "@/lib/vehicle";
 import { recordAudit } from "../audit/log";
@@ -12,6 +13,7 @@ import { customerProfiles, outboundMessages, users } from "../db/schema";
 import { env } from "../env";
 import { DomainError, validationError, type FieldIssue } from "../errors";
 import { queueMessage } from "../messaging/outbound";
+import { SECRET_TEMPLATE_KEYS } from "../messaging/template-defaults";
 import { getSettings } from "../settings/service";
 import { activeVisitsByVehicle, createVehicleTx, vehiclesOfCustomer, type VehicleInput } from "../vehicles/service";
 
@@ -225,6 +227,7 @@ export async function getCustomerCard(actor: Actor, customerId: string) {
     .where(and(eq(users.id, customerId), eq(users.role, "customer")))
     .limit(1);
   if (!row) throw new DomainError("not_found");
+  const sender = alias(users, "sender");
   const [consents, cars, log] = await Promise.all([
     getConsents(customerId),
     vehiclesOfCustomer(customerId, { includeArchived: true }),
@@ -238,16 +241,24 @@ export async function getCustomerCard(actor: Actor, customerId: string) {
         status: outboundMessages.status,
         senderType: outboundMessages.senderType,
         senderId: outboundMessages.senderId,
+        senderName: sender.firstName,
         createdAt: outboundMessages.createdAt,
       })
       .from(outboundMessages)
+      .leftJoin(sender, eq(sender.id, outboundMessages.senderId))
       .where(eq(outboundMessages.userId, customerId))
       .orderBy(desc(outboundMessages.createdAt))
       .limit(30),
   ]);
   const active = await activeVisitsByVehicle(cars.map((c) => c.id));
   const { passwordHash: _p, totpSecretEnc: _t, ...user } = row.user;
-  return { user, profile: row.profile, consents, cars: cars.map((c) => ({ ...c, activeVisit: active.get(c.id) ?? null })), log };
+  return {
+    user,
+    profile: row.profile,
+    consents,
+    cars: cars.map((c) => ({ ...c, activeVisit: active.get(c.id) ?? null })),
+    log: log.map((m) => (m.templateKey && SECRET_TEMPLATE_KEYS.has(m.templateKey) ? { ...m, body: null, hidden: true } : { ...m, hidden: false })),
+  };
 }
 
 /** Send or resend the activation invite. Previous invite links stop working. */

@@ -2,15 +2,16 @@ import type { Metadata } from "next";
 import { getTranslations } from "next-intl/server";
 import { Eyebrow } from "@/components/brand/speed-lines";
 import { InstallGuide } from "@/components/pwa/install-guide";
-import { Button } from "@/components/ui/button";
+import { PushToggle } from "@/components/pwa/push-toggle";
+import { vapidPublicKey } from "@/server/messaging/providers";
 import { buttonClass } from "@/components/ui/button-styles";
+import { SignOutButton } from "@/components/ui/sign-out-button";
 import { MapPinIcon } from "@/components/ui/icons";
 import { Card, Page, ScreenHeader } from "@/components/ui/layout";
 import { formatPhone } from "@/lib/identity";
 import { requireCustomer } from "@/server/auth/next";
 import { getConsents } from "@/server/consents/service";
 import { getSettings } from "@/server/settings/service";
-import { signOutAction } from "../../sign-out-action";
 import { ConsentsForm } from "./consents-form";
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -109,6 +110,9 @@ export default async function AccountPage() {
 
         <Card>
           <InstallGuide />
+          <div className="mt-4">
+            <PushToggle vapidPublicKey={vapidPublicKey()} />
+          </div>
         </Card>
 
         <Card>
@@ -116,11 +120,7 @@ export default async function AccountPage() {
           <p className="text-[15px] text-muted">{t("deleteLead", { email: business.email })}</p>
         </Card>
 
-        <form action={signOutAction}>
-          <Button type="submit" variant="secondary" block>
-            {tc("signOut")}
-          </Button>
-        </form>
+        <SignOutButton label={tc("signOut")} />
       </div>
     </Page>
   );

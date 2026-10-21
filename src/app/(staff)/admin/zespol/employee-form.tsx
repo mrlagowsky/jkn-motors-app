@@ -1,11 +1,12 @@
 "use client";
 
 import { useTranslations } from "next-intl";
-import { useActionState, useState } from "react";
+import { useState } from "react";
 import { Eyebrow } from "@/components/brand/speed-lines";
 import { SubmitButton } from "@/components/ui/button";
 import { Checkbox, Field } from "@/components/ui/field";
 import { Notice } from "@/components/ui/layout";
+import { ServerForm, useServerForm } from "@/components/ui/server-form";
 import type { FormState } from "@/server/actions";
 
 const CAPABILITIES = [
@@ -43,7 +44,7 @@ export function EmployeeForm({
   const tr = useTranslations("admin.roles");
   const tcap = useTranslations("admin.capabilities");
   const tc = useTranslations("common");
-  const [state, action] = useActionState<FormState, FormData>(serverAction, {});
+  const { state, formProps } = useServerForm(serverAction);
   const [role, setRole] = useState(initial.role);
   const [caps, setCaps] = useState<string[]>(initial.capabilities);
   const f = state.fieldErrors ?? {};
@@ -60,7 +61,7 @@ export function EmployeeForm({
   };
 
   return (
-    <form action={action} className="space-y-6" noValidate>
+    <ServerForm form={formProps} className="space-y-6">
       {state.error && <Notice tone="danger">{state.error}</Notice>}
       {state.message && <Notice tone="success">{state.message}</Notice>}
       {initial.id && <input type="hidden" name="id" value={initial.id} />}
@@ -136,6 +137,6 @@ export function EmployeeForm({
       </fieldset>
 
       <SubmitButton>{mode === "invite" ? t("submitInvite") : t("saveChanges")}</SubmitButton>
-    </form>
+    </ServerForm>
   );
 }

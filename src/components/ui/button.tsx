@@ -30,13 +30,14 @@ export function SubmitButton({
   variant = "primary",
   block = true,
   className = "",
+  disabled,
   ...props
 }: Omit<ComponentProps<"button">, "type"> & { children: ReactNode; variant?: Variant; block?: boolean }) {
   const { pending } = useFormStatus();
   return (
     <button
       type="submit"
-      disabled={pending || props.disabled}
+      disabled={pending || disabled}
       aria-busy={pending}
       className={`${buttonClass(variant, block)} ${className}`}
       {...props}

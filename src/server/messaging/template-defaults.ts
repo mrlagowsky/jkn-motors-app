@@ -104,6 +104,31 @@ export const TEMPLATE_DEFAULTS: TemplateDefault[] = [
     subject: "Nowe zdjęcia z prac przy {pojazd}",
     bodyPl: "Nowe zdjęcia z prac przy {pojazd}.\n\nZobacz: {link}",
   },
+  // A progress update without photos [PROPOZYCJA]: the spec's "Nowe zdjęcia"
+  // text would promise photos that are not there.
+  {
+    key: "progress_note",
+    channel: "push",
+    kind: "operational",
+    labelPl: "Nowe informacje z prac",
+    subject: "Nowe informacje z prac",
+    bodyPl: "Mamy nowe informacje z prac przy {pojazd}.",
+  },
+  {
+    key: "progress_note",
+    channel: "sms",
+    kind: "operational",
+    labelPl: "Nowe informacje z prac (SMS)",
+    bodyPl: "JKN Motors: mamy nowe informacje z prac przy {pojazd}. Zobacz: {link}",
+  },
+  {
+    key: "progress_note",
+    channel: "email",
+    kind: "operational",
+    labelPl: "Nowe informacje z prac (e-mail)",
+    subject: "Nowe informacje z prac przy {pojazd}",
+    bodyPl: "Mamy nowe informacje z prac przy {pojazd}.\n\nZobacz: {link}",
+  },
   {
     key: "visit_summary",
     channel: "email",
@@ -180,7 +205,8 @@ function statusTemplates(key: string, labelPl: string, subject: string, body: st
 
 /**
  * One-to-one SMS templates for staff ("Wyślij SMS", spec §6) [PROPOZYCJA].
- * Placeholders: {imię}, {pojazd}, {link_do_auta}, {godziny}.
+ * Placeholders: {imię}, {pojazd}, {link_do_auta}, {godziny}. The screen
+ * offers every active sms template whose key starts with "custom_".
  */
 TEMPLATE_DEFAULTS.push(
   {
@@ -213,6 +239,12 @@ export const LEGACY_BODIES: Record<string, string[]> = {
   ],
   "progress_update:push": ["Nowe zdjęcia z prac przy {pojazd}. Zobacz: {link}"],
 };
+
+/**
+ * Messages that carry a sign-in code or an activation link. Staff never see
+ * their text (it would let an employee sign in as the customer).
+ */
+export const SECRET_TEMPLATE_KEYS: ReadonlySet<string> = new Set(["account_invite", "sign_in_code", "staff_invite"]);
 
 /** Placeholders a body uses, e.g. "{imię}" → "imię". */
 export function placeholdersOf(body: string): string[] {

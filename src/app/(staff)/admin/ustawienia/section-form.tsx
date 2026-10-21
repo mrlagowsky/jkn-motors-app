@@ -1,11 +1,10 @@
 "use client";
 
 import { useTranslations } from "next-intl";
-import { useActionState } from "react";
 import { SubmitButton } from "@/components/ui/button";
 import { Checkbox, Field, TextArea, Toggle } from "@/components/ui/field";
 import { Missing, Notice } from "@/components/ui/layout";
-import type { FormState } from "@/server/actions";
+import { ServerForm, useServerForm } from "@/components/ui/server-form";
 import { saveSettingsAction } from "./actions";
 import { getPath, labelKey, SECTION_FIELDS, STATUS_KEYS, type SectionKey } from "./fields";
 
@@ -18,11 +17,11 @@ export function SectionForm({ section, values }: { section: SectionKey; values: 
   const tf = useTranslations(`settingsFields.${section}`);
   const ts = useTranslations("statuses");
   const tc = useTranslations("common");
-  const [state, action] = useActionState<FormState, FormData>(saveSettingsAction, {});
+  const { state, formProps } = useServerForm(saveSettingsAction);
   const weekdays = t.raw("weekdays") as string[];
 
   return (
-    <form action={action} className="space-y-5" noValidate>
+    <ServerForm form={formProps} className="space-y-5">
       <input type="hidden" name="_section" value={section} />
       {SECTION_FIELDS[section].map((def) => {
         const id = `${section}-${def.path}`;
@@ -124,6 +123,6 @@ export function SectionForm({ section, values }: { section: SectionKey; values: 
       {state.error && <Notice tone="danger">{state.error}</Notice>}
       {state.message && <Notice tone="success">{state.message}</Notice>}
       <SubmitButton variant="secondary">{tc("save")}</SubmitButton>
-    </form>
+    </ServerForm>
   );
 }

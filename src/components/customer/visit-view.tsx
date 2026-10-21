@@ -1,0 +1,137 @@
+/* eslint-disable @next/next/no-img-element -- staff photos are plain public paths */
+import { getTranslations } from "next-intl/server";
+import { Eyebrow } from "@/components/brand/speed-lines";
+import { Gallery } from "@/components/media/gallery";
+import { Card, EmptyState } from "@/components/ui/layout";
+import { StatusChip, StatusTimeline } from "@/components/ui/status";
+import { formatDate, formatKm, formatMoney, formatTime } from "@/lib/format";
+import type { visitViewForCustomer } from "@/server/visits/queries";
+
+type View = Awaited<ReturnType<typeof visitViewForCustomer>>;
+
+/**
+ * Customer view of one visit (spec §8): status timeline, estimated ready
+ * date, progress feed with photos/videos, the team, work done (gross; net and
+ * VAT for companies), quality check and parts shown. Costs are omitted on
+ * read-only links.
+ */
+export async function CustomerVisitView({ view }: { view: View }) {
+  const t = await getTranslations("customerVisit");
+  const tl = await getTranslations("labels");
+  const tc = await getTranslations("car");
+  const { visit, items, totals, changes, media, updates, team } = view;
+  const reached = changes.map((c) => c.to);
+  const active = !["delivered", "cancelled"].includes(visit.status);
+  return (
+    <div className="space-y-6">
+      <header className="space-y-2">
+        <p className="eyebrow flex flex-wrap items-center gap-2">
+          <span>{t("title", { number: visit.number })}</span>
+          <StatusChip status={visit.status} />
+        </p>
+        <h1 className="display text-[clamp(1.8rem,8vw,2.6rem)]">{view.vehicle.nickname || `${view.vehicle.make} ${view.vehicle.model}`}</h1>
+        {active && visit.eta && <p className="text-lg">{t("eta", { date: visit.eta.split("-").reverse().join(".") })}</p>}
+        {visit.isBackfill && <p className="text-warning">{visit.externalWorkshopName ? `${tc("external")} · ${visit.externalWorkshopName}` : tc("backfill")}</p>}
+      </header>
+
+      {!visit.isBackfill && visit.status !== "cancelled" && (
+        <Card>
+          <Eyebrow className="mb-3">{t("timeline")}</Eyebrow>
+          <StatusTimeline status={visit.status} reached={reached} />
+        </Card>
+      )}
+
+      {team.length > 0 && (
+        <Card>
+          <Eyebrow className="mb-3">{active ? t("team") : t("teamPast")}</Eyebrow>
+          <ul className="flex flex-wrap gap-4">
+            {team.map((m) => (
+              <li key={m.firstName} className="flex items-center gap-2">
+                {m.photoUrl ? (
+                  <img src={m.photoUrl} alt="" className="h-10 w-10 rounded-full object-cover" />
+                ) : (
+                  <span aria-hidden="true" className="flex h-10 w-10 items-center justify-center rounded-full bg-bg3 font-bold">
+                    {m.firstName.slice(0, 1)}
+                  </span>
+                )}
+                <span className="font-semibold">{m.firstName}</span>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
+
+      <section aria-labelledby="feed-title">
+        <Eyebrow className="mb-3"><span id="feed-title">{t("feed")}</span></Eyebrow>
+        {updates.length === 0 ? (
+          <EmptyState>{t("feedEmpty")}</EmptyState>
+        ) : (
+          <ol className="space-y-4">
+            {updates.map((u) => (
+              <Card as="li" key={u.id}>
+                <p className="label mb-2 text-muted">
+                  {u.author.firstName} · {formatDate(u.publishedAt)} {formatTime(u.publishedAt)}
+                </p>
+                {u.text && <p className="mb-3 whitespace-pre-line">{u.text}</p>}
+                <Gallery items={u.media} />
+              </Card>
+            ))}
+          </ol>
+        )}
+      </section>
+
+      {media.length > 0 && (
+        <section aria-labelledby="media-title">
+          <Eyebrow className="mb-3"><span id="media-title">{t("media")}</span></Eyebrow>
+          <Gallery items={media} />
+        </section>
+      )}
+
+      <Card>
+        <Eyebrow className="mb-3">{t("items")}</Eyebrow>
+        {items.length === 0 ? (
+          <p className="text-muted">{t("itemsEmpty")}</p>
+        ) : (
+          <ul className="divide-y divide-line">
+            {items.map((i) => (
+              <li key={i.id} className="py-3">
+                <p className="flex justify-between gap-3">
+                  <span className="font-semibold">{i.name}</span>
+                  {i.gross != null && <span className="shrink-0">{formatMoney(i.gross)}</span>}
+                </p>
+                <p className="text-[15px] text-muted">
+                  {[tl(`kinds.${i.kind}`), i.component, i.performedBy ? t("doneBy", { name: i.performedBy }) : null].filter(Boolean).join(" · ")}
+                </p>
+                {i.description && <p className="text-[15px]">{i.description}</p>}
+                {i.parts.length > 0 && <p className="text-[15px] text-muted">{t("parts", { list: i.parts.map((p) => `${p.qty}× ${p.name}${p.brand ? ` ${p.brand}` : ""}`).join(", ") })}</p>}
+                {i.torqueConfirmed && <p className="text-[13px] text-success">{t("torque")}</p>}
+                {i.net != null && <p className="text-[13px] text-muted">{formatMoney(i.net)} {tl("net")} · {tl("vat")} {i.vatRate}%</p>}
+              </li>
+            ))}
+          </ul>
+        )}
+        {totals && items.length > 0 && (
+          <div className="mt-3 border-t border-line pt-3">
+            {totals.net != null && (
+              <p className="flex justify-between text-muted"><span>{tl("net")}</span><span>{formatMoney(totals.net)}</span></p>
+            )}
+            {totals.vat != null && (
+              <p className="flex justify-between text-muted"><span>{tl("vat")}</span><span>{formatMoney(totals.vat)}</span></p>
+            )}
+            <p className="display mt-1 flex justify-between text-2xl"><span>{t("total")}</span><span>{formatMoney(totals.gross)}</span></p>
+          </div>
+        )}
+      </Card>
+
+      {(visit.qualityCheckedBy || visit.partsShown || visit.summaryForCustomer || visit.mileageOutKm != null) && (
+        <Card>
+          <Eyebrow className="mb-3">{t("summary")}</Eyebrow>
+          {visit.summaryForCustomer && <p className="mb-2 whitespace-pre-line">{visit.summaryForCustomer}</p>}
+          {visit.qualityCheckedBy && <p className="text-[15px]">{t("qcBy", { name: visit.qualityCheckedBy })}</p>}
+          {visit.partsShown && <p className="text-[15px]">{t("partsShown")}</p>}
+          {visit.mileageOutKm != null && <p className="text-[15px] text-muted">{t("mileageOut", { km: formatKm(visit.mileageOutKm) })}</p>}
+        </Card>
+      )}
+    </div>
+  );
+}

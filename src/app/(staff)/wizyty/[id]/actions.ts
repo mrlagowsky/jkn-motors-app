@@ -1,0 +1,160 @@
+"use server";
+
+import { getTranslations } from "next-intl/server";
+import { redirect } from "next/navigation";
+import { dynamicRoute, requireStaff } from "@/server/auth/next";
+import { intOrNull } from "@/server/form-input";
+import { deleteMedia, updateMedia, type MediaStage } from "@/server/media/service";
+import { deleteItem } from "@/server/visits/items";
+import type { VisitStatus } from "@/server/visits/rules";
+import {
+  changeStatus,
+  closeBackfill,
+  handOver,
+  overrideQualityCheck,
+  recordQualityCheck,
+  recordScopeApproval,
+  setDiagnosisNoVideoReason,
+  setIntakeChecklist,
+  updateVisitDetails,
+} from "@/server/visits/service";
+import { postProgressUpdate, type NotifyChoice } from "@/server/visits/updates";
+import { validationError } from "@/server/errors";
+import { bool, formError, str, type FormState } from "@/server/actions";
+
+const strings = (form: FormData, key: string) => form.getAll(key).filter((v): v is string => typeof v === "string");
+
+async function run(fn: () => Promise<unknown>, message?: string): Promise<FormState> {
+  try {
+    await fn();
+    return { ok: true, message };
+  } catch (err) {
+    return formError(err);
+  }
+}
+
+export async function changeStatusAction(_prev: FormState, form: FormData): Promise<FormState> {
+  const actor = await requireStaff();
+  return run(() =>
+    changeStatus(actor, str(form, "id"), str(form, "to") as VisitStatus, {
+      comment: str(form, "comment") || null,
+      parts: str(form, "parts") || null,
+      partsEta: str(form, "partsEta") || null,
+    }),
+  );
+}
+
+export async function intakeAction(_prev: FormState, form: FormData): Promise<FormState> {
+  const actor = await requireStaff();
+  return run(() => setIntakeChecklist(actor, str(form, "id"), strings(form, "intake")));
+}
+
+export async function scopeAction(_prev: FormState, form: FormData): Promise<FormState> {
+  const actor = await requireStaff();
+  return run(() =>
+    recordScopeApproval(actor, str(form, "id"), {
+      method: str(form, "method"),
+      at: str(form, "at") || null,
+      note: str(form, "note") || null,
+      editReason: str(form, "editReason") || null,
+    }),
+  );
+}
+
+export async function noVideoReasonAction(_prev: FormState, form: FormData): Promise<FormState> {
+  const actor = await requireStaff();
+  return run(() => setDiagnosisNoVideoReason(actor, str(form, "id"), str(form, "reason")));
+}
+
+export async function detailsAction(_prev: FormState, form: FormData): Promise<FormState> {
+  const actor = await requireStaff();
+  return run(() =>
+    updateVisitDetails(actor, str(form, "id"), {
+      eta: str(form, "eta") || null,
+      assignedEmployeeIds: strings(form, "assigned"),
+      customerRequest: str(form, "customerRequest"),
+      editReason: str(form, "editReason") || null,
+    }),
+  );
+}
+
+export async function qualityCheckAction(_prev: FormState, form: FormData): Promise<FormState> {
+  const actor = await requireStaff();
+  return run(() => recordQualityCheck(actor, str(form, "id"), { checked: strings(form, "qc"), comment: str(form, "comment") || null }));
+}
+
+export async function overrideAction(_prev: FormState, form: FormData): Promise<FormState> {
+  const actor = await requireStaff();
+  return run(() => overrideQualityCheck(actor, str(form, "id"), str(form, "reason")));
+}
+
+export async function handoverAction(_prev: FormState, form: FormData): Promise<FormState> {
+  const actor = await requireStaff();
+  return run(async () => {
+    const km = intOrNull(str(form, "mileageOut"));
+    if (km == null || Number.isNaN(km)) throw validationError([{ field: "mileageOut", code: "invalid_mileage" }]);
+    await handOver(actor, str(form, "id"), {
+      mileageOut: { value: km, unit: str(form, "unit") === "mi" ? "mi" : "km" },
+      partsShown: bool(form, "partsShown"),
+      partsNotShownReason: str(form, "partsNotShownReason") || null,
+      summary: str(form, "summary") || null,
+    });
+  });
+}
+
+export async function closeBackfillAction(_prev: FormState, form: FormData): Promise<FormState> {
+  const actor = await requireStaff();
+  return run(() => closeBackfill(actor, str(form, "id")));
+}
+
+export async function deleteItemAction(_prev: FormState, form: FormData): Promise<FormState> {
+  const actor = await requireStaff();
+  return run(() => deleteItem(actor, str(form, "itemId"), str(form, "editReason") || null));
+}
+
+export async function postUpdateAction(_prev: FormState, form: FormData): Promise<FormState> {
+  const actor = await requireStaff();
+  const t = await getTranslations("visit");
+  try {
+    const n = str(form, "notify");
+    const notify: NotifyChoice = n === "sms" || n === "push_email" ? n : "none";
+    const r = await postProgressUpdate(actor, str(form, "id"), {
+      id: str(form, "updateId") || null,
+      text: str(form, "text") || null,
+      stage: str(form, "stage") || null,
+      notify,
+      visibleToCustomer: !bool(form, "internal"),
+      mediaQueued: intOrNull(str(form, "mediaQueued")) ?? 0,
+    });
+    return {
+      ok: true,
+      message: notify === "none" ? t("updateSaved") : r.notified ? t("updatePosted") : t("updateBundled"),
+    };
+  } catch (err) {
+    return formError(err);
+  }
+}
+
+export async function mediaFlagsAction(_prev: FormState, form: FormData): Promise<FormState> {
+  const actor = await requireStaff();
+  return run(() =>
+    updateMedia(actor, str(form, "assetId"), {
+      caption: str(form, "caption"),
+      stage: (str(form, "stage") || null) as MediaStage | null,
+      visibleToCustomer: bool(form, "visibleToCustomer"),
+      platesBlurred: bool(form, "platesBlurred"),
+      marketingOk: bool(form, "marketingOk"),
+    }),
+  );
+}
+
+export async function deleteMediaAction(_prev: FormState, form: FormData): Promise<FormState> {
+  const actor = await requireStaff();
+  const visitId = str(form, "visitId");
+  try {
+    await deleteMedia(actor, str(form, "assetId"));
+  } catch (err) {
+    return formError(err);
+  }
+  redirect(dynamicRoute(`/wizyty/${visitId}?tab=media`));
+}

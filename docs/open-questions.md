@@ -40,3 +40,7 @@ Every `[BRAK]` the build has hit, plus the questions from build spec §16 and pa
 | Q27 | Opening hours text for SMS `{godziny}` placeholder | Empty until Q1 is answered |
 | Q28 | Confirm the "Auta z USA — przygotowanie do rejestracji" service description | As on the website |
 | Q29 | Review the drafted "Dlaczego to ważne" lines and the quality checklist (assumption A-08) | Builder's drafts |
+| Q30 | R2: when the agreed work is entered item by item during the repair, should an item be markable as "covered by the approved scope" instead of needing a new approval? | Every item after approval needs its own approval (A-15) |
+| Q31 | Video processing on the server: is FFmpeg available on the chosen host (transcoding to MP4 + HLS, posters)? | Videos kept as uploaded (A-18) |
+| Q32 | Workshop phone for the end of SMS messages (spec §6: "a short link or the workshop phone") | Short link only, phone is Q1 |
+| Q33 | Texts for one-to-one SMS templates and the "new information" progress message (`custom_*`, `progress_note`) | Builder's drafts, editable in Szablony (A-23, A-24) |

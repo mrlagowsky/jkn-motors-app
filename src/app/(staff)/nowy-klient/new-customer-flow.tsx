@@ -1,0 +1,210 @@
+"use client";
+
+import Link from "next/link";
+import type { Route } from "next";
+import { useTranslations } from "next-intl";
+import { useEffect, useState, useTransition } from "react";
+import { LiveSearch } from "@/components/staff/live-search";
+import { VehicleFields } from "@/components/staff/vehicle-fields";
+import { Button, ButtonLink, SubmitButton } from "@/components/ui/button";
+import { Checkbox, Field, Select, TextArea, Toggle } from "@/components/ui/field";
+import { Notice } from "@/components/ui/layout";
+import { ServerForm, useServerForm } from "@/components/ui/server-form";
+import { formatPhone } from "@/lib/identity";
+import type { SearchResult } from "@/server/search/service";
+import { duplicatesAction } from "../szukaj/actions";
+import { createCustomerFlowAction } from "./actions";
+
+const STEPS = ["search", "customer", "vehicle", "consents"] as const;
+type Step = (typeof STEPS)[number];
+const CUSTOMER_FIELDS = ["firstName", "lastName", "phone", "email", "companyName", "nip"];
+const VEHICLE_FIELDS = ["vin", "make", "model", "modelYear", "mileage", "colourHex", "inspectionValidUntil"];
+const TOGGLES = ["service_reminders", "marketing_sms", "marketing_email", "media_use"] as const;
+
+function Duplicates({ list }: { list: SearchResult[] }) {
+  const t = useTranslations("newCustomer");
+  if (list.length === 0) return null;
+  return (
+    <Notice tone="warning">
+      <p className="font-bold">{t("mayExist")}</p>
+      <ul className="mt-2 space-y-1">
+        {list.map((d) => (
+          <li key={d.id} className="flex items-center justify-between gap-3">
+            <span>
+              {d.firstName} {d.lastName}
+              {d.phone ? ` · ${formatPhone(d.phone)}` : ""}
+            </span>
+            <Link href={`/klienci/${d.id}` as Route} className="font-bold underline underline-offset-4">
+              {t("open")}
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </Notice>
+  );
+}
+
+/**
+ * New customer on the employee's phone in under 3 minutes (spec §3):
+ * search first → details → first car → consents by the customer → save.
+ * All steps live in one form so nothing typed is lost between steps.
+ */
+export function NewCustomerFlow({
+  canVip,
+  suggestions,
+  privacyNotice,
+}: {
+  canVip: boolean;
+  suggestions: { makes: string[]; models: { make: string; model: string }[] };
+  privacyNotice: string;
+}) {
+  const t = useTranslations("newCustomer");
+  const tf = useTranslations("staff.newCustomer");
+  const tc = useTranslations("consents");
+  // Success replaces the form with the summary, so no reset.
+  const { state, formProps } = useServerForm(createCustomerFlowAction, { resetOnSuccess: false });
+  const [step, setStep] = useState<Step>("search");
+  const [type, setType] = useState("private");
+  const [vip, setVip] = useState(false);
+  const [skipVehicle, setSkipVehicle] = useState(false);
+  const [dupes, setDupes] = useState<SearchResult[]>([]);
+  const [, startDupes] = useTransition();
+  const f = state.fieldErrors ?? {};
+
+  // Jump to the step holding the first server-side error.
+  useEffect(() => {
+    if (!state.fieldErrors) return;
+    const keys = Object.keys(state.fieldErrors);
+    const target: Step | null = keys.some((k) => CUSTOMER_FIELDS.includes(k))
+      ? "customer"
+      : keys.some((k) => VEHICLE_FIELDS.includes(k))
+        ? "vehicle"
+        : null;
+    if (target) {
+      const id = window.setTimeout(() => setStep(target), 0);
+      return () => window.clearTimeout(id);
+    }
+  }, [state]);
+
+  function checkDupes(field: "phone" | "email" | "vin", value: string) {
+    if (!value.trim()) return;
+    startDupes(async () => setDupes(await duplicatesAction({ [field]: value })));
+  }
+
+  if (state.ok && state.data) {
+    return (
+      <div className="space-y-5">
+        <Notice tone="success">
+          <p className="font-bold">{t("doneTitle")}</p>
+          <p>{state.message}</p>
+        </Notice>
+        {state.data.vinWarning && <Notice tone="warning">{t("vinWarning")}</Notice>}
+        {state.data.vehicleId && (
+          <ButtonLink href={`/pojazdy/${state.data.vehicleId}/nowa-wizyta` as Route} block>
+            {t("startVisit")}
+          </ButtonLink>
+        )}
+        <ButtonLink href={`/klienci/${state.data.customerId}` as Route} variant="secondary" block>
+          {t("openCustomer")}
+        </ButtonLink>
+      </div>
+    );
+  }
+
+  const idx = STEPS.indexOf(step);
+  return (
+    <ServerForm form={formProps} className="space-y-6">
+      <ol className="flex gap-2" aria-label="Kroki">
+        {STEPS.map((s, i) => (
+          <li key={s} className={`flex-1 border-t-[3px] pt-2 text-[12px] font-bold uppercase tracking-wider ${i <= idx ? "border-red text-ink" : "border-line text-muted"}`} aria-current={i === idx ? "step" : undefined}>
+            {t(`steps.${s}`)}
+          </li>
+        ))}
+      </ol>
+      {state.error && <Notice tone="danger">{state.error}</Notice>}
+
+      <div hidden={step !== "search"} className="space-y-4">
+        <p className="text-muted">{t("searchLead")}</p>
+        <LiveSearch autoFocus />
+        <Button type="button" block onClick={() => setStep("customer")}>
+          {t("startNew")}
+        </Button>
+      </div>
+
+      <div hidden={step !== "customer"} className="space-y-5">
+        <div className="grid gap-5 sm:grid-cols-2">
+          <Field id="c_firstName" name="c_firstName" label={tf("firstName")} autoComplete="off" error={f.firstName} />
+          <Field id="c_lastName" name="c_lastName" label={tf("lastName")} autoComplete="off" error={f.lastName} />
+        </div>
+        <Field id="c_phone" name="c_phone" type="tel" inputMode="tel" label={tf("phone")} hint={tf("phoneHint")} error={f.phone} onBlur={(e) => checkDupes("phone", e.target.value)} />
+        <Field id="c_email" name="c_email" type="email" inputMode="email" autoCapitalize="none" label={tf("email")} hint={tf("emailHint")} error={f.email} onBlur={(e) => checkDupes("email", e.target.value)} />
+        <Duplicates list={dupes} />
+        <fieldset>
+          <legend className="label mb-2 text-muted">{tf("type")}</legend>
+          <div className="grid grid-cols-2 gap-3">
+            {(["private", "company"] as const).map((v) => (
+              <label key={v} className={`flex min-h-touch cursor-pointer items-center justify-center rounded-full border font-semibold ${type === v ? "border-red bg-red/15" : "border-line"}`}>
+                <input type="radio" name="c_type" value={v} checked={type === v} onChange={() => setType(v)} className="sr-only" />
+                {tf(v)}
+              </label>
+            ))}
+          </div>
+        </fieldset>
+        {type === "company" && (
+          <div className="grid gap-5 sm:grid-cols-2">
+            <Field id="c_companyName" name="c_companyName" label={tf("companyName")} error={f.companyName} />
+            <Field id="c_nip" name="c_nip" label={tf("nip")} inputMode="numeric" error={f.nip} />
+          </div>
+        )}
+        <Select id="c_preferredChannel" name="c_preferredChannel" label={tf("preferredChannel")} defaultValue="">
+          <option value="">{tf("channelNone")}</option>
+          <option value="sms">{tf("channelSms")}</option>
+          <option value="email">{tf("channelEmail")}</option>
+          <option value="phone">{tf("channelPhone")}</option>
+        </Select>
+        <TextArea id="c_staffNotes" name="c_staffNotes" label={tf("staffNotes")} rows={2} />
+        {canVip && (
+          <div className="rounded-card border border-line p-4">
+            <Toggle id="c_vip" name="c_vip" label={t("vip")} checked={vip} onChange={(e) => setVip(e.target.checked)} />
+            {vip && <Field id="c_vipNote" name="c_vipNote" label={t("vipNote")} />}
+          </div>
+        )}
+        <div className="grid grid-cols-2 gap-3">
+          <Button type="button" variant="secondary" onClick={() => setStep("search")}>{t("back")}</Button>
+          <Button type="button" onClick={() => setStep("vehicle")}>{t("next")}</Button>
+        </div>
+      </div>
+
+      <div hidden={step !== "vehicle"} className="space-y-5">
+        <p className="text-muted">{t("vehicleLead")}</p>
+        <Checkbox id="skip_vehicle" name="skip_vehicle" label={t("skipVehicle")} checked={skipVehicle} onChange={(e) => setSkipVehicle(e.target.checked)} />
+        {!skipVehicle && (
+          <div onBlur={(e) => (e.target as HTMLInputElement).name === "v_vin" && checkDupes("vin", (e.target as HTMLInputElement).value)}>
+            <VehicleFields suggestions={suggestions} errors={f} />
+          </div>
+        )}
+        <Duplicates list={dupes} />
+        <div className="grid grid-cols-2 gap-3">
+          <Button type="button" variant="secondary" onClick={() => setStep("customer")}>{t("back")}</Button>
+          <Button type="button" onClick={() => setStep("consents")}>{t("next")}</Button>
+        </div>
+      </div>
+
+      <div hidden={step !== "consents"} className="space-y-5">
+        <Notice tone="info">{t("consentsLead")}</Notice>
+        <p className="whitespace-pre-line text-[15px] text-muted">{privacyNotice}</p>
+        <div className="divide-y divide-line">
+          {TOGGLES.map((key) => (
+            <Toggle key={key} id={`consent_${key}`} name={`consent_${key}`} label={tc(`${key}.label`)} hint={tc(`${key}.hint`)} />
+          ))}
+        </div>
+        {/* The pressed button's name/value travels with the form data. */}
+        <SubmitButton name="consents_given" value="1">{`${t("confirmConsents")} · ${t("save")}`}</SubmitButton>
+        <SubmitButton variant="secondary" name="consents_given" value="0">
+          {t("skipConsents")}
+        </SubmitButton>
+        <Button type="button" variant="ghost" block onClick={() => setStep("vehicle")}>{t("back")}</Button>
+      </div>
+    </ServerForm>
+  );
+}

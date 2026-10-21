@@ -3,7 +3,7 @@
 Mobile-first web app (installable PWA) for **JKN Motors, Advanced Automotive Center**: a digital service book for every car, reminders, progress photos and messages for customers, and a staff app for the team's own phones.
 
 - **Specs:** [`docs/spec/build-specification.pdf`](docs/spec/build-specification.pdf) (scope, roles, screens, phases; plain-text copy in `build-specification.txt`) and the business package [`docs/spec/SPEC.md`](docs/spec/SPEC.md) with `data/` and `brand/`. When they disagree, see build spec §1.
-- **Status:** Phase 0 (foundation) done — see [`docs/progress.md`](docs/progress.md).
+- **Status:** Phase 0 (foundation) done; Phase 1 (digital service book) built, owner pilot pending — see [`docs/progress.md`](docs/progress.md).
 - **Decisions:** [`docs/assumptions.md`](docs/assumptions.md) · **Owner questions:** [`docs/open-questions.md`](docs/open-questions.md)
 
 UI language is Polish (pl-PL); code, comments and docs are English.
@@ -24,6 +24,7 @@ UI language is Polish (pl-PL); code, comments and docs are English.
 
 - Node.js 24+
 - PostgreSQL 16 with the contrib extensions (`pg_trgm`, `unaccent` ship with standard installers and the `postgres:16` image)
+- Optional: FFmpeg (for video transcoding to MP4 + HLS and posters; set `FFMPEG_PATH` if it isn't on `PATH`). Without it videos are stored and played as uploaded.
 
 ## Setup
 
@@ -91,18 +92,25 @@ Sends a staff invite (and prints the link). The admin sets a password (≥ 12 ch
 src/
   app/                  routes (Polish URLs); route groups:
     (public)/           sign-in, activation, staff invite and 2FA screens
-    (customer)/         Garaż · Terminy · Wiadomości · Konto (+ Umów wizytę)
-    (staff)/            Szukaj · W warsztacie · Do kontaktu · Więcej, admin tools
+    (customer)/         Garaż (car, visit) · Terminy · Wiadomości · Konto (+ Umów wizytę)
+    (staff)/            Szukaj · Nowy klient · klienci/pojazdy/wizyty · W warsztacie · Więcej, admin tools
+    s/[token]           short links from SMS/e-mail (read-only view when signed out)
+    api/upload, api/m   resumable uploads (tus) and signed media
   components/           brand (logo, speed lines, curtain), ui, nav, pwa
   i18n/                 next-intl request config (pl, Europe/Warsaw)
-  lib/                  client-safe helpers: formats, phones/NIP, SMS length rules
+  lib/                  client-safe helpers: formats, phones/NIP, VIN, money, SMS length rules,
+                        placeholders + template checks, offline upload queue
   proxy.ts              CSP nonce, security headers, optimistic auth redirects
   server/               everything that touches the database — the rules live here
     auth/               sessions, tokens, customer + staff flows, TOTP, passwords, rate limits
     authz/              roles, capabilities, Actor checks
     settings/           typed admin settings ([BRAK] = null, never invented)
-    messaging/          templates, outbound queue, providers, delivery + fallback
-    consents/ customers/ staff/ audit/ jobs/ db/
+    visits/             check-in, statuses, rules R1–R8 (rules.ts), items, updates, queries
+    vehicles/ customers/ search/ reminders/ catalog/
+    media/              tus uploads, private storage, signed URLs, image/video processing
+    notify/             customer notifications, short links, web push
+    messaging/          templates (+ admin editing), outbound queue, one-to-one SMS, providers, delivery
+    consents/ staff/ audit/ jobs/ db/
   worker/               pg-boss worker process
 messages/pl.json        all UI strings
 drizzle/                SQL migrations (incl. append-only triggers)

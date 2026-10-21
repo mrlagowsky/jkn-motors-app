@@ -21,7 +21,7 @@ const nextConfig: NextConfig = {
   distDir: process.env.NEXT_DIST_DIR || ".next",
   poweredByHeader: false,
   typedRoutes: true,
-  serverExternalPackages: ["@node-rs/argon2", "pg-boss"],
+  serverExternalPackages: ["@node-rs/argon2", "pg-boss", "sharp", "web-push", "@tus/server", "@tus/file-store"],
   turbopack: {
     rules: {
       "*.css": {

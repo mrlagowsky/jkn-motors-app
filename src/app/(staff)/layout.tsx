@@ -1,6 +1,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { Logo } from "@/components/brand/logo";
+import { UploadTray } from "@/components/media/upload-tray";
 import { StaffNav } from "@/components/nav/staff-nav";
 import { requireStaff } from "@/server/auth/next";
 import { hasCapability } from "@/server/authz/capabilities";
@@ -17,6 +18,7 @@ export default async function StaffLayout({ children }: { children: ReactNode })
         <span className="label text-muted">{actor.user.firstName}</span>
       </header>
       {children}
+      <UploadTray />
       <StaffNav canCreateCustomers={hasCapability(actor.user, "customers.create")} />
     </>
   );

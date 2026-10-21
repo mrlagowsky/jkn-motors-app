@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { desc, eq, sql } from "drizzle-orm";
 import { generate } from "otplib";
 import { hashPassword } from "@/server/auth/password";
@@ -5,8 +6,9 @@ import { newTotpSecret } from "@/server/auth/totp";
 import { decryptSecret } from "@/server/auth/crypto";
 import type { Actor } from "@/server/authz/actor";
 import { db } from "@/server/db/client";
-import { customerProfiles, outboundMessages, users } from "@/server/db/schema";
+import { customerProfiles, outboundMessages, serviceActions, serviceCategories, users } from "@/server/db/schema";
 import type { SessionUser } from "@/server/auth/sessions";
+import { CATALOG_SEED } from "@/server/seed/catalog";
 
 /** Wipe all app data (TRUNCATE skips the append-only row triggers by design). */
 export async function resetDb() {
@@ -114,9 +116,6 @@ export const META = { ip: "127.0.0.1", userAgent: "vitest" };
 
 /** Service categories (services.json) and the §5 catalogue, as `npm run db:seed` would. */
 export async function seedCatalog() {
-  const { readFileSync } = await import("node:fs");
-  const { serviceActions, serviceCategories } = await import("@/server/db/schema");
-  const { CATALOG_SEED } = await import("@/server/seed/catalog");
   const services = JSON.parse(readFileSync("docs/spec/data/services.json", "utf8")) as {
     categories: { id: string; name: string; items: { id: string; name: string; desc: string }[] }[];
   };

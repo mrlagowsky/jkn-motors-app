@@ -1,51 +1,75 @@
-import type { Metadata } from "next";
+import type { Metadata, Route } from "next";
+import Link from "next/link";
 import { getTranslations } from "next-intl/server";
 import { Eyebrow } from "@/components/brand/speed-lines";
-import { SearchIcon } from "@/components/ui/icons";
+import { LiveSearch } from "@/components/staff/live-search";
 import { Card, Page, ScreenHeader } from "@/components/ui/layout";
 import { requireStaff } from "@/server/auth/next";
+import { recentFor } from "@/server/search/service";
 import { todayCounts } from "@/server/staff/queries";
+import { staffCounts } from "@/server/visits/queries";
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getTranslations("staff.search");
   return { title: t("title") };
 }
 
-/** Staff home: one search field (phase 1) and today's counts. */
+/** Staff home: one search field, recently opened, today's counts (spec §9). */
 export default async function StaffHomePage() {
   const actor = await requireStaff();
   const t = await getTranslations("staff.search");
-  const counts = await todayCounts(actor);
+  const ts = await getTranslations("search");
+  const [counts, visitCounts, recent] = await Promise.all([todayCounts(actor), staffCounts(actor), recentFor(actor)]);
   const tiles = [
-    { key: "inWorkshop", value: counts.inWorkshop },
-    { key: "ready", value: counts.ready },
-    { key: "requests", value: counts.requests },
-    { key: "failedMessages", value: counts.failedMessages, alert: counts.failedMessages > 0 },
+    { key: "inWorkshop", value: visitCounts.inWorkshop, href: "/warsztat" },
+    { key: "ready", value: visitCounts.ready, href: "/warsztat" },
+    { key: "requests", value: counts.requests, href: "/do-kontaktu" },
+    { key: "failedMessages", value: counts.failedMessages, href: "/do-kontaktu", alert: counts.failedMessages > 0 },
   ] as const;
   return (
     <Page>
       <ScreenHeader title={t("title")} />
-      <div className="relative mb-2">
-        <SearchIcon className="pointer-events-none absolute top-1/2 left-4 -translate-y-1/2 text-muted" />
-        <input
-          type="search"
-          disabled
-          aria-label={t("placeholder")}
-          placeholder={t("placeholder")}
-          className="block min-h-14 w-full rounded-full border border-line bg-bg2 pr-4 pl-12 text-[17px] placeholder:text-muted disabled:opacity-70"
-        />
-      </div>
-      <p className="mb-8 text-[15px] text-muted">{t("comingSoon")}</p>
-
-      <Eyebrow className="mb-3">{t("todayTitle")}</Eyebrow>
-      <ul className="grid grid-cols-2 gap-3">
-        {tiles.map((tile) => (
-          <Card as="li" key={tile.key} className={"alert" in tile && tile.alert ? "border-danger/60" : ""}>
-            <p className={`display text-4xl ${"alert" in tile && tile.alert ? "text-danger" : ""}`}>{tile.value}</p>
-            <p className="mt-2 text-[15px] text-muted">{t(tile.key)}</p>
-          </Card>
-        ))}
-      </ul>
+      <LiveSearch
+        renderEmpty={
+          <section className="mt-6 space-y-6">
+            <div>
+              <Eyebrow className="mb-3">{t("todayTitle")}</Eyebrow>
+              <ul className="grid grid-cols-2 gap-3">
+                {tiles.map((tile) => (
+                  <li key={tile.key}>
+                    <Link href={tile.href as Route}>
+                      <Card as="div" className={"alert" in tile && tile.alert ? "border-danger/60" : ""}>
+                        <p className={`display text-4xl ${"alert" in tile && tile.alert ? "text-danger" : ""}`}>{tile.value}</p>
+                        <p className="mt-2 text-[15px] text-muted">{t(tile.key)}</p>
+                      </Card>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </div>
+            <div>
+              <Eyebrow className="mb-2">{ts("recentTitle")}</Eyebrow>
+              {recent.length === 0 ? (
+                <p className="text-muted">{ts("recentEmpty")}</p>
+              ) : (
+                <ul className="divide-y divide-line border-y border-line">
+                  {recent.map((r) => (
+                    <li key={`${r.type}-${r.id}`}>
+                      <Link
+                        href={(r.type === "customer" ? `/klienci/${r.id}` : `/pojazdy/${r.id}`) as Route}
+                        className="flex min-h-touch items-center justify-between gap-3 py-2 hover:text-red2"
+                      >
+                        <span className="font-semibold">{r.label}</span>
+                        {r.sub && <span className="text-[15px] text-muted">{r.sub}</span>}
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </section>
+        }
+      />
     </Page>
   );
 }

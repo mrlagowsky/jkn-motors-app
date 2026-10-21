@@ -20,6 +20,11 @@ export type QueueMessageInput = {
   sendAfter?: Date | null;
   /** In-app path opened by a push notification. */
   url?: string | null;
+  /**
+   * Text already written by an employee (one-to-one SMS); `templateKey` then
+   * only records which template it started from.
+   */
+  composed?: { body: string; kind: "operational" | "marketing" } | null;
 };
 
 async function footerLines(conn: DbOrTx) {
@@ -36,7 +41,9 @@ async function footerLines(conn: DbOrTx) {
  */
 export async function queueMessage(input: QueueMessageInput, tx?: Tx): Promise<string> {
   const run = async (t: Tx) => {
-    const rendered = await renderTemplate(input.templateKey, input.channel, input.vars, t);
+    const rendered = input.composed
+      ? { key: input.templateKey, kind: input.composed.kind, subject: null, body: input.composed.body }
+      : await renderTemplate(input.templateKey, input.channel, input.vars, t);
     const html =
       input.channel === "email"
         ? renderEmailHtml({

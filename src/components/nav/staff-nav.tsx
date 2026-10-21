@@ -88,16 +88,20 @@ export function StaffNav({ canCreateCustomers }: { canCreateCustomers: boolean }
                   {t("newCustomer")}
                 </Link>
               )}
-              {(["newVisit", "quickPhoto"] as const).map((k) => (
-                <span
+              {/* New visit starts from the car: search, open it, "Nowa wizyta". */}
+              {([
+                ["newVisit", "/szukaj"],
+                ["quickPhoto", "/szybkie-zdjecie"],
+              ] as const).map(([k, href]) => (
+                <Link
                   key={k}
                   role="menuitem"
-                  aria-disabled="true"
-                  className="flex min-h-touch items-center justify-between border-t border-line px-4 text-muted"
+                  href={href}
+                  onClick={() => setOpen(false)}
+                  className="flex min-h-touch items-center border-t border-line px-4 font-semibold hover:bg-bg3"
                 >
                   {t(k)}
-                  <span className="text-[12px]">{t("availableLater")}</span>
-                </span>
+                </Link>
               ))}
             </div>
           )}

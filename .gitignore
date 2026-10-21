@@ -40,8 +40,9 @@ yarn-error.log*
 /test-results/
 /blob-report/
 
-# local media storage (dev)
+# local media storage (dev, end-to-end tests)
 /storage/
+/storage-e2e/
 
 # personal Claude Code settings
 .claude/settings.local.json

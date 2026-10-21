@@ -2,11 +2,10 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { getTranslations } from "next-intl/server";
 import { Eyebrow } from "@/components/brand/speed-lines";
-import { Button } from "@/components/ui/button";
 import { ChevronRightIcon } from "@/components/ui/icons";
 import { Page, ScreenHeader } from "@/components/ui/layout";
+import { SignOutButton } from "@/components/ui/sign-out-button";
 import { requireStaff } from "@/server/auth/next";
-import { signOutAction } from "../../sign-out-action";
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getTranslations("staff.more");
@@ -51,11 +50,7 @@ export default async function MorePage() {
           </ul>
         </>
       )}
-      <form action={signOutAction}>
-        <Button type="submit" variant="secondary" block>
-          {tc("signOut")}
-        </Button>
-      </form>
+      <SignOutButton label={tc("signOut")} />
     </Page>
   );
 }

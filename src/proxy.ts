@@ -10,7 +10,19 @@ import { NextResponse, type NextRequest } from "next/server";
 const SESSION_COOKIE = "jkn_session";
 
 const CUSTOMER_PREFIXES = ["/garaz", "/terminy", "/wiadomosci", "/konto", "/umow", "/witaj"];
-const STAFF_PREFIXES = ["/szukaj", "/warsztat", "/do-kontaktu", "/wiecej", "/profil", "/admin", "/nowy-klient"];
+const STAFF_PREFIXES = [
+  "/szukaj",
+  "/warsztat",
+  "/do-kontaktu",
+  "/wiecej",
+  "/profil",
+  "/admin",
+  "/nowy-klient",
+  "/klienci",
+  "/pojazdy",
+  "/wizyty",
+  "/szybkie-zdjecie",
+];
 
 function matches(pathname: string, prefixes: string[]) {
   return prefixes.some((p) => pathname === p || pathname.startsWith(`${p}/`));

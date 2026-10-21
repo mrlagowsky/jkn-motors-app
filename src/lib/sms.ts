@@ -7,6 +7,7 @@
  * Anything outside GSM-7 (Polish letters, emoji) switches the whole message to
  * UCS-2: 70 per part, 67 per part when split. Counted in UTF-16 code units.
  */
+import { fillPlaceholders } from "./placeholders";
 
 const GSM7_BASIC =
   "@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !\"#¤%&'()*+,-./0123456789:;<=>?" +
@@ -67,4 +68,26 @@ export function transliteratePolish(text: string): string {
 /** Estimated cost in grosze, or null when the price per part is unknown ([BRAK]). */
 export function smsCost(info: SmsInfo, pricePerPartGrosze: number | null): number | null {
   return pricePerPartGrosze == null ? null : info.parts * pricePerPartGrosze;
+}
+
+/** Placeholders an employee can use in a one-to-one SMS (spec §6). */
+export const ONE_TO_ONE_PLACEHOLDERS = ["imię", "pojazd", "link_do_auta", "godziny"] as const;
+
+/** Longest one-to-one SMS we send [PROPOZYCJA]. */
+export const ONE_TO_ONE_MAX_PARTS = 6;
+
+/**
+ * The final text of a one-to-one SMS: placeholders filled, and the car link
+ * appended when the text does not use {link_do_auta} — a named sender cannot
+ * receive replies, so every SMS ends with a way back to us (spec §6).
+ */
+export function composeOneToOneSms(
+  text: string,
+  vars: { imię: string; pojazd: string | null; godziny: string | null },
+  opts: { link: string; transliterate: boolean },
+): string {
+  const usesLink = text.includes("{link_do_auta}");
+  let body = fillPlaceholders(text.trim(), { ...vars, link_do_auta: opts.link }).trim();
+  if (!usesLink) body = `${body} ${opts.link}`;
+  return opts.transliterate ? transliteratePolish(body) : body;
 }

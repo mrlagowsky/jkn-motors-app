@@ -24,12 +24,24 @@ export const RENOVATION_STEPS = ["inspection", "wash_disassembly", "cleaning", "
 export async function postProgressUpdate(
   actor: Actor,
   visitId: string,
-  input: { text?: string | null; stage?: string | null; notify: NotifyChoice; visibleToCustomer?: boolean; mediaIds?: string[] },
+  input: {
+    /** Client-generated id, so photos queued offline can reference the update before it exists. */
+    id?: string | null;
+    text?: string | null;
+    stage?: string | null;
+    notify: NotifyChoice;
+    visibleToCustomer?: boolean;
+    mediaIds?: string[];
+    /** Photos/videos queued on the device for this update (they may still be uploading). */
+    mediaQueued?: number;
+  },
 ) {
   assertStaff(actor);
   const text = input.text?.trim() || null;
-  if (!text && !input.mediaIds?.length && input.notify === "none") throw validationError([{ field: "text", code: "required" }]);
+  const queued = !!input.mediaIds?.length || (input.mediaQueued ?? 0) > 0;
+  if (!text && !queued) throw validationError([{ field: "text", code: "required" }]);
   if (!["none", "push_email", "sms"].includes(input.notify)) throw validationError([{ field: "notify", code: "invalid" }]);
+  if (input.id && !/^[0-9a-f-]{36}$/i.test(input.id)) throw validationError([{ field: "id", code: "invalid" }]);
   return db.transaction(async (tx) => {
     const { visit, vehicle } = await lockVisit(tx, visitId);
     if (visit.lockedAt || visit.status === "cancelled") throw new DomainError("visit_locked");
@@ -37,6 +49,7 @@ export async function postProgressUpdate(
     const [update] = await tx
       .insert(progressUpdates)
       .values({
+        ...(input.id ? { id: input.id } : {}),
         visitId,
         authorId: actor.user.id,
         text,
@@ -59,9 +72,15 @@ export async function postProgressUpdate(
       const last = visit.lastProgressNotifiedAt;
       const withinWindow = last && now().getTime() - last.getTime() < progressBundleMinutes * 60_000;
       if (!withinWindow) {
+        // "New photos" only when there are photos; a text-only note gets its own wording.
+        const [uploaded] = await tx
+          .select({ id: mediaAssets.id })
+          .from(mediaAssets)
+          .where(eq(mediaAssets.progressUpdateId, update.id))
+          .limit(1);
         const ids = await notifyCustomer(tx, {
           customerId: visit.customerId,
-          templateKey: "progress_update",
+          templateKey: queued || uploaded ? "progress_update" : "progress_note",
           vars: { pojazd: vehicleLabel(vehicle) },
           path: customerVisitPath(vehicle.id, visit.id),
           scope: { type: "visit", visitId },

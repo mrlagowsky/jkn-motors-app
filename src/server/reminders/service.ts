@@ -1,8 +1,8 @@
-import { and, asc, eq, inArray, isNotNull, ne, notInArray, or, sql } from "drizzle-orm";
+import { and, asc, eq, getTableColumns, inArray, isNotNull, ne, notInArray, or, sql } from "drizzle-orm";
 import { now } from "../clock";
 import type { DbOrTx } from "../db/client";
 import { db } from "../db/client";
-import { reminders } from "../db/schema";
+import { reminders, serviceActions } from "../db/schema";
 
 /**
  * Reminder rows (spec §5). Phase 1 creates and updates them from their
@@ -108,10 +108,12 @@ export async function addManualReminder(
 }
 
 /** Open reminders for one car, soonest first. */
+/** Open reminders with the catalogue's "Dlaczego to ważne" line (spec §9). */
 export async function openRemindersForVehicle(vehicleId: string, limit = 50) {
   return db
-    .select()
+    .select({ ...getTableColumns(reminders), whyItMatters: serviceActions.whyItMattersPl })
     .from(reminders)
+    .leftJoin(serviceActions, eq(serviceActions.id, reminders.serviceActionId))
     .where(and(eq(reminders.vehicleId, vehicleId), notInArray(reminders.state, ["done", "dismissed"])))
     .orderBy(asc(sql`coalesce(${reminders.projectedDueDate}, ${reminders.dueDate})`), asc(reminders.dueKm))
     .limit(limit);

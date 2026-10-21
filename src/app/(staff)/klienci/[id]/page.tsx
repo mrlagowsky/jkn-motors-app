@@ -1,0 +1,175 @@
+import type { Metadata, Route } from "next";
+import Link from "next/link";
+import { getTranslations } from "next-intl/server";
+import { notFound } from "next/navigation";
+import { Eyebrow } from "@/components/brand/speed-lines";
+import { ActionForm } from "@/components/ui/action-form";
+import { buttonClass } from "@/components/ui/button-styles";
+import { Field, Toggle } from "@/components/ui/field";
+import { ChevronRightIcon } from "@/components/ui/icons";
+import { Card, EmptyState, Notice, Page, ScreenHeader } from "@/components/ui/layout";
+import { StatusChip } from "@/components/ui/status";
+import { formatDate, formatDateTime } from "@/lib/format";
+import { formatPhone } from "@/lib/identity";
+import { requireStaff } from "@/server/auth/next";
+import { hasCapability } from "@/server/authz/capabilities";
+import { getCustomerCard } from "@/server/customers/service";
+import { isDomainError } from "@/server/errors";
+import { recordRecentView } from "@/server/search/service";
+import { resendInviteAction, setVipAction } from "./actions";
+
+export async function generateMetadata(): Promise<Metadata> {
+  const t = await getTranslations("visit");
+  return { title: t("customer") };
+}
+
+/** Customer card (spec §3): call/SMS/e-mail, VIP, consents, invite status, cars, communication log, notes. */
+export default async function CustomerCardPage({ params, searchParams }: PageProps<"/klienci/[id]">) {
+  const actor = await requireStaff();
+  const { id } = await params;
+  const { sent } = await searchParams;
+  let card;
+  try {
+    card = await getCustomerCard(actor, id);
+  } catch (err) {
+    if (isDomainError(err) && err.code === "not_found") notFound();
+    throw err;
+  }
+  await recordRecentView(actor, "customer", id);
+  const t = await getTranslations("customerCard");
+  const tl = await getTranslations("labels");
+  const tc = await getTranslations("consents");
+  const tf = await getTranslations("staff.newCustomer");
+  const { user, profile, consents, cars, log } = card;
+  const canVip = hasCapability(actor.user, "customers.vip");
+  const canSms = hasCapability(actor.user, "sms.send");
+
+  return (
+    <Page>
+      <ScreenHeader
+        eyebrow={profile.type === "company" ? profile.companyName ?? t("company") : undefined}
+        title={`${user.firstName} ${user.lastName}`.trim()}
+        action={profile.vip ? <span className="rounded border border-red px-2 py-0.5 text-[13px] font-bold text-red2">{tl("vip")}</span> : null}
+      />
+      <div className="mb-6 grid grid-cols-3 gap-2">
+        {user.phone ? <a href={`tel:${user.phone}`} className={buttonClass("secondary")}>{t("call")}</a> : <span />}
+        {user.phone && canSms ? (
+          <Link href={`/klienci/${user.id}/sms` as Route} className={buttonClass("secondary")}>{t("sms")}</Link>
+        ) : user.phone ? (
+          <a href={`sms:${user.phone}`} className={buttonClass("secondary")}>{t("sms")}</a>
+        ) : <span />}
+        {user.email ? <a href={`mailto:${user.email}`} className={buttonClass("secondary")}>{t("email")}</a> : <span />}
+      </div>
+      {sent === "sms" && (
+        <div className="mb-6">
+          <Notice tone="success">{t("smsSent")}</Notice>
+        </div>
+      )}
+
+      <div className="space-y-6">
+        <Card>
+          <dl className="space-y-2">
+            {user.phone && <div><dt className="label text-muted">{tf("phone")}</dt><dd>{formatPhone(user.phone)}</dd></div>}
+            {user.email && <div><dt className="label text-muted">{tf("email")}</dt><dd className="break-all">{user.email}</dd></div>}
+            {profile.nip && <div><dt className="label text-muted">{tf("nip")}</dt><dd>{profile.nip}</dd></div>}
+          </dl>
+          <Link href={`/klienci/${user.id}/edycja` as Route} className="mt-4 inline-block font-semibold underline underline-offset-4">{t("edit")}</Link>
+        </Card>
+
+        <Card>
+          <Eyebrow className="mb-3">{t("carsTitle")}</Eyebrow>
+          {cars.length === 0 ? (
+            <p className="text-muted">—</p>
+          ) : (
+            <ul className="divide-y divide-line">
+              {cars.map((c) => (
+                <li key={c.id}>
+                  <Link href={`/pojazdy/${c.id}` as Route} className="flex min-h-touch items-center justify-between gap-3 py-2 hover:text-red2">
+                    <span>
+                      <span className="block font-bold">{c.make} {c.model}{c.modelYear ? ` (${c.modelYear})` : ""}</span>
+                      <span className="block text-[15px] text-muted">{[c.plate, c.status === "archived" ? t("archived") : null].filter(Boolean).join(" · ")}</span>
+                    </span>
+                    <span className="flex items-center gap-2">
+                      {c.activeVisit && <StatusChip status={c.activeVisit.status} />}
+                      <ChevronRightIcon className="text-muted" />
+                    </span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+          <Link href={`/klienci/${user.id}/nowe-auto` as Route} className={`${buttonClass("secondary", true)} mt-4`}>{t("addVehicle")}</Link>
+        </Card>
+
+        <Card>
+          <Eyebrow className="mb-3">{t("consentsTitle")}</Eyebrow>
+          <ul className="space-y-1 text-[15px]">
+            {(["service_reminders", "marketing_sms", "marketing_email", "media_use"] as const).map((k) => (
+              <li key={k} className="flex justify-between gap-3">
+                <span>{tc(`${k}.label`)}</span>
+                <span className={consents[k].granted ? "font-bold text-success" : "text-muted"}>{consents[k].granted ? t("consentYes") : t("consentNo")}</span>
+              </li>
+            ))}
+          </ul>
+          <Link href={`/klienci/${user.id}/zgody` as Route} className={`${buttonClass("secondary", true)} mt-4`}>{t("handover")}</Link>
+        </Card>
+
+        <Card>
+          <Eyebrow className="mb-3">{t("inviteTitle")}</Eyebrow>
+          <p className="mb-3">
+            {tl(`inviteStatus.${profile.inviteStatus}`)}
+            {profile.inviteSentAt ? <span className="text-muted"> · {formatDate(profile.inviteSentAt)}</span> : null}
+          </p>
+          {profile.inviteStatus !== "activated" && (
+            <ActionForm action={resendInviteAction} submitLabel={t("resendInvite")}>
+              <input type="hidden" name="id" value={user.id} />
+            </ActionForm>
+          )}
+        </Card>
+
+        {canVip && (
+          <Card>
+            <Eyebrow className="mb-3">{tl("vip")}</Eyebrow>
+            {profile.vip && profile.vipSince && <p className="mb-2 text-[15px] text-muted">{t("vipSince", { date: formatDate(profile.vipSince) })}</p>}
+            <ActionForm action={setVipAction} submitLabel={t("saveVip")}>
+              <input type="hidden" name="id" value={user.id} />
+              <Toggle id="vip" name="vip" label={t("setVip")} defaultChecked={profile.vip} />
+              <Field id="vipNote" name="vipNote" label={t("vipNote")} defaultValue={profile.vipNote ?? ""} />
+            </ActionForm>
+          </Card>
+        )}
+
+        {profile.staffNotes && (
+          <Card>
+            <Eyebrow className="mb-2">{t("notesTitle")}</Eyebrow>
+            <p className="whitespace-pre-line">{profile.staffNotes}</p>
+          </Card>
+        )}
+
+        <Card>
+          <Eyebrow className="mb-3">{t("logTitle")}</Eyebrow>
+          {log.length === 0 ? (
+            <EmptyState>{t("logEmpty")}</EmptyState>
+          ) : (
+            <ul className="divide-y divide-line">
+              {log.map((m) => (
+                <li key={m.id} className="py-2 text-[15px]">
+                  <p className="label flex justify-between gap-2 text-muted">
+                    <span>
+                      {tl(`channels.${m.channel}`)} · {m.templateKey ?? ""}
+                      {m.senderType === "employee" && m.senderName ? ` · ${t("sentBy", { name: m.senderName })}` : ""}
+                    </span>
+                    <time dateTime={m.createdAt.toISOString()}>{formatDateTime(m.createdAt)}</time>
+                  </p>
+                  {m.subject && <p className="font-semibold">{m.subject}</p>}
+                  <p className="line-clamp-3 whitespace-pre-line text-muted">{m.hidden ? t("logHidden") : m.body}</p>
+                  {m.status === "failed" && <p className="text-danger">✕</p>}
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
+      </div>
+    </Page>
+  );
+}

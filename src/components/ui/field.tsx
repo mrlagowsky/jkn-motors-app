@@ -1,4 +1,13 @@
-import type { ComponentProps, ReactNode } from "react";
+"use client";
+
+import { useContext, type ComponentProps, type ReactNode } from "react";
+import { FieldErrorsContext } from "./server-form";
+
+/** An explicit error wins; otherwise the surrounding form's error for this input name. */
+function useFieldError(name: string | undefined, error: ReactNode) {
+  const errors = useContext(FieldErrorsContext);
+  return error ?? (name ? errors[name] : undefined);
+}
 
 const inputClass =
   "block w-full min-h-touch rounded-[10px] border border-line bg-bg2 px-4 text-[17px] text-ink placeholder:text-muted/70 focus:border-muted focus:outline-none aria-[invalid=true]:border-danger";
@@ -34,10 +43,11 @@ export function Field({
   id,
   label,
   hint,
-  error,
+  error: explicitError,
   className = "",
   ...input
 }: ComponentProps<"input"> & { id: string; label: ReactNode; hint?: ReactNode; error?: ReactNode }) {
+  const error = useFieldError(input.name, explicitError);
   const describedBy = [hint ? `${id}-hint` : null, error ? `${id}-error` : null].filter(Boolean).join(" ") || undefined;
   return (
     <div className={className}>
@@ -53,10 +63,11 @@ export function TextArea({
   id,
   label,
   hint,
-  error,
+  error: explicitError,
   className = "",
   ...props
 }: ComponentProps<"textarea"> & { id: string; label: ReactNode; hint?: ReactNode; error?: ReactNode }) {
+  const error = useFieldError(props.name, explicitError);
   const describedBy = [hint ? `${id}-hint` : null, error ? `${id}-error` : null].filter(Boolean).join(" ") || undefined;
   return (
     <div className={className}>
@@ -78,11 +89,12 @@ export function Select({
   id,
   label,
   hint,
-  error,
+  error: explicitError,
   className = "",
   children,
   ...props
 }: ComponentProps<"select"> & { id: string; label: ReactNode; hint?: ReactNode; error?: ReactNode }) {
+  const error = useFieldError(props.name, explicitError);
   return (
     <div className={className}>
       <Label htmlFor={id}>{label}</Label>
