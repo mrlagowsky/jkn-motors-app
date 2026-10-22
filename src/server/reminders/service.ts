@@ -1,8 +1,12 @@
 import { and, asc, eq, getTableColumns, inArray, isNotNull, ne, notInArray, or, sql } from "drizzle-orm";
+import { recordAudit } from "../audit/log";
+import { assertStaff, auditContext, type Actor } from "../authz/actor";
 import { now } from "../clock";
 import type { DbOrTx } from "../db/client";
 import { db } from "../db/client";
-import { reminders, serviceActions } from "../db/schema";
+import { reminders, serviceActions, vehicles } from "../db/schema";
+import { DomainError, validationError, type FieldIssue } from "../errors";
+import { scheduleReminderRun } from "./schedule";
 
 /**
  * Reminder rows (spec §5). Phase 1 creates and updates them from their
@@ -57,6 +61,7 @@ export async function upsertSourceReminder(
       },
     })
     .returning();
+  await scheduleReminderRun(conn, input.vehicleId);
   return row;
 }
 
@@ -104,11 +109,33 @@ export async function addManualReminder(
       createdBy: input.actorId,
     })
     .returning();
+  await scheduleReminderRun(conn, input.vehicleId);
   return row;
 }
 
-/** Open reminders for one car, soonest first. */
-/** Open reminders with the catalogue's "Dlaczego to ważne" line (spec §9). */
+/** A manual reminder from the car page (spec §5): title, date and/or mileage, note — in one transaction, audited. */
+export async function createManualReminder(
+  actor: Actor,
+  input: { vehicleId: string; title: string; dueDate: string | null; dueKm: number | null; note?: string | null },
+) {
+  assertStaff(actor);
+  const issues: FieldIssue[] = [];
+  const title = input.title.trim();
+  if (!title) issues.push({ field: "title", code: "required" });
+  if (input.dueDate && !/^\d{4}-\d{2}-\d{2}$/.test(input.dueDate)) issues.push({ field: "dueDate", code: "invalid_date" });
+  if (input.dueKm != null && (!Number.isInteger(input.dueKm) || input.dueKm < 0)) issues.push({ field: "dueKm", code: "invalid_mileage" });
+  if (!input.dueDate && input.dueKm == null) issues.push({ field: "dueDate", code: "required" });
+  if (issues.length) throw validationError(issues);
+  return db.transaction(async (tx) => {
+    const [v] = await tx.select({ id: vehicles.id }).from(vehicles).where(eq(vehicles.id, input.vehicleId)).limit(1);
+    if (!v) throw new DomainError("not_found");
+    const row = await addManualReminder(tx, { ...input, title, actorId: actor.user.id });
+    await recordAudit(tx, auditContext(actor), { entity: "reminder", entityId: row.id, action: "create", after: { title, dueDate: input.dueDate, dueKm: input.dueKm } });
+    return row;
+  });
+}
+
+/** Open reminders for one car with the catalogue's "Dlaczego to ważne" line (spec §9), soonest first. */
 export async function openRemindersForVehicle(vehicleId: string, limit = 50) {
   return db
     .select({ ...getTableColumns(reminders), whyItMatters: serviceActions.whyItMattersPl })
@@ -122,8 +149,9 @@ export async function openRemindersForVehicle(vehicleId: string, limit = 50) {
 export async function openRemindersForVehicles(vehicleIds: string[]) {
   if (vehicleIds.length === 0) return [];
   return db
-    .select()
+    .select({ ...getTableColumns(reminders), whyItMatters: serviceActions.whyItMattersPl })
     .from(reminders)
+    .leftJoin(serviceActions, eq(serviceActions.id, reminders.serviceActionId))
     .where(and(inArray(reminders.vehicleId, vehicleIds), notInArray(reminders.state, ["done", "dismissed"]), isNotNull(reminders.vehicleId)))
     .orderBy(asc(sql`coalesce(${reminders.projectedDueDate}, ${reminders.dueDate})`), asc(reminders.dueKm));
 }

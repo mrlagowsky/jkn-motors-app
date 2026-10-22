@@ -16,9 +16,9 @@ export function ScreenHeader({
   return (
     <header className="mb-6 space-y-3">
       {eyebrow ? <Eyebrow>{eyebrow}</Eyebrow> : null}
-      <div className="flex items-end justify-between gap-4">
+      <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-3">
         <h1 className="display text-[clamp(2rem,9vw,3rem)]">{title}</h1>
-        {action}
+        {action ? <div className="whitespace-nowrap">{action}</div> : null}
       </div>
       {lead ? <p className="max-w-prose text-muted">{lead}</p> : null}
     </header>

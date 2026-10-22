@@ -3,7 +3,7 @@
 Mobile-first web app (installable PWA) for **JKN Motors, Advanced Automotive Center**: a digital service book for every car, reminders, progress photos and messages for customers, and a staff app for the team's own phones.
 
 - **Specs:** [`docs/spec/build-specification.pdf`](docs/spec/build-specification.pdf) (scope, roles, screens, phases; plain-text copy in `build-specification.txt`) and the business package [`docs/spec/SPEC.md`](docs/spec/SPEC.md) with `data/` and `brand/`. When they disagree, see build spec §1.
-- **Status:** Phase 0 (foundation) done; Phase 1 (digital service book) built, owner pilot pending — see [`docs/progress.md`](docs/progress.md).
+- **Status:** Phase 0 (foundation) done; Phase 1 (digital service book) built, owner pilot pending; Phase 2 (reminders and engagement) built, gate pending (first real campaign, a month of reminder logs) — see [`docs/progress.md`](docs/progress.md).
 - **Decisions:** [`docs/assumptions.md`](docs/assumptions.md) · **Owner questions:** [`docs/open-questions.md`](docs/open-questions.md)
 
 UI language is Polish (pl-PL); code, comments and docs are English.
@@ -51,7 +51,9 @@ CREATE DATABASE jkn_test OWNER jkn;
 npm run dev
 ```
 
-Starts the web app on http://localhost:3000 **and** the worker (which sends every SMS/e-mail/push). With the `fake` providers nothing leaves the machine: messages are stored in `outbound_messages` and shown to staff at **Więcej → Wysłane wiadomości (dev)**.
+Starts the web app on http://localhost:3000 **and** the worker (which sends every SMS/e-mail/push, runs the reminder engine after each change and daily at the configured time, sends campaigns spread over the day, and runs the nightly retention job). With the `fake` providers nothing leaves the machine: messages are stored in `outbound_messages` and shown to staff at **Więcej → Wysłane wiadomości (dev)**.
+
+In development the service worker is registered as `/sw.js?dev=1` and doesn't cache build assets. If a browser still shows an old screen after an edit, it may hold a worker from before that change: unregister it once (DevTools → Application → Service workers).
 
 Demo accounts (after `db:seed:demo`), all on the reserved `.test` domain:
 
@@ -92,10 +94,11 @@ Sends a staff invite (and prints the link). The admin sets a password (≥ 12 ch
 src/
   app/                  routes (Polish URLs); route groups:
     (public)/           sign-in, activation, staff invite and 2FA screens
-    (customer)/         Garaż (car, visit) · Terminy · Wiadomości · Konto (+ Umów wizytę)
-    (staff)/            Szukaj · Nowy klient · klienci/pojazdy/wizyty · W warsztacie · Więcej, admin tools
-    s/[token]           short links from SMS/e-mail (read-only view when signed out)
-    api/upload, api/m   resumable uploads (tus) and signed media
+    (customer)/         Garaż (car, visit) · Terminy · Wiadomości · Konto, Umów wizytę, events, campaign pages
+    (staff)/            Szukaj · Nowy klient · klienci/pojazdy/wizyty · W warsztacie · Do kontaktu · Więcej,
+                        admin: Zespół, Ustawienia, Katalog, Szablony, Kampanie, Klienci, Raporty, Audyt
+    s/[token]           short links from SMS/e-mail (read-only view, RSVP or opt-out when signed out)
+    api/upload, api/m   resumable uploads (tus) and signed media; api/o: e-mail open pixel
   components/           brand (logo, speed lines, curtain), ui, nav, pwa
   i18n/                 next-intl request config (pl, Europe/Warsaw)
   lib/                  client-safe helpers: formats, phones/NIP, VIN, money, SMS length rules,
@@ -106,9 +109,13 @@ src/
     authz/              roles, capabilities, Actor checks
     settings/           typed admin settings ([BRAK] = null, never invented)
     visits/             check-in, statuses, rules R1–R8 (rules.ts), items, updates, queries
-    vehicles/ customers/ search/ reminders/ catalog/
+    reminders/          reminder rows and the engine (states, mileage projection, steps, caps)
+    requests/           appointment requests, questions, call list and outcomes
+    campaigns/ events/  audience, rendering, sending, opt-out; RSVP, waitlist, guest list
+    reports/ rodo/      admin reports; export, anonymisation, retention
+    vehicles/ customers/ search/ catalog/
     media/              tus uploads, private storage, signed URLs, image/video processing
-    notify/             customer notifications, short links, web push
+    notify/             customer notifications, preferences, short links, web push
     messaging/          templates (+ admin editing), outbound queue, one-to-one SMS, providers, delivery
     consents/ staff/ audit/ jobs/ db/
   worker/               pg-boss worker process

@@ -8,6 +8,8 @@ import { renderEmailHtml } from "./email-html";
 import { renderTemplate, type Channel, type TemplateVars } from "./templates";
 
 export type QueueMessageInput = {
+  /** Pre-generated id, when the body refers to the message (e-mail open pixel). */
+  id?: string;
   userId: string | null;
   channel: Channel;
   to: string;
@@ -24,10 +26,12 @@ export type QueueMessageInput = {
    * Text already written by an employee (one-to-one SMS); `templateKey` then
    * only records which template it started from.
    */
-  composed?: { body: string; kind: "operational" | "marketing" } | null;
+  composed?: { body: string; subject?: string | null; html?: string | null; kind: "operational" | "marketing" } | null;
+  /** Campaign that sends it (results, pause). */
+  campaignId?: string | null;
 };
 
-async function footerLines(conn: DbOrTx) {
+export async function footerLines(conn: DbOrTx) {
   const b = await getSettings("business", conn);
   const name = b.showFormerly && b.formerly ? `${b.name}, dawniej ${b.formerly}` : b.name;
   const address = [b.address.street, b.address.postalCode, b.address.locality].filter(Boolean).join(", ");
@@ -42,19 +46,21 @@ async function footerLines(conn: DbOrTx) {
 export async function queueMessage(input: QueueMessageInput, tx?: Tx): Promise<string> {
   const run = async (t: Tx) => {
     const rendered = input.composed
-      ? { key: input.templateKey, kind: input.composed.kind, subject: null, body: input.composed.body }
+      ? { key: input.templateKey, kind: input.composed.kind, subject: input.composed.subject ?? null, body: input.composed.body }
       : await renderTemplate(input.templateKey, input.channel, input.vars, t);
     const html =
       input.channel === "email"
-        ? renderEmailHtml({
+        ? (input.composed?.html ??
+          renderEmailHtml({
             subject: rendered.subject ?? "JKN Motors",
             text: rendered.body,
             footerLines: await footerLines(t),
-          })
+          }))
         : null;
     const [row] = await t
       .insert(outboundMessages)
       .values({
+        ...(input.id ? { id: input.id } : {}),
         userId: input.userId,
         channel: input.channel,
         kind: rendered.kind,
@@ -69,6 +75,7 @@ export async function queueMessage(input: QueueMessageInput, tx?: Tx): Promise<s
         inInbox: input.inInbox ?? true,
         smsParts: input.channel === "sms" ? smsInfo(rendered.body).parts : null,
         sendAfter: input.sendAfter ?? null,
+        campaignId: input.campaignId ?? null,
         createdBy: input.senderId ?? null,
       })
       .returning({ id: outboundMessages.id });

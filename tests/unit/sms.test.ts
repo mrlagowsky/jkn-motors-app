@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { composeCampaignSms } from "@/lib/campaign";
 import { composeOneToOneSms, smsCost, smsInfo, transliteratePolish } from "@/lib/sms";
 
 // Build spec §15 scenario 6: SMS counter.
@@ -60,5 +61,22 @@ describe("composeOneToOneSms (spec §6)", () => {
     const body = composeOneToOneSms("Zapraszamy po odbiór auta.[[ Godziny: {godziny}.]]", vars, { link, transliterate: true });
     expect(body).toBe("Zapraszamy po odbior auta. https://app.jkn.test/s/abc");
     expect(smsInfo(body).encoding).toBe("gsm7");
+  });
+});
+
+describe("composeCampaignSms (spec §7)", () => {
+  const vars = { imię: "Łukasz", pojazd: null, data_wydarzenia: "sobota 14.11.2026, 10:00" };
+  const links = { link: "https://app.jkn.test/s/main", optOut: "https://app.jkn.test/s/out" };
+
+  it("drops Polish letters by default, appends the link and always ends with the opt-out line", () => {
+    const body = composeCampaignSms("Cześć {imię}, {data_wydarzenia} robimy Cars & Coffee.", vars, links);
+    expect(body).toBe("Czesc Lukasz, sobota 14.11.2026, 10:00 robimy Cars & Coffee. https://app.jkn.test/s/main\nRezygnacja: https://app.jkn.test/s/out");
+    expect(smsInfo(body).encoding).toBe("gsm7");
+  });
+
+  it("keeps Polish letters when the author turns transliteration off, and an explicit {link} stays in place", () => {
+    const body = composeCampaignSms("Daj znać: {link} — {imię}", vars, links, false);
+    expect(body).toBe("Daj znać: https://app.jkn.test/s/main — Łukasz\nRezygnacja: https://app.jkn.test/s/out");
+    expect(smsInfo(body).encoding).toBe("ucs2");
   });
 });

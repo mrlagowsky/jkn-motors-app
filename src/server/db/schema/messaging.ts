@@ -4,7 +4,8 @@ import { users } from "./users";
 
 export const messageChannel = pgEnum("message_channel", ["sms", "email", "push"]);
 export const messageKind = pgEnum("message_kind", ["operational", "marketing"]);
-export const messageStatus = pgEnum("message_status", ["queued", "sent", "delivered", "failed"]);
+/** "cancelled": a scheduled send withdrawn (paused campaign, rescheduled appointment). */
+export const messageStatus = pgEnum("message_status", ["queued", "sent", "delivered", "failed", "cancelled"]);
 export const senderType = pgEnum("sender_type", ["employee", "system", "campaign"]);
 
 /** Admin-editable templates per event and channel (spec §6). */
@@ -63,10 +64,16 @@ export const outboundMessages = pgTable(
     openedAt: ts(),
     clickedAt: ts(),
     readAt: ts(),
+    /** Campaign that sent it (results, pause). */
+    campaignId: uuid(),
+    /** A failed send someone in "Do kontaktu" has dealt with. */
+    handledAt: ts(),
+    handledBy: uuid().references(() => users.id),
     ...auditColumns,
   },
   (t) => [
     index("outbound_messages_user_idx").on(t.userId, t.createdAt),
     index("outbound_messages_status_idx").on(t.status),
+    index("outbound_messages_campaign_idx").on(t.campaignId),
   ],
 );

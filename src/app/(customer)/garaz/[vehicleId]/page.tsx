@@ -13,8 +13,8 @@ import { Card, EmptyState, Page } from "@/components/ui/layout";
 import { formatDate, formatKm, formatMoney } from "@/lib/format";
 import { requireCustomer } from "@/server/auth/next";
 import { isDomainError } from "@/server/errors";
-import { getSettings } from "@/server/settings/service";
 import { customerVehiclePage } from "@/server/visits/queries";
+import { notNowAction } from "../../engagement-actions";
 import { setNicknameAction, updateMileageAction } from "../actions";
 import { VinReveal } from "./vin-reveal";
 
@@ -41,7 +41,6 @@ export default async function CarPage({ params, searchParams }: PageProps<"/gara
   const tv = await getTranslations("vehicleForm");
   const tn = await getTranslations("nav.customer");
   const ta = await getTranslations("customer.appointments");
-  const business = await getSettings("business");
   const { vehicle, coverUrl, mileage, activeVisit, reminders, recommendations, history, photos, isCompany } = data;
   const query = typeof q === "string" ? q.trim().toLowerCase() : "";
   const shownHistory = query ? history.filter((h) => h.summary.toLowerCase().includes(query) || h.number.toLowerCase().includes(query)) : history;
@@ -106,7 +105,7 @@ export default async function CarPage({ params, searchParams }: PageProps<"/gara
                     </span>
                     {r.whyItMatters && <span className="block text-[15px] text-muted">{r.whyItMatters}</span>}
                   </span>
-                  <Link href="/umow" className={buttonClass("secondary")}>{t("book")}</Link>
+                  <Link href={`/umow?przypomnienie=${r.id}` as Route} className={buttonClass("secondary")}>{t("book")}</Link>
                 </li>
               ))}
             </ul>
@@ -123,9 +122,13 @@ export default async function CarPage({ params, searchParams }: PageProps<"/gara
                   <p className="font-bold">{r.title}</p>
                   {r.reason && <p className="text-muted">{r.reason}</p>}
                   <div className="mt-2 grid grid-cols-2 gap-2">
-                    <Link href="/umow" className={buttonClass("primary")}>{tn("book")}</Link>
-                    <a href={`mailto:${business.email}?subject=${encodeURIComponent(r.title)}`} className={buttonClass("secondary")}>{t("ask")}</a>
+                    <Link href={`/umow?rekomendacja=${r.id}` as Route} className={buttonClass("primary")}>{tn("book")}</Link>
+                    <Link href={`/wiadomosci?pytanie=${encodeURIComponent(r.title)}&auto=${vehicle.id}` as Route} className={buttonClass("secondary")}>{t("ask")}</Link>
                   </div>
+                  <ActionForm action={notNowAction} submitLabel={t("notNow")} variant="ghost" className="mt-2">
+                    <input type="hidden" name="recommendationId" value={r.id} />
+                    <input type="hidden" name="vehicleId" value={vehicle.id} />
+                  </ActionForm>
                 </li>
               ))}
             </ul>

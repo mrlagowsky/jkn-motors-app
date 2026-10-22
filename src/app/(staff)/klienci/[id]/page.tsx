@@ -5,7 +5,7 @@ import { notFound } from "next/navigation";
 import { Eyebrow } from "@/components/brand/speed-lines";
 import { ActionForm } from "@/components/ui/action-form";
 import { buttonClass } from "@/components/ui/button-styles";
-import { Field, Toggle } from "@/components/ui/field";
+import { Field, Select, Toggle } from "@/components/ui/field";
 import { ChevronRightIcon } from "@/components/ui/icons";
 import { Card, EmptyState, Notice, Page, ScreenHeader } from "@/components/ui/layout";
 import { StatusChip } from "@/components/ui/status";
@@ -13,10 +13,14 @@ import { formatDate, formatDateTime } from "@/lib/format";
 import { formatPhone } from "@/lib/identity";
 import { requireStaff } from "@/server/auth/next";
 import { hasCapability } from "@/server/authz/capabilities";
+import { now } from "@/server/clock";
 import { getCustomerCard } from "@/server/customers/service";
 import { isDomainError } from "@/server/errors";
+import { contactLogFor } from "@/server/requests/queries";
+import { consentHistory } from "@/server/rodo/service";
 import { recordRecentView } from "@/server/search/service";
-import { resendInviteAction, setVipAction } from "./actions";
+import { staffDirectory } from "@/server/visits/queries";
+import { anonymiseAction, resendInviteAction, setVipAction } from "./actions";
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getTranslations("visit");
@@ -27,7 +31,8 @@ export async function generateMetadata(): Promise<Metadata> {
 export default async function CustomerCardPage({ params, searchParams }: PageProps<"/klienci/[id]">) {
   const actor = await requireStaff();
   const { id } = await params;
-  const { sent } = await searchParams;
+  const { sent, anonimizacja } = await searchParams;
+  const anonymised = anonimizacja === "1";
   let card;
   try {
     card = await getCustomerCard(actor, id);
@@ -43,6 +48,9 @@ export default async function CustomerCardPage({ params, searchParams }: PagePro
   const { user, profile, consents, cars, log } = card;
   const canVip = hasCapability(actor.user, "customers.vip");
   const canSms = hasCapability(actor.user, "sms.send");
+  const isAdmin = actor.user.role === "admin";
+  const tk = await getTranslations("staff.toContact");
+  const [calls, history, staff] = await Promise.all([contactLogFor(actor, id), consentHistory(actor, id), staffDirectory()]);
 
   return (
     <Page>
@@ -135,6 +143,12 @@ export default async function CustomerCardPage({ params, searchParams }: PagePro
               <input type="hidden" name="id" value={user.id} />
               <Toggle id="vip" name="vip" label={t("setVip")} defaultChecked={profile.vip} />
               <Field id="vipNote" name="vipNote" label={t("vipNote")} defaultValue={profile.vipNote ?? ""} />
+              <Select id="contactPersonId" name="contactPersonId" label={t("contactPerson")} hint={t("contactPersonHint")} defaultValue={profile.contactPersonId ?? ""}>
+                <option value="">{t("contactPersonNone")}</option>
+                {staff.map((s) => (
+                  <option key={s.id} value={s.id}>{`${s.firstName} ${s.lastName}`.trim()}</option>
+                ))}
+              </Select>
             </ActionForm>
           </Card>
         )}
@@ -156,19 +170,82 @@ export default async function CustomerCardPage({ params, searchParams }: PagePro
                 <li key={m.id} className="py-2 text-[15px]">
                   <p className="label flex justify-between gap-2 text-muted">
                     <span>
-                      {tl(`channels.${m.channel}`)} · {m.templateKey ?? ""}
+                      {tl(`channels.${m.channel}`)}
+                      {m.label ? ` · ${m.label}` : ""}
                       {m.senderType === "employee" && m.senderName ? ` · ${t("sentBy", { name: m.senderName })}` : ""}
                     </span>
                     <time dateTime={m.createdAt.toISOString()}>{formatDateTime(m.createdAt)}</time>
                   </p>
                   {m.subject && <p className="font-semibold">{m.subject}</p>}
                   <p className="line-clamp-3 whitespace-pre-line text-muted">{m.hidden ? t("logHidden") : m.body}</p>
-                  {m.status === "failed" && <p className="text-danger">✕</p>}
+                  {m.status === "queued" && m.sendAfter && m.sendAfter > now() && <p className="text-[13px] text-info">{t("logScheduled", { at: formatDateTime(m.sendAfter) })}</p>}
+                  {m.status === "cancelled" && <p className="text-[13px] text-muted">{t("logCancelled")}</p>}
+                  {m.status === "failed" && <p className="text-[13px] text-danger">{t("logFailed")}{m.error ? ` · ${m.error}` : ""}</p>}
                 </li>
               ))}
             </ul>
           )}
         </Card>
+
+        {calls.length > 0 && (
+          <Card>
+            <Eyebrow className="mb-3">{t("callsTitle")}</Eyebrow>
+            <ul className="divide-y divide-line">
+              {calls.map((c) => (
+                <li key={c.log.id} className="py-2 text-[15px]">
+                  <p className="label flex justify-between gap-2 text-muted">
+                    <span>{tk(`outcomes.${c.log.outcome}`)} · {c.employee}</span>
+                    <time dateTime={c.log.at.toISOString()}>{formatDateTime(c.log.at)}</time>
+                  </p>
+                  {(c.reminder || c.recommendation) && <p className="font-semibold">{c.reminder ?? c.recommendation}</p>}
+                  {c.log.note && <p className="text-muted">{c.log.note}</p>}
+                  {c.log.callbackOn && <p className="text-muted">{tk("callbackShort", { date: c.log.callbackOn.split("-").reverse().join(".") })}</p>}
+                </li>
+              ))}
+            </ul>
+          </Card>
+        )}
+
+        <Card>
+          <Eyebrow className="mb-3">{t("consentHistory")}</Eyebrow>
+          {history.length === 0 ? (
+            <p className="text-[15px] text-muted">{t("consentHistoryEmpty")}</p>
+          ) : (
+            <ul className="divide-y divide-line text-[15px]">
+              {history.map((h, i) => (
+                <li key={i} className="flex flex-wrap justify-between gap-2 py-2">
+                  <span>
+                    {tc(`${h.type}.label` as "service_reminders.label")}: <strong>{h.granted ? t("consentYes") : t("consentNo")}</strong>
+                  </span>
+                  <span className="text-muted">
+                    {formatDateTime(h.at)} · {tl(`consentMethods.${h.method}`)}
+                    {h.witness ? ` · ${h.witness}` : ""} · {t("policyVersion", { version: h.policyVersion })}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
+
+        {isAdmin && (
+          <Card>
+            <Eyebrow className="mb-3">{t("rodoTitle")}</Eyebrow>
+            {anonymised && (
+              <div className="mb-4">
+                <Notice tone="success">{t("anonymised")}</Notice>
+              </div>
+            )}
+            <a href={`/klienci/${user.id}/dane`} className={buttonClass("secondary", true)} download>{t("exportData")}</a>
+            <details className="mt-4">
+              <summary className="min-h-touch cursor-pointer content-center font-semibold text-danger">{t("anonymiseTitle")}</summary>
+              <p className="my-3 text-[15px] text-muted">{t("anonymiseLead")}</p>
+              <ActionForm action={anonymiseAction} submitLabel={t("anonymise")} variant="danger" confirm={t("anonymiseConfirm")}>
+                <input type="hidden" name="id" value={user.id} />
+                <Field id="reason" name="reason" label={t("anonymiseReason")} />
+              </ActionForm>
+            </details>
+          </Card>
+        )}
       </div>
     </Page>
   );

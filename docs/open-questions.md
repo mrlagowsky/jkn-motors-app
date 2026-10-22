@@ -26,11 +26,11 @@ Every `[BRAK]` the build has hit, plus the questions from build spec §16 and pa
 | Q13 | How quotes are calculated (hours × rate + parts, flat fee, ranges) | Hours × rate + parts (phase 1 items) |
 | Q14 | Payments: cash/card/transfer, deposits, online payments | Out of scope for this build |
 | Q15 | Accounting / invoicing system to integrate or export to | Out of scope (later) |
-| Q16 | Rescheduling / cancellation rules for appointments | Phase 2 (requests only) |
+| Q16 | Rescheduling / cancellation rules for appointments | Requests with up to 3 preferred days; staff confirm and can move the date (A-39) |
 | Q17 | Retention of photos, videos and service records; warranty rules for repairs | Media 24 months; records anonymised after 5 years |
 | Q18 | Existing customers from the Kasoku Renovation era: is there a list to import, in what format? | CSV import is release 2 |
-| Q19 | Who works the call list and answers customer questions until the service advisor is hired? | Assign in "Do kontaktu" (phase 2) |
-| Q20 | Are open days / Cars & Coffee / track days planned for 2027 (events in first release)? | Events built in phase 2 |
+| Q19 | Who works the call list and answers customer questions until the service advisor is hired? | Anyone on the team; rows can be assigned ("Moje"); VIP rows go to the VIP's contact person |
+| Q20 | Are open days / Cars & Coffee / track days planned for 2027 (events in first release)? | Events are built (phase 2) |
 | Q21 | Diagnosis video (R3): mandatory with a written exception, or optional? | Mandatory with a written reason if missing |
 | Q22 | Besides `checked_in`, `waiting_parts`, `ready`, which status changes should message the customer? | Those three |
 | Q23 | Google Business profile link for review requests; current Instagram/Facebook handles | Empty setting |
@@ -40,7 +40,11 @@ Every `[BRAK]` the build has hit, plus the questions from build spec §16 and pa
 | Q27 | Opening hours text for SMS `{godziny}` placeholder | Empty until Q1 is answered |
 | Q28 | Confirm the "Auta z USA — przygotowanie do rejestracji" service description | As on the website |
 | Q29 | Review the drafted "Dlaczego to ważne" lines and the quality checklist (assumption A-08) | Builder's drafts |
-| Q30 | R2: when the agreed work is entered item by item during the repair, should an item be markable as "covered by the approved scope" instead of needing a new approval? | Every item after approval needs its own approval (A-15) |
-| Q31 | Video processing on the server: is FFmpeg available on the chosen host (transcoding to MP4 + HLS, posters)? | Videos kept as uploaded (A-18) |
+| Q30 | R2: when the agreed work is entered item by item during the repair, may the employee mark an item "W ramach zatwierdzonego zakresu" instead of recording a new approval? Should someone else confirm it? | Yes, by the employee alone, on record (A-15) |
+| Q31 | Video processing on the server: is FFmpeg available on the chosen host (transcoding to MP4 + HLS, posters)? | Installed on the dev machine; on the host unknown — videos kept as uploaded without it (A-18) |
 | Q32 | Workshop phone for the end of SMS messages (spec §6: "a short link or the workshop phone") | Short link only, phone is Q1 |
 | Q33 | Texts for one-to-one SMS templates and the "new information" progress message (`custom_*`, `progress_note`) | Builder's drafts, editable in Szablony (A-23, A-24) |
+| Q34 | Texts for reminder e-mails and push, event reminders and waitlist, answers to questions, appointment confirmations by e-mail, and the reminder sent days ahead when the day before is a Sunday or holiday | Builder's drafts in the package's tone, editable in Szablony (A-40, A-52) |
+| Q35 | Campaign SMS: drop Polish letters by default to keep one part per message (cost), or keep them? | Dropped by default, switchable per campaign (A-38) |
+| Q36 | Customers without reminder consent: should they appear on the call list already at the first notice (T−30 days), or only once the item is due? | From the first notice (A-34) |
+| Q37 | Opening hours for "Odezwiemy się w godzinach pracy" and the appointment slots (morning / afternoon) — is that split right? | Morning / afternoon (Q1) |

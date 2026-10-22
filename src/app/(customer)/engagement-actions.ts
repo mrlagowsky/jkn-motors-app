@@ -1,0 +1,140 @@
+"use server";
+
+import { getTranslations } from "next-intl/server";
+import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
+import { auditContext } from "@/server/authz/actor";
+import { dynamicRoute, requireCustomer } from "@/server/auth/next";
+import { recordConsents } from "@/server/consents/service";
+import { db } from "@/server/db/client";
+import { customerProfiles, type NotificationPrefs } from "@/server/db/schema";
+import { eq } from "drizzle-orm";
+import { rsvp } from "@/server/events/service";
+import { CHANNELS, MESSAGE_TYPES } from "@/server/notify/prefs";
+import {
+  askQuestion,
+  createAppointmentRequest,
+  reportDoneElsewhere,
+  requestDeletion,
+  snoozeRecommendation,
+  snoozeReminder,
+} from "@/server/requests/service";
+import { bool, formError, str, type FormState } from "@/server/actions";
+
+/** "Umów wizytę" (spec §8). */
+export async function bookAction(_prev: FormState, form: FormData): Promise<FormState> {
+  const actor = await requireCustomer();
+  try {
+    const slots = [0, 1, 2].map((i) => ({ date: str(form, `slot${i}`), part: (str(form, `part${i}`) === "afternoon" ? "afternoon" : "morning") as "morning" | "afternoon" }));
+    await createAppointmentRequest(actor, {
+      vehicleId: str(form, "vehicleId"),
+      what: str(form, "what"),
+      reminderId: str(form, "reminderId") || null,
+      recommendationId: str(form, "recommendationId") || null,
+      campaignId: str(form, "campaignId") || null,
+      slots: slots.filter((s) => s.date),
+      note: str(form, "note") || null,
+    });
+  } catch (err) {
+    return formError(err);
+  }
+  redirect("/umow/wyslano");
+}
+
+export async function snoozeReminderAction(_prev: FormState, form: FormData): Promise<FormState> {
+  const actor = await requireCustomer();
+  try {
+    await snoozeReminder(actor, str(form, "reminderId"));
+    revalidatePath("/terminy");
+    const t = await getTranslations("customer.appointments");
+    return { ok: true, message: t("snoozed") };
+  } catch (err) {
+    return formError(err);
+  }
+}
+
+export async function doneElsewhereAction(_prev: FormState, form: FormData): Promise<FormState> {
+  const actor = await requireCustomer();
+  try {
+    await reportDoneElsewhere(actor, str(form, "reminderId"), str(form, "note") || null);
+    revalidatePath("/terminy");
+    const t = await getTranslations("customer.appointments");
+    return { ok: true, message: t("doneReported") };
+  } catch (err) {
+    return formError(err);
+  }
+}
+
+/** "Mam pytanie" (spec §8). */
+export async function askAction(_prev: FormState, form: FormData): Promise<FormState> {
+  const actor = await requireCustomer();
+  try {
+    await askQuestion(actor, { question: str(form, "question"), vehicleId: str(form, "vehicleId") || null });
+    revalidatePath("/wiadomosci");
+    const t = await getTranslations("customer.messages");
+    return { ok: true, message: t("asked") };
+  } catch (err) {
+    return formError(err);
+  }
+}
+
+export async function notNowAction(_prev: FormState, form: FormData): Promise<FormState> {
+  const actor = await requireCustomer();
+  const vehicleId = str(form, "vehicleId");
+  try {
+    await snoozeRecommendation(actor, str(form, "recommendationId"));
+  } catch (err) {
+    return formError(err);
+  }
+  redirect(dynamicRoute(`/garaz/${vehicleId}`));
+}
+
+export async function deletionRequestAction(): Promise<FormState> {
+  const actor = await requireCustomer();
+  try {
+    await requestDeletion(actor);
+    const t = await getTranslations("customer.account");
+    return { ok: true, message: t("deleteRequested") };
+  } catch (err) {
+    return formError(err);
+  }
+}
+
+/** Konto → Powiadomienia (spec §6): channels per message type, plus the push marketing consent. */
+export async function savePrefsAction(_prev: FormState, form: FormData): Promise<FormState> {
+  const actor = await requireCustomer();
+  try {
+    const prefs: NotificationPrefs = {};
+    for (const type of MESSAGE_TYPES) {
+      prefs[type] = Object.fromEntries(CHANNELS.map((c) => [c, bool(form, `${type}_${c}`)]));
+    }
+    await db.transaction(async (tx) => {
+      await tx.update(customerProfiles).set({ notificationPrefs: prefs }).where(eq(customerProfiles.userId, actor.user.id));
+      await recordConsents(tx, actor.user.id, { marketing_push: bool(form, "consent_marketing_push") }, { method: "app" }, auditContext(actor));
+    });
+    revalidatePath("/konto");
+    const t = await getTranslations("customer.account");
+    return { ok: true, message: t("prefsSaved") };
+  } catch (err) {
+    return formError(err);
+  }
+}
+
+/** "Będę" / "Nie dam rady" (spec §7). */
+export async function rsvpAction(_prev: FormState, form: FormData): Promise<FormState> {
+  const actor = await requireCustomer();
+  try {
+    const row = await rsvp(auditContext(actor), {
+      eventId: str(form, "eventId"),
+      customerId: actor.user.id,
+      going: str(form, "going") === "1",
+      guests: Number(str(form, "guests") || 0),
+      vehicleId: str(form, "vehicleId") || null,
+    });
+    revalidatePath(`/wydarzenia/${str(form, "eventId")}`);
+    const t = await getTranslations("events");
+    return { ok: true, message: t(`saved_${row.status}`) };
+  } catch (err) {
+    return formError(err);
+  }
+}

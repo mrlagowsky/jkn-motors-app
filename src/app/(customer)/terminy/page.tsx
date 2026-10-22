@@ -1,52 +1,163 @@
-import type { Metadata } from "next";
-import { getTranslations } from "next-intl/server";
-import { buttonClass } from "@/components/ui/button-styles";
-import { EmptyState, Page, ScreenHeader } from "@/components/ui/layout";
-import { formatKm } from "@/lib/format";
-import { requireCustomer } from "@/server/auth/next";
-import { openRemindersForVehicles } from "@/server/reminders/service";
-import { customerGarage } from "@/server/visits/queries";
+import type { Metadata, Route } from "next";
 import Link from "next/link";
+import { getTranslations } from "next-intl/server";
+import { Eyebrow } from "@/components/brand/speed-lines";
+import { ActionForm } from "@/components/ui/action-form";
+import { buttonClass } from "@/components/ui/button-styles";
+import { Card, EmptyState, Page, ScreenHeader } from "@/components/ui/layout";
+import { warsawDay } from "@/lib/calendar";
+import { formatDateTime, formatKm } from "@/lib/format";
+import { requireCustomer } from "@/server/auth/next";
+import { now } from "@/server/clock";
+import { eventsForCustomer } from "@/server/events/service";
+import { openRemindersForVehicles } from "@/server/reminders/service";
+import { requestsOfCustomer } from "@/server/requests/service";
+import { customerGarage } from "@/server/visits/queries";
+import { doneElsewhereAction, snoozeReminderAction } from "../engagement-actions";
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getTranslations("customer.appointments");
   return { title: t("title") };
 }
 
+const day = (d: string) => d.split("-").reverse().join(".");
+
 /**
- * Terminy: upcoming and overdue dates for all the customer's cars (spec §8).
- * Snooze and "already done" arrive with the reminder engine in phase 2.
+ * Terminy (spec §8): confirmed visits ("Dodaj do kalendarza"), requests
+ * waiting for a date, upcoming and overdue reminders of all cars or one car
+ * with "Umów", "Przypomnij za miesiąc" and "To już zrobione", and events.
  */
-export default async function AppointmentsPage() {
+export default async function AppointmentsPage({ searchParams }: PageProps<"/terminy">) {
   const actor = await requireCustomer();
+  const sp = await searchParams;
+  const only = typeof sp.auto === "string" ? sp.auto : null;
+  const highlight = typeof sp.wizyta === "string" ? sp.wizyta : null;
   const t = await getTranslations("customer.appointments");
   const tc = await getTranslations("car");
+  const te = await getTranslations("events");
   const cars = await customerGarage(actor);
-  const reminders = await openRemindersForVehicles(cars.map((c) => c.id));
+  const shownCars = only && cars.some((c) => c.id === only) ? cars.filter((c) => c.id === only) : cars;
+  const [reminders, requests, invitations] = await Promise.all([
+    openRemindersForVehicles(shownCars.map((c) => c.id)),
+    requestsOfCustomer(actor),
+    eventsForCustomer(actor.user.id),
+  ]);
+  const today = warsawDay(now());
+  const carName = (id: string | null) => {
+    const c = cars.find((x) => x.id === id);
+    return c ? c.nickname || `${c.make} ${c.model}` : "";
+  };
+  const confirmed = requests
+    .filter((r) => r.type === "appointment" && r.appointmentAt && r.appointmentAt > now())
+    .sort((a, b) => a.appointmentAt!.getTime() - b.appointmentAt!.getTime());
+  const waiting = requests.filter((r) => r.type === "appointment" && r.status !== "closed");
+
   return (
     <Page>
       <ScreenHeader title={t("title")} />
-      {reminders.length === 0 ? (
-        <EmptyState>{t("empty")}</EmptyState>
-      ) : (
-        <ul className="divide-y divide-line border-y border-line">
-          {reminders.map((r) => {
-            const car = cars.find((c) => c.id === r.vehicleId);
-            return (
-              <li key={r.id} className="flex items-center justify-between gap-3 py-3">
-                <span>
-                  <span className="block font-bold">{r.title}</span>
-                  <span className="block text-[15px] text-muted">{car ? car.nickname || `${car.make} ${car.model}` : ""}</span>
-                  <span className={`text-[15px] ${r.state === "overdue" ? "text-danger" : "text-muted"}`}>
-                    {[r.dueDate ? tc("due", { date: r.dueDate.split("-").reverse().join(".") }) : null, r.dueKm != null ? tc("dueKm", { km: formatKm(r.dueKm) }) : null].filter(Boolean).join(" · ")}
-                  </span>
-                </span>
-                <Link href="/umow" className={buttonClass("secondary")}>{tc("book")}</Link>
-              </li>
-            );
-          })}
-        </ul>
+      {cars.length > 1 && (
+        <nav className="-mx-4 mb-6 flex gap-2 overflow-x-auto px-4 pb-1" aria-label={t("carFilter")}>
+          <Link href="/terminy" className={`shrink-0 rounded-full border px-4 py-2 font-semibold ${!only ? "border-red bg-red/15" : "border-line"}`}>{t("allCars")}</Link>
+          {cars.map((c) => (
+            <Link key={c.id} href={`/terminy?auto=${c.id}` as Route} className={`shrink-0 rounded-full border px-4 py-2 font-semibold ${only === c.id ? "border-red bg-red/15" : "border-line"}`}>
+              {c.nickname || `${c.make} ${c.model}`}
+            </Link>
+          ))}
+        </nav>
       )}
+
+      <div className="space-y-6">
+        {confirmed.length > 0 && (
+          <section>
+            <Eyebrow className="mb-3">{t("booked")}</Eyebrow>
+            <ul className="space-y-3">
+              {confirmed.map((r) => (
+                <Card as="li" key={r.id} className={highlight === r.id ? "border-red/70" : ""}>
+                  <p className="display text-2xl">{formatDateTime(r.appointmentAt!)}</p>
+                  <p className="mt-1">{carName(r.vehicleId)}{r.payload.what ? ` · ${r.payload.what}` : ""}</p>
+                  <a href={`/terminy/ics/${r.id}`} className={`${buttonClass("secondary")} mt-3`}>{t("addToCalendar")}</a>
+                </Card>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        {waiting.length > 0 && (
+          <section>
+            <Eyebrow className="mb-3">{t("waiting")}</Eyebrow>
+            <ul className="divide-y divide-line border-y border-line">
+              {waiting.map((r) => (
+                <li key={r.id} className="py-3">
+                  <p className="font-semibold">{r.payload.what}</p>
+                  <p className="text-[15px] text-muted">{carName(r.vehicleId)} · {t("waitingHint")}</p>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        <section>
+          <Eyebrow className="mb-3">{t("upcoming")}</Eyebrow>
+          {reminders.length === 0 ? (
+            <EmptyState>{t("empty")}</EmptyState>
+          ) : (
+            <ul className="space-y-3">
+              {reminders.map((r) => {
+                const snoozed = r.snoozedUntil && r.snoozedUntil > today;
+                const due = [r.dueDate ? tc("due", { date: day(r.dueDate) }) : null, r.dueKm != null ? tc("dueKm", { km: formatKm(r.dueKm) }) : null].filter(Boolean).join(" · ");
+                return (
+                  <Card as="li" key={r.id}>
+                    <p className={`label mb-1 ${r.state === "overdue" ? "text-danger" : r.state === "due" || r.state === "due_soon" ? "text-warning" : "text-muted"}`}>
+                      {carName(r.vehicleId)} · {t(`states.${r.state}`)}
+                    </p>
+                    <p className="text-lg font-bold">{r.title}</p>
+                    <p className="text-[15px] text-muted">{due}</p>
+                    {r.whyItMatters && <p className="mt-1 text-[15px]">{r.whyItMatters}</p>}
+                    {r.customerReportedDoneAt ? (
+                      <p className="mt-3 text-[15px] text-muted">{t("doneReportedNote")}</p>
+                    ) : (
+                      <div className="mt-3 space-y-2">
+                        <Link href={`/umow?przypomnienie=${r.id}` as Route} className={buttonClass("primary", true)}>{tc("book")}</Link>
+                        <div className="grid grid-cols-2 gap-2">
+                          {snoozed ? (
+                            <p className="self-center text-[15px] text-muted">{t("snoozedUntil", { date: day(r.snoozedUntil!) })}</p>
+                          ) : (
+                            <ActionForm action={snoozeReminderAction} submitLabel={t("snooze")} className="space-y-2">
+                              <input type="hidden" name="reminderId" value={r.id} />
+                            </ActionForm>
+                          )}
+                          <ActionForm action={doneElsewhereAction} submitLabel={t("alreadyDone")} variant="ghost" className="space-y-2">
+                            <input type="hidden" name="reminderId" value={r.id} />
+                          </ActionForm>
+                        </div>
+                      </div>
+                    )}
+                  </Card>
+                );
+              })}
+            </ul>
+          )}
+        </section>
+
+        {invitations.length > 0 && (
+          <section>
+            <Eyebrow className="mb-3">{te("title")}</Eyebrow>
+            <ul className="divide-y divide-line border-y border-line">
+              {invitations.map(({ event, rsvp }) => (
+                <li key={event.id}>
+                  <Link href={`/wydarzenia/${event.id}` as Route} className="flex min-h-touch items-center justify-between gap-3 py-3 hover:text-red2">
+                    <span>
+                      <span className="block font-bold">{event.title}</span>
+                      <span className="block text-[15px] text-muted">{formatDateTime(event.startsAt)}</span>
+                    </span>
+                    <span className="text-[15px] text-muted">{rsvp ? te(`status_${rsvp.status}`) : te("noAnswer")}</span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+      </div>
     </Page>
   );
 }

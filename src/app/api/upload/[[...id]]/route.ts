@@ -33,6 +33,7 @@ function tus(): Server {
       const m = upload.metadata ?? {};
       const meta: UploadMetadata = {
         vehicleId: m.vehicleId ?? "",
+        campaignId: m.campaignId || null,
         visitId: m.visitId || null,
         serviceItemId: m.serviceItemId || null,
         progressUpdateId: m.progressUpdateId || null,

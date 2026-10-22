@@ -3,7 +3,9 @@
 import { getTranslations } from "next-intl/server";
 import { redirect } from "next/navigation";
 import { formatPhone } from "@/lib/identity";
-import { dynamicRoute, requireStaff } from "@/server/auth/next";
+import { dynamicRoute, requireAdmin, requireStaff } from "@/server/auth/next";
+import { isDomainError } from "@/server/errors";
+import { anonymiseCustomer } from "@/server/rodo/service";
 import { recordConsentsOnStaffDevice, resendInvite, setVip, updateCustomer } from "@/server/customers/service";
 import { readConsents, readCustomerInput, readVehicleInput } from "@/server/form-input";
 import { sendCustomSms } from "@/server/messaging/custom-sms";
@@ -13,7 +15,7 @@ import { bool, formError, str, type FormState } from "@/server/actions";
 export async function setVipAction(_prev: FormState, form: FormData): Promise<FormState> {
   const actor = await requireStaff();
   try {
-    await setVip(actor, str(form, "id"), bool(form, "vip"), str(form, "vipNote") || null);
+    await setVip(actor, str(form, "id"), bool(form, "vip"), str(form, "vipNote") || null, str(form, "contactPersonId") || null);
     return { ok: true };
   } catch (err) {
     return formError(err);
@@ -70,6 +72,19 @@ export async function sendSmsAction(_prev: FormState, form: FormData): Promise<F
     return formError(err);
   }
   redirect(dynamicRoute(`/klienci/${id}?sent=sms`));
+}
+
+/** RODO: anonymise the customer (admin, 2FA again, reason required). */
+export async function anonymiseAction(_prev: FormState, form: FormData): Promise<FormState> {
+  const actor = await requireAdmin();
+  const id = str(form, "id");
+  try {
+    await anonymiseCustomer(actor, id, str(form, "reason"));
+  } catch (err) {
+    if (isDomainError(err) && err.code === "step_up_required") redirect(`/zespol/potwierdz?next=${encodeURIComponent(`/klienci/${id}`)}`);
+    return formError(err);
+  }
+  redirect(dynamicRoute(`/klienci/${id}?anonimizacja=1`));
 }
 
 export async function addVehicleAction(_prev: FormState, form: FormData): Promise<FormState> {

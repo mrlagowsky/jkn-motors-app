@@ -1,4 +1,4 @@
-import { and, desc, eq, ne, or } from "drizzle-orm";
+import { and, desc, eq, ne, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { isValidNip, normalizeEmail, normalizeNip, toE164 } from "@/lib/identity";
 import { vehicleLabel } from "@/lib/vehicle";
@@ -9,7 +9,7 @@ import { hasCapability } from "../authz/capabilities";
 import { now } from "../clock";
 import { getConsents, recordConsents, type CustomerToggle } from "../consents/service";
 import { db, type Tx } from "../db/client";
-import { customerProfiles, outboundMessages, users } from "../db/schema";
+import { campaigns, customerProfiles, messageTemplates, outboundMessages, users } from "../db/schema";
 import { env } from "../env";
 import { DomainError, validationError, type FieldIssue } from "../errors";
 import { queueMessage } from "../messaging/outbound";
@@ -195,23 +195,32 @@ export async function updateCustomer(actor: Actor, customerId: string, input: Cu
   });
 }
 
-/** Mark or unmark VIP (capability customers.vip). */
-export async function setVip(actor: Actor, customerId: string, vip: boolean, note: string | null) {
+/**
+ * Mark or unmark VIP (capability customers.vip), with the contact person who
+ * gets the VIP's reminders on the call list first (spec §5).
+ */
+export async function setVip(actor: Actor, customerId: string, vip: boolean, note: string | null, contactPersonId?: string | null) {
   assertStaff(actor);
   assertCapability(actor, "customers.vip");
   await db.transaction(async (tx) => {
     const [before] = await tx.select().from(customerProfiles).where(eq(customerProfiles.userId, customerId)).limit(1);
     if (!before) throw new DomainError("not_found");
+    let contact = contactPersonId === undefined ? before.contactPersonId : contactPersonId;
+    if (contact) {
+      const [u] = await tx.select({ role: users.role }).from(users).where(eq(users.id, contact)).limit(1);
+      if (!u || u.role === "customer") throw validationError([{ field: "contactPersonId", code: "invalid" }]);
+    }
+    if (!vip) contact = before.contactPersonId;
     await tx
       .update(customerProfiles)
-      .set({ vip, vipSince: vip ? before.vipSince ?? now() : null, vipNote: vip ? note?.trim() || null : null })
+      .set({ vip, vipSince: vip ? before.vipSince ?? now() : null, vipNote: vip ? note?.trim() || null : null, contactPersonId: contact ?? null })
       .where(eq(customerProfiles.userId, customerId));
     await recordAudit(tx, auditContext(actor), {
       entity: "customer",
       entityId: customerId,
       action: "vip",
-      before: { vip: before.vip, vipNote: before.vipNote },
-      after: { vip, vipNote: note },
+      before: { vip: before.vip, vipNote: before.vipNote, contactPersonId: before.contactPersonId },
+      after: { vip, vipNote: note, contactPersonId: contact ?? null },
     });
   });
 }
@@ -239,13 +248,19 @@ export async function getCustomerCard(actor: Actor, customerId: string) {
         subject: outboundMessages.subject,
         body: outboundMessages.bodyRendered,
         status: outboundMessages.status,
+        sendAfter: outboundMessages.sendAfter,
+        error: outboundMessages.error,
         senderType: outboundMessages.senderType,
         senderId: outboundMessages.senderId,
         senderName: sender.firstName,
+        // What the message was, in words: the template's name or the campaign's.
+        label: sql<string | null>`coalesce(${campaigns.name}, ${messageTemplates.labelPl})`,
         createdAt: outboundMessages.createdAt,
       })
       .from(outboundMessages)
       .leftJoin(sender, eq(sender.id, outboundMessages.senderId))
+      .leftJoin(messageTemplates, and(eq(messageTemplates.key, outboundMessages.templateKey), eq(messageTemplates.channel, outboundMessages.channel)))
+      .leftJoin(campaigns, eq(campaigns.id, outboundMessages.campaignId))
       .where(eq(outboundMessages.userId, customerId))
       .orderBy(desc(outboundMessages.createdAt))
       .limit(30),

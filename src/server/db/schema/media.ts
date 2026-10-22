@@ -1,4 +1,5 @@
-import { bigint, boolean, index, integer, jsonb, pgEnum, pgTable, real, text, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
+import { bigint, boolean, check, index, integer, jsonb, pgEnum, pgTable, real, text, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { auditColumns, ts } from "./common";
 import { users } from "./users";
 import { vehicles } from "./vehicles";
@@ -28,9 +29,9 @@ export const mediaAssets = pgTable(
   {
     id: uuid().primaryKey().defaultRandom(),
     type: mediaType().notNull(),
-    vehicleId: uuid()
-      .notNull()
-      .references(() => vehicles.id, { onDelete: "cascade" }),
+    /** Null only for campaign images uploaded by an admin. */
+    vehicleId: uuid().references(() => vehicles.id, { onDelete: "cascade" }),
+    campaignId: uuid(),
     visitId: uuid().references(() => visits.id, { onDelete: "cascade" }),
     serviceItemId: uuid().references(() => serviceItems.id, { onDelete: "set null" }),
     progressUpdateId: uuid(),
@@ -59,6 +60,7 @@ export const mediaAssets = pgTable(
     index("media_assets_visit_idx").on(t.visitId, t.createdAt),
     index("media_assets_vehicle_idx").on(t.vehicleId, t.createdAt),
     index("media_assets_update_idx").on(t.progressUpdateId),
+    check("media_assets_owner", sql`${t.vehicleId} IS NOT NULL OR ${t.campaignId} IS NOT NULL`),
   ],
 );
 
@@ -107,7 +109,15 @@ export const pushSubscriptions = pgTable(
   (t) => [uniqueIndex("push_subscriptions_endpoint_key").on(t.endpoint), index("push_subscriptions_user_idx").on(t.userId)],
 );
 
-export type ShortLinkScope = { type: "visit"; visitId: string } | { type: "vehicle"; vehicleId: string } | { type: "garage" };
+export type ShortLinkScope =
+  | { type: "visit"; visitId: string }
+  | { type: "vehicle"; vehicleId: string }
+  | { type: "garage" }
+  /** Campaign links: the event page (RSVP by link) or the campaign page. */
+  | { type: "event"; eventId: string }
+  | { type: "campaign"; campaignId: string }
+  /** Marketing opt-out for one channel. */
+  | { type: "optout"; channel: "sms" | "email" | "push" };
 
 /**
  * Short links in messages (spec §6). The token (≥ 128 bits) is stored as an
@@ -127,7 +137,9 @@ export const shortLinks = pgTable(
     expiresAt: ts().notNull(),
     clicks: integer().notNull().default(0),
     revokedAt: ts(),
+    /** Campaign the link was sent in (click counts). */
+    campaignId: uuid(),
     ...auditColumns,
   },
-  (t) => [uniqueIndex("short_links_token_key").on(t.tokenHash)],
+  (t) => [uniqueIndex("short_links_token_key").on(t.tokenHash), index("short_links_campaign_idx").on(t.campaignId)],
 );

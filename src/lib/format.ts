@@ -34,6 +34,11 @@ export function formatMoney(grosze: number | null | undefined): string {
   return `${nbsp(moneyFmt.format(grosze / 100))} zł`;
 }
 
+/** 12345 → "12 345". */
+export function formatInt(n: number): string {
+  return nbsp(intFmt.format(n));
+}
+
 export function formatKm(km: number | null | undefined): string {
   if (km == null) return "";
   return `${nbsp(intFmt.format(km))} km`;

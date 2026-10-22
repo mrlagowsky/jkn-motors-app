@@ -12,6 +12,7 @@ import {
   removeSourceReminder,
   upsertSourceReminder,
 } from "../reminders/service";
+import { nextSeasonStart, warsawDay } from "@/lib/calendar";
 import { getSettings } from "../settings/service";
 import { needsExtraApproval } from "./rules";
 import { assertEditable, lockVisit, parseApproval } from "./service";
@@ -150,7 +151,7 @@ export async function addItem(actor: Actor, visitId: string, input: ItemInput) {
     // R5: torque wrench on wheels, suspension and brakes.
     if (action?.requiresTorque && !input.torqueConfirmed) throw new DomainError("rule_r5_torque");
     // R2: no extra work without the customer's consent (who, when, how).
-    const extraApproval = parseApproval(input.extraApproval ?? {}, actor.user.id);
+    const extraApproval = parseApproval(input.extraApproval ?? {}, actor.user.id, { allowInScope: true });
     if (needsExtraApproval({ scopeApproved: !!visit.scopeApproval, isBackfill: visit.isBackfill }) && !extraApproval) {
       throw new DomainError("rule_r2_extra_approval");
     }
@@ -159,7 +160,13 @@ export async function addItem(actor: Actor, visitId: string, input: ItemInput) {
     const performedAt = input.performedAt ? new Date(`${input.performedAt}T12:00:00Z`) : visit.isBackfill ? visit.checkedInAt : now();
     const money = await computeMoney(tx, actor, input);
     const nextDueDate =
-      input.nextDueDate !== undefined ? input.nextDueDate || null : action?.intervalMonths ? addMonths(performedAt, action.intervalMonths) : null;
+      input.nextDueDate !== undefined
+        ? input.nextDueDate || null
+        : action?.seasonStart
+          ? nextSeasonStart(performedAt.toISOString().slice(0, 10), action.seasonStart)
+          : action?.intervalMonths
+            ? addMonths(performedAt, action.intervalMonths)
+            : null;
     const nextDueKm =
       input.nextDueKm !== undefined
         ? input.nextDueKm
@@ -221,7 +228,7 @@ export async function updateItem(actor: Actor, itemId: string, input: ItemInput)
     const performedBy = input.performedBy ?? before.performedBy ?? actor.user.id;
     await assertPerformer(tx, performedBy);
     const money = await computeMoney(tx, actor, input, before);
-    const extraApproval = input.extraApproval?.method ? parseApproval(input.extraApproval, actor.user.id) : before.extraApproval;
+    const extraApproval = input.extraApproval?.method ? parseApproval(input.extraApproval, actor.user.id, { allowInScope: true }) : before.extraApproval;
     const next = {
       name,
       kind: input.kind,
@@ -399,7 +406,13 @@ export async function recommendationsForVehicle(vehicleId: string, opts: { custo
     .from(recommendations)
     .where(
       opts.customerView
-        ? and(eq(recommendations.vehicleId, vehicleId), eq(recommendations.visibleToCustomer, true), inArray(recommendations.status, ["open", "scheduled"]))
+        ? and(
+            eq(recommendations.vehicleId, vehicleId),
+            eq(recommendations.visibleToCustomer, true),
+            inArray(recommendations.status, ["open", "scheduled"]),
+            // "Nie teraz" hides it until the snooze ends.
+            sql`(${recommendations.snoozedUntil} is null or ${recommendations.snoozedUntil} <= ${warsawDay(now())})`,
+          )
         : eq(recommendations.vehicleId, vehicleId),
     )
     .orderBy(

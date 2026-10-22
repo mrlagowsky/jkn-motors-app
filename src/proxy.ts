@@ -9,7 +9,7 @@ import { NextResponse, type NextRequest } from "next/server";
  */
 const SESSION_COOKIE = "jkn_session";
 
-const CUSTOMER_PREFIXES = ["/garaz", "/terminy", "/wiadomosci", "/konto", "/umow", "/witaj"];
+const CUSTOMER_PREFIXES = ["/garaz", "/terminy", "/wiadomosci", "/konto", "/umow", "/witaj", "/wydarzenia", "/kampania"];
 const STAFF_PREFIXES = [
   "/szukaj",
   "/warsztat",

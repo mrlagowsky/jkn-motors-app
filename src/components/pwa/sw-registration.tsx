@@ -6,7 +6,9 @@ import { useEffect } from "react";
 export function ServiceWorkerRegistration() {
   useEffect(() => {
     if (!("serviceWorker" in navigator)) return;
-    navigator.serviceWorker.register("/sw.js", { scope: "/", updateViaCache: "none" }).catch((err) => {
+    // In development the worker skips its static cache (see public/sw.js).
+    const script = process.env.NODE_ENV === "production" ? "/sw.js" : "/sw.js?dev=1";
+    navigator.serviceWorker.register(script, { scope: "/", updateViaCache: "none" }).catch((err) => {
       console.warn("Service worker registration failed", err);
     });
   }, []);

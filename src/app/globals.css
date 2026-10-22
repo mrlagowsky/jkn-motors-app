@@ -66,6 +66,14 @@
     -webkit-text-size-adjust: 100%;
     background: var(--bg);
   }
+  /* A fieldset defaults to min-content width, so a long <option> would push it past a phone's width. */
+  fieldset {
+    min-width: 0;
+  }
+  select {
+    max-width: 100%;
+    text-overflow: ellipsis;
+  }
   body {
     background: var(--bg);
     color: var(--ink);

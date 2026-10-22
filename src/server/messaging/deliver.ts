@@ -1,8 +1,10 @@
 import { and, eq } from "drizzle-orm";
 import { smsCost, smsInfo } from "@/lib/sms";
+import { refreshCampaignStatus } from "../campaigns/send";
 import { now } from "../clock";
+import { hasConsent, type ConsentType } from "../consents/service";
 import { db } from "../db/client";
-import { outboundMessages, pushSubscriptions, users } from "../db/schema";
+import { customerProfiles, outboundMessages, pushSubscriptions, users } from "../db/schema";
 import { getSettings } from "../settings/service";
 import { renderEmailHtml } from "./email-html";
 import { emailProvider, pushProvider, PushSubscriptionGone, smsProvider } from "./providers";
@@ -21,6 +23,30 @@ export async function deliverMessage(id: string, retryCount: number): Promise<De
   const [msg] = await db.select().from(outboundMessages).where(eq(outboundMessages.id, id)).limit(1);
   if (!msg || msg.status !== "queued") return "skipped";
 
+  // Consent is checked again at send time: campaigns spread over days and reminders wait for quiet hours.
+  const needed = consentNeeded(msg);
+  if (needed && msg.userId && !(await hasConsent(msg.userId, needed))) {
+    await db
+      .update(outboundMessages)
+      .set({ status: "cancelled", error: "consent_withdrawn" })
+      .where(and(eq(outboundMessages.id, id), eq(outboundMessages.status, "queued")));
+    if (msg.campaignId) await refreshCampaignStatus(msg.campaignId);
+    return "skipped";
+  }
+
+  const outcome = await send(msg, retryCount);
+  if (msg.campaignId && outcome !== "retry") await refreshCampaignStatus(msg.campaignId);
+  return outcome;
+}
+
+function consentNeeded(msg: typeof outboundMessages.$inferSelect): ConsentType | null {
+  if (msg.kind === "marketing") return msg.channel === "sms" ? "marketing_sms" : msg.channel === "email" ? "marketing_email" : "marketing_push";
+  if (msg.templateKey?.startsWith("reminder_")) return "service_reminders";
+  return null;
+}
+
+async function send(msg: typeof outboundMessages.$inferSelect, retryCount: number): Promise<DeliveryOutcome> {
+  const id = msg.id;
   try {
     let providerMessageId: string;
     let cost: number | null = null;
@@ -56,6 +82,10 @@ export async function deliverMessage(id: string, retryCount: number): Promise<De
       .set({ attempts: msg.attempts + 1, error, ...(final ? { status: "failed" as const } : {}) })
       .where(eq(outboundMessages.id, id));
     if (!final) throw err;
+    // An invite that never arrived shows on "Do kontaktu" as bounced (spec §9).
+    if (msg.templateKey === "account_invite" && msg.userId) {
+      await db.update(customerProfiles).set({ inviteStatus: "bounced" }).where(eq(customerProfiles.userId, msg.userId));
+    }
     await fallbackToEmail(msg);
     return "failed";
   }

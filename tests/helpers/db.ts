@@ -17,7 +17,8 @@ export async function resetDb() {
       settings, message_templates, outbound_messages, audit_log, service_actions, service_categories,
       vehicles, vehicle_ownerships, mileage_readings, recent_views, visit_counters, visits,
       visit_status_changes, service_items, recommendations, reminders, media_assets,
-      progress_updates, push_subscriptions, short_links
+      progress_updates, push_subscriptions, short_links, reminder_notifications, job_runs,
+      customer_requests, contact_logs, segments, campaigns, campaign_recipients, events, event_rsvps
     RESTART IDENTITY CASCADE
   `);
   await db.execute(sql`DELETE FROM pgboss.job`);

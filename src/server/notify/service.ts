@@ -3,6 +3,7 @@ import type { Tx } from "../db/client";
 import { customerProfiles, pushSubscriptions, users, type ShortLinkScope } from "../db/schema";
 import { queueMessage } from "../messaging/outbound";
 import { hasTemplate, type TemplateVars } from "../messaging/templates";
+import { channelAllowed } from "./prefs";
 import { createShortLink } from "./short-links";
 
 /**
@@ -27,10 +28,18 @@ export async function notifyCustomer(
     scope: ShortLinkScope;
     choice?: NotifyChoice;
     senderId?: string | null;
+    /** Not before this time (quiet hours for scheduled messages). */
+    sendAfter?: Date | null;
   },
 ): Promise<string[]> {
   const [row] = await tx
-    .select({ email: users.email, phone: users.phone, status: users.status, preferred: customerProfiles.preferredChannel })
+    .select({
+      email: users.email,
+      phone: users.phone,
+      status: users.status,
+      preferred: customerProfiles.preferredChannel,
+      prefs: customerProfiles.notificationPrefs,
+    })
     .from(users)
     .innerJoin(customerProfiles, eq(customerProfiles.userId, users.id))
     .where(eq(users.id, input.customerId))
@@ -42,10 +51,12 @@ export async function notifyCustomer(
     .where(eq(pushSubscriptions.userId, input.customerId));
 
   const choice = input.choice ?? "auto";
+  // Progress and status messages follow the customer's "Postęp prac" channels.
+  const allowed = (c: "push" | "email" | "sms") => channelAllowed(row.prefs, "progress", c);
   const available = {
-    push: subs > 0 && (await hasTemplate(input.templateKey, "push", tx)),
-    email: !!row.email && (await hasTemplate(input.templateKey, "email", tx)),
-    sms: !!row.phone && (await hasTemplate(input.templateKey, "sms", tx)),
+    push: allowed("push") && subs > 0 && (await hasTemplate(input.templateKey, "push", tx)),
+    email: allowed("email") && !!row.email && (await hasTemplate(input.templateKey, "email", tx)),
+    sms: allowed("sms") && !!row.phone && (await hasTemplate(input.templateKey, "sms", tx)),
   };
   const channels: ("push" | "email" | "sms")[] = [];
   if (choice === "sms" || (choice === "auto" && row.preferred === "sms")) {
@@ -83,6 +94,7 @@ export async function notifyCustomer(
           senderId: input.senderId ?? null,
           inInbox: i === 0,
           url: input.path,
+          sendAfter: input.sendAfter ?? null,
         },
         tx,
       ),

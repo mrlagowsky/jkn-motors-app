@@ -4,7 +4,10 @@
  * Phase 1 adds web push, recently opened records for offline reading and the
  * photo/video upload queue (spec §10, §13).
  */
-const VERSION = "jkn-v2";
+const VERSION = "jkn-v3";
+// Registered as /sw.js?dev=1 by `next dev`, whose chunk URLs are not
+// content-hashed: caching them would serve stale code after every edit.
+const DEV = new URL(self.location.href).searchParams.has("dev");
 const STATIC_CACHE = `${VERSION}-static`;
 const PAGES_CACHE = `${VERSION}-pages`;
 const MAX_PAGES = 40;
@@ -101,7 +104,8 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Immutable build assets and brand files: cache first.
+  // Immutable build assets and brand files: cache first (production only).
+  if (DEV) return;
   if (url.pathname.startsWith("/_next/static/") || url.pathname.startsWith("/brand/") || url.pathname.startsWith("/icons/")) {
     event.respondWith(
       caches.match(request).then(

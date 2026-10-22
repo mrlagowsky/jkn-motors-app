@@ -25,6 +25,10 @@ export const inviteStatus = pgEnum("invite_status", [
 ]);
 export const contactChannel = pgEnum("contact_channel", ["sms", "email", "phone"]);
 
+/** Channels a customer allows per message type (Konto → Powiadomienia, spec §6). Missing = allowed. */
+export type ChannelPrefs = { sms?: boolean; email?: boolean; push?: boolean };
+export type NotificationPrefs = { progress?: ChannelPrefs; reminders?: ChannelPrefs; marketing?: ChannelPrefs };
+
 export const users = pgTable(
   "users",
   {
@@ -83,6 +87,7 @@ export const customerProfiles = pgTable(
     /** The employee who looks after this customer (VIP call list owner). */
     contactPersonId: uuid().references(() => users.id, { onDelete: "set null" }),
     preferredChannel: contactChannel(),
+    notificationPrefs: jsonb().$type<NotificationPrefs>().notNull().default({}),
     /** Never shown to the customer. */
     staffNotes: text(),
     inviteStatus: inviteStatus().notNull().default("not_sent"),

@@ -1,7 +1,8 @@
 /**
  * Background worker (spec §12): the single place that sends messages, so quiet
- * hours, caps and consent checks live in one process. Later phases add the
- * reminder engine, campaigns and video transcoding here.
+ * hours, caps and consent checks live in one process: delivery, media
+ * processing, the reminder engine, campaign runs, event reminders and
+ * retention.
  *
  * Run: npm run worker   (npm run dev starts it alongside the web app)
  */
@@ -12,9 +13,14 @@ import { purgeExpiredTokens } from "@/server/auth/tokens";
 import { closeDb } from "@/server/db/client";
 import { env } from "@/server/env";
 import { BOSS_SCHEMA } from "@/server/jobs/boss";
-import { QUEUES, type MediaProcessJob, type OutboundSendJob } from "@/server/jobs/queues";
+import { QUEUE_DEFINITIONS, QUEUES, type CampaignRunJob, type MediaProcessJob, type OutboundSendJob, type RemindersVehicleJob } from "@/server/jobs/queues";
+import { runCampaign } from "@/server/campaigns/send";
+import { sendEventReminders } from "@/server/events/service";
 import { processMedia } from "@/server/media/process";
 import { deliverMessage } from "@/server/messaging/deliver";
+import { runDailyReminders, runRemindersForVehicle } from "@/server/reminders/engine";
+import { applyRetention } from "@/server/rodo/service";
+import { getSettings } from "@/server/settings/service";
 
 async function main() {
   const boss = new PgBoss({
@@ -25,6 +31,11 @@ async function main() {
   });
   boss.on("error", (err) => console.error("[worker] pg-boss error", err));
   await boss.start();
+  // `npm run db:migrate` declares the queues; a worker started first (or after
+  // an upgrade added a queue) declares any that are missing instead of dying.
+  for (const { name, ...options } of QUEUE_DEFINITIONS) {
+    if (!(await boss.getQueue(name))) await boss.createQueue(name, options);
+  }
 
   await boss.work<OutboundSendJob>(QUEUES.outboundSend, { localConcurrency: 4 }, async ([job]) => {
     const outcome = await deliverMessage(job.data.outboundMessageId, job.retryCount);
@@ -38,8 +49,25 @@ async function main() {
 
   await boss.work(QUEUES.maintenance, async () => {
     await Promise.all([purgeExpiredTokens(), purgeRateLimitHits(), purgeOldSessions()]);
+    await applyRetention();
   });
   await boss.schedule(QUEUES.maintenance, "15 3 * * *", null, { tz: "Europe/Warsaw" });
+
+  // Reminder engine (spec §5): every car daily, and one car after a change.
+  await boss.work<RemindersVehicleJob>(QUEUES.remindersVehicle, { localConcurrency: 2 }, async ([job]) => {
+    return runRemindersForVehicle(job.data.vehicleId);
+  });
+  await boss.work(QUEUES.remindersDaily, async () => {
+    const reminders = await runDailyReminders();
+    const events = await sendEventReminders();
+    return { ...reminders, eventReminders: events };
+  });
+  // The run time is a setting; a change takes effect when the worker restarts.
+  const { dailyRunAt } = await getSettings("reminders");
+  const [hh, mm] = dailyRunAt.split(":").map(Number);
+  await boss.schedule(QUEUES.remindersDaily, `${mm} ${hh} * * *`, null, { tz: "Europe/Warsaw" });
+
+  await boss.work<CampaignRunJob>(QUEUES.campaignRun, async ([job]) => runCampaign(job.data.campaignId, job.data.scheduledFor));
 
   console.log("[worker] ready");
 

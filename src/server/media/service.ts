@@ -5,7 +5,7 @@ import { assertStaff, auditContext, type Actor } from "../authz/actor";
 import { now } from "../clock";
 import { hasConsent } from "../consents/service";
 import { db, type DbOrTx } from "../db/client";
-import { mediaAssets, users, vehicles, visits, type MediaVariants } from "../db/schema";
+import { campaigns, mediaAssets, users, vehicles, visits, type MediaVariants } from "../db/schema";
 import { DomainError } from "../errors";
 import { enqueue } from "../jobs/boss";
 import { QUEUES } from "../jobs/queues";
@@ -108,6 +108,8 @@ export async function mediaViews(assets: MediaAsset[], conn: DbOrTx = db): Promi
 
 export type UploadMetadata = {
   vehicleId: string;
+  /** Campaign images (admin only): no car. */
+  campaignId?: string | null;
   visitId?: string | null;
   serviceItemId?: string | null;
   progressUpdateId?: string | null;
@@ -132,6 +134,29 @@ export async function registerUpload(actor: Actor, uploadId: string, meta: Uploa
   }
   if (type === "photo" && size > 60 * 1024 * 1024) {
     throw new DomainError("validation", { issues: [{ field: "file", code: "too_large" }] });
+  }
+  if (meta.campaignId) {
+    // A campaign image: admins only, photos only, made for marketing (R8 does not apply to it).
+    if (actor.user.role !== "admin" || type !== "photo") throw new DomainError("forbidden");
+    const [c] = await db.select({ id: campaigns.id }).from(campaigns).where(eq(campaigns.id, meta.campaignId)).limit(1);
+    if (!c) throw new DomainError("not_found");
+    await db.insert(mediaAssets).values({
+      id: uploadId,
+      type,
+      vehicleId: null,
+      campaignId: c.id,
+      caption: meta.caption?.trim().slice(0, 500) || null,
+      storageKey,
+      originalName: meta.filename?.slice(0, 200) ?? null,
+      mimeType: meta.filetype ?? null,
+      size,
+      status: "uploading",
+      visibleToCustomer: false,
+      marketingOk: true,
+      uploadedBy: actor.user.id,
+      createdBy: actor.user.id,
+    });
+    return;
   }
   const [vehicle] = await db.select({ id: vehicles.id }).from(vehicles).where(eq(vehicles.id, meta.vehicleId)).limit(1);
   if (!vehicle) throw new DomainError("not_found");
@@ -189,7 +214,7 @@ export async function updateMedia(
       platesBlurred: input.platesBlurred ?? asset.platesBlurred,
       marketingOk: input.marketingOk ?? asset.marketingOk,
     };
-    if (next.marketingOk && !asset.marketingOk) {
+    if (next.marketingOk && !asset.marketingOk && asset.vehicleId) {
       // R8: never in marketing without the customer's consent, plates blurred first.
       const [vehicle] = await tx.select({ ownerId: vehicles.currentOwnerId }).from(vehicles).where(eq(vehicles.id, asset.vehicleId));
       if (!vehicle || !(await hasConsent(vehicle.ownerId, "media_use", tx))) throw new DomainError("rule_r8_media_consent");

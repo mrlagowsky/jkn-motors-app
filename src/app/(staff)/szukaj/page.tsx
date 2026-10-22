@@ -23,8 +23,8 @@ export default async function StaffHomePage() {
   const tiles = [
     { key: "inWorkshop", value: visitCounts.inWorkshop, href: "/warsztat" },
     { key: "ready", value: visitCounts.ready, href: "/warsztat" },
-    { key: "requests", value: counts.requests, href: "/do-kontaktu" },
-    { key: "failedMessages", value: counts.failedMessages, href: "/do-kontaktu", alert: counts.failedMessages > 0 },
+    { key: "requests", value: counts.requests, href: "/do-kontaktu?tab=prosby" },
+    { key: "failedMessages", value: counts.failedMessages, href: "/do-kontaktu?tab=problemy", alert: counts.failedMessages > 0 },
   ] as const;
   return (
     <Page>

@@ -2,10 +2,9 @@
 
 import { redirect } from "next/navigation";
 import { dynamicRoute, requireStaff } from "@/server/auth/next";
-import { db } from "@/server/db/client";
 import { intOrNull, moneyOrNull, readVehicleInput } from "@/server/form-input";
 import { setCoverPhoto } from "@/server/media/service";
-import { addManualReminder } from "@/server/reminders/service";
+import { createManualReminder } from "@/server/reminders/service";
 import { setVehicleArchived, updateVehicle } from "@/server/vehicles/service";
 import { addRecommendation, setRecommendationStatus } from "@/server/visits/items";
 import { checkIn } from "@/server/visits/service";
@@ -60,14 +59,13 @@ export async function addReminderAction(_prev: FormState, form: FormData): Promi
   const actor = await requireStaff();
   const id = str(form, "vehicleId");
   try {
-    const dueKm = intOrNull(str(form, "dueKm"));
-    const dueDate = str(form, "dueDate") || null;
-    const issues = [];
-    if (!str(form, "title").trim()) issues.push({ field: "title", code: "required" });
-    if (!dueDate && dueKm == null) issues.push({ field: "dueDate", code: "required" });
-    if (dueKm != null && Number.isNaN(dueKm)) issues.push({ field: "dueKm", code: "invalid_mileage" });
-    if (issues.length) throw validationError(issues);
-    await addManualReminder(db, { vehicleId: id, title: str(form, "title").trim(), dueDate, dueKm, note: str(form, "note") || null, actorId: actor.user.id });
+    await createManualReminder(actor, {
+      vehicleId: id,
+      title: str(form, "title"),
+      dueDate: str(form, "dueDate") || null,
+      dueKm: intOrNull(str(form, "dueKm")),
+      note: str(form, "note") || null,
+    });
   } catch (err) {
     return formError(err);
   }

@@ -61,14 +61,23 @@ export const TEMPLATE_DEFAULTS: TemplateDefault[] = [
     channel: "sms",
     kind: "operational",
     labelPl: "Termin potwierdzony",
-    bodyPl: "Czekamy na Ciebie {data}, godz. {godzina}, Kasztanowa 34, Dybów-Kolonia (tuż przy S8). Auto: {pojazd}.",
+    bodyPl: "Czekamy na Ciebie {data}, godz. {godzina}, Kasztanowa 34, Dybów-Kolonia (tuż przy S8). Auto: {pojazd}. {link}",
   },
   {
     key: "appointment_reminder",
     channel: "sms",
     kind: "operational",
     labelPl: "Przypomnienie dzień przed wizytą",
-    bodyPl: "Jutro o {godzina} przyjmujemy {pojazd}. Chcesz zmienić termin? Zrobisz to w aplikacji.",
+    bodyPl: "Jutro o {godzina} przyjmujemy {pojazd}. Chcesz zmienić termin? Zrobisz to w aplikacji: {link}",
+  },
+  // Same reminder when the day before has no sending (Sunday, a holiday) and
+  // it goes out earlier [PROPOZYCJA]; {dzień} = "W poniedziałek 26.10".
+  {
+    key: "appointment_reminder_ahead",
+    channel: "sms",
+    kind: "operational",
+    labelPl: "Przypomnienie przed wizytą (kilka dni wcześniej)",
+    bodyPl: "{dzień} o {godzina} przyjmujemy {pojazd}. Chcesz zmienić termin? Zrobisz to w aplikacji: {link}",
   },
   // Status changes. Which statuses notify is an admin setting (default:
   // checked_in, waiting_parts, ready). Push opens the app directly, so push
@@ -226,6 +235,181 @@ TEMPLATE_DEFAULTS.push(
 );
 
 /**
+ * Phase 2 [PROPOZYCJA]: e-mail and push versions of the reminder texts (spec
+ * §6 gives SMS only; first notice goes by SMS + e-mail, the second by push +
+ * e-mail), appointment confirmations, answers, events and the waitlist.
+ */
+TEMPLATE_DEFAULTS.push(
+  {
+    key: "reminder_by_date",
+    channel: "email",
+    kind: "operational",
+    labelPl: "Przypomnienie (termin, e-mail)",
+    subject: "Zbliża się termin: {pojazd}",
+    bodyPl: "Cześć {imię},\n\nw {pojazd} zbliża się termin: {pozycje} (do {data}).\n\nUmów wizytę: {link}",
+  },
+  {
+    key: "reminder_by_date",
+    channel: "push",
+    kind: "operational",
+    labelPl: "Przypomnienie (termin, push)",
+    subject: "Zbliża się termin",
+    bodyPl: "{pojazd}: {pozycje} — do {data}.",
+  },
+  {
+    key: "reminder_by_mileage",
+    channel: "email",
+    kind: "operational",
+    labelPl: "Przypomnienie (przebieg, e-mail)",
+    subject: "{pojazd}: czas na {pozycje}",
+    bodyPl: "Cześć {imię},\n\n{pojazd} zbliża się do {przebieg} km, czas na: {pozycje}.\n\nPodaj aktualny przebieg albo umów wizytę: {link}",
+  },
+  {
+    key: "reminder_by_mileage",
+    channel: "push",
+    kind: "operational",
+    labelPl: "Przypomnienie (przebieg, push)",
+    subject: "Czas na: {pozycje}",
+    bodyPl: "{pojazd} zbliża się do {przebieg} km. Podaj przebieg lub umów wizytę.",
+  },
+  {
+    key: "reminder_inspection",
+    channel: "email",
+    kind: "operational",
+    labelPl: "Badanie techniczne (e-mail)",
+    subject: "Badanie techniczne {pojazd}",
+    bodyPl: "Cześć {imię},\n\nbadanie techniczne {pojazd} jest ważne do {data}. Samo badanie odbywa się na stacji kontroli pojazdów — chcesz, żebyśmy wcześniej sprawdzili auto?\n\nUmów wizytę: {link}",
+  },
+  {
+    key: "reminder_inspection",
+    channel: "push",
+    kind: "operational",
+    labelPl: "Badanie techniczne (push)",
+    subject: "Badanie techniczne",
+    bodyPl: "{pojazd}: badanie ważne do {data}.",
+  },
+  {
+    key: "reminder_underbody_wash",
+    channel: "email",
+    kind: "operational",
+    labelPl: "Mycie podwozia po zimie (e-mail)",
+    subject: "Mycie podwozia po zimie",
+    bodyPl: "Cześć {imię},\n\nzima minęła, sól została pod autem. Zapraszamy na mycie podwozia i kontrolę zabezpieczenia ({pojazd}).\n\nUmów wizytę: {link}",
+  },
+  {
+    key: "reminder_underbody_wash",
+    channel: "push",
+    kind: "operational",
+    labelPl: "Mycie podwozia po zimie (push)",
+    subject: "Mycie podwozia po zimie",
+    bodyPl: "Sól została pod autem — zapraszamy na mycie podwozia ({pojazd}).",
+  },
+  {
+    key: "reminder_overdue",
+    channel: "email",
+    kind: "operational",
+    labelPl: "Termin minął (e-mail)",
+    subject: "Termin minął: {pojazd}",
+    bodyPl: "Cześć {imię},\n\ntermin {pozycje} w {pojazd} minął {data}. Jeśli to już za Tobą, daj znać, zaktualizujemy historię.\n\n{link}",
+  },
+  {
+    key: "reminder_overdue",
+    channel: "push",
+    kind: "operational",
+    labelPl: "Termin minął (push)",
+    subject: "Termin minął",
+    bodyPl: "{pojazd}: termin {pozycje} minął {data}.",
+  },
+  {
+    key: "appointment_confirmed",
+    channel: "email",
+    kind: "operational",
+    labelPl: "Termin potwierdzony (e-mail)",
+    subject: "Czekamy na Ciebie {data}",
+    bodyPl:
+      "Czekamy na Ciebie {data}, godz. {godzina}, Kasztanowa 34, Dybów-Kolonia (tuż przy S8). Auto: {pojazd}.\n\nDodaj do kalendarza: {link}",
+  },
+  {
+    key: "appointment_confirmed",
+    channel: "push",
+    kind: "operational",
+    labelPl: "Termin potwierdzony (push)",
+    subject: "Termin potwierdzony",
+    bodyPl: "{data}, godz. {godzina} — czekamy na {pojazd}.",
+  },
+  {
+    key: "question_answered",
+    channel: "email",
+    kind: "operational",
+    labelPl: "Odpowiedź na pytanie (e-mail)",
+    subject: "Odpowiedź od JKN Motors",
+    bodyPl: "Cześć {imię},\n\n{odpowiedź}\n\n{link}",
+  },
+  {
+    key: "question_answered",
+    channel: "push",
+    kind: "operational",
+    labelPl: "Odpowiedź na pytanie (push)",
+    subject: "Odpowiedź od JKN Motors",
+    bodyPl: "{odpowiedź}",
+  },
+  {
+    key: "question_answered",
+    channel: "sms",
+    kind: "operational",
+    labelPl: "Odpowiedź na pytanie (SMS)",
+    bodyPl: "JKN Motors: {imię}, odpowiedzieliśmy na Twoje pytanie. Szczegóły: {link}",
+  },
+  {
+    key: "event_reminder",
+    channel: "sms",
+    kind: "operational",
+    // No "jutro": when the day before has no sending, it goes out earlier.
+    labelPl: "Wydarzenie: przypomnienie przed wydarzeniem",
+    bodyPl: "JKN Motors: przypominamy — {wydarzenie}, {data_wydarzenia}. Do zobaczenia! {link}",
+  },
+  {
+    key: "event_reminder",
+    channel: "email",
+    kind: "operational",
+    labelPl: "Wydarzenie: przypomnienie (e-mail)",
+    subject: "Przypomnienie: {wydarzenie}",
+    bodyPl: "Cześć {imię},\n\nprzypominamy: {wydarzenie}, {data_wydarzenia}. Do zobaczenia!\n\nSzczegóły: {link}",
+  },
+  {
+    key: "event_reminder",
+    channel: "push",
+    kind: "operational",
+    labelPl: "Wydarzenie: przypomnienie (push)",
+    subject: "{wydarzenie}",
+    bodyPl: "{data_wydarzenia}. Do zobaczenia!",
+  },
+  {
+    key: "event_waitlist_promoted",
+    channel: "sms",
+    kind: "operational",
+    labelPl: "Wydarzenie: miejsce z listy rezerwowej",
+    bodyPl: "JKN Motors: zwolniło się miejsce — jesteś na liście gości: {wydarzenie}, {data_wydarzenia}. {link}",
+  },
+  {
+    key: "event_waitlist_promoted",
+    channel: "email",
+    kind: "operational",
+    labelPl: "Wydarzenie: miejsce z listy rezerwowej (e-mail)",
+    subject: "Masz miejsce: {wydarzenie}",
+    bodyPl: "Cześć {imię},\n\nzwolniło się miejsce — jesteś na liście gości: {wydarzenie}, {data_wydarzenia}.\n\nSzczegóły: {link}",
+  },
+  {
+    key: "event_waitlist_promoted",
+    channel: "push",
+    kind: "operational",
+    labelPl: "Wydarzenie: miejsce z listy rezerwowej (push)",
+    subject: "Masz miejsce",
+    bodyPl: "{wydarzenie}, {data_wydarzenia}: jesteś na liście gości.",
+  },
+);
+
+/**
  * Earlier built-in texts, by "key:channel". The seed upgrades a stored
  * template to the current default only if it still holds one of these
  * (i.e. no admin has edited it).
@@ -238,6 +422,12 @@ export const LEGACY_BODIES: Record<string, string[]> = {
     "{pojazd} czeka na Ciebie. Pokażemy Ci wykonane prace i wymienione części. Godziny: {godziny}.",
   ],
   "progress_update:push": ["Nowe zdjęcia z prac przy {pojazd}. Zobacz: {link}"],
+  "appointment_confirmed:sms": ["Czekamy na Ciebie {data}, godz. {godzina}, Kasztanowa 34, Dybów-Kolonia (tuż przy S8). Auto: {pojazd}."],
+  "appointment_reminder:sms": ["Jutro o {godzina} przyjmujemy {pojazd}. Chcesz zmienić termin? Zrobisz to w aplikacji."],
+  "event_reminder:sms": ["JKN Motors: jutro {wydarzenie}, {data_wydarzenia}. Do zobaczenia! {link}"],
+  "event_reminder:email": ["Cześć {imię},\n\nprzypominamy: jutro {wydarzenie}, {data_wydarzenia}. Do zobaczenia!\n\nSzczegóły: {link}"],
+  // Same body; the title lost its "Jutro:".
+  "event_reminder:push": ["{data_wydarzenia}. Do zobaczenia!"],
 };
 
 /**

@@ -6,6 +6,7 @@ import { now } from "../clock";
 import { db, type DbOrTx, type Tx } from "../db/client";
 import { mileageReadings, users, vehicleOwnerships, vehicles, visits } from "../db/schema";
 import { DomainError, validationError, type FieldIssue } from "../errors";
+import { scheduleReminderRun } from "../reminders/schedule";
 import { removeSourceReminder, upsertSourceReminder } from "../reminders/service";
 
 export type VehicleInput = {
@@ -125,6 +126,8 @@ export async function addMileageReading(
       createdBy: input.actorId,
     })
     .returning();
+  // A new reading moves projected mileage due dates (spec §5).
+  await scheduleReminderRun(conn, input.vehicleId);
   return row;
 }
 

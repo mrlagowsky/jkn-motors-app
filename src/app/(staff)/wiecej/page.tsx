@@ -42,6 +42,9 @@ export default async function MorePage() {
         <>
           <Eyebrow className="mb-2">{t("admin")}</Eyebrow>
           <ul className="mb-8">
+            <Row href="/admin/kampanie">{t("campaigns")}</Row>
+            <Row href="/admin/klienci">{t("customers")}</Row>
+            <Row href="/admin/raporty">{t("reports")}</Row>
             <Row href="/admin/zespol">{t("team")}</Row>
             <Row href="/admin/ustawienia">{t("settings")}</Row>
             <Row href="/admin/katalog">{t("catalog")}</Row>

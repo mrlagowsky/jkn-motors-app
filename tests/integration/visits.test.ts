@@ -108,6 +108,11 @@ describe("visit and rules (build spec §15 scenario 2)", () => {
       torqueConfirmed: true,
       extraApproval: { method: "sms" },
     });
+    // Part of the scope the customer already approved: the employee says so, on record (A-15).
+    const wipers = await addItem(A, visit.id, { name: "Wymiana wycieraczek", kind: "replaced", extraApproval: { method: "in_scope", note: "W zakresie przeglądu" } });
+    expect(wipers.extraApproval).toMatchObject({ method: "in_scope", employeeId: s.mechanic.id, note: "W zakresie przeglądu" });
+    // ...but never as the customer's approval of the scope itself (R1).
+    await expect(recordScopeApproval(A, visit.id, { method: "in_scope" })).rejects.toMatchObject({ code: "validation" });
     const itemReminders = await db.select().from(reminders).where(eq(reminders.sourceType, "item"));
     expect(itemReminders).toHaveLength(2);
 

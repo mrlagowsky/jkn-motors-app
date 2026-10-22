@@ -259,9 +259,20 @@ export async function setIntakeChecklist(actor: Actor, visitId: string, checked:
 
 const APPROVAL_METHODS = ["in_person", "phone", "sms", "app"] as const;
 
-export function parseApproval(input: { method?: string | null; at?: string | null; note?: string | null }, actorId: string): Approval | null {
+/**
+ * Parse an approval (method, time, note). `allowInScope` (R2 only): the
+ * employee confirms the item is part of the scope the customer already
+ * approved, so no second approval is needed — recorded with who and when
+ * (assumption A-15).
+ */
+export function parseApproval(
+  input: { method?: string | null; at?: string | null; note?: string | null },
+  actorId: string,
+  opts: { allowInScope?: boolean } = {},
+): Approval | null {
   if (!input.method) return null;
-  if (!(APPROVAL_METHODS as readonly string[]).includes(input.method)) throw validationError([{ field: "approvalMethod", code: "invalid" }]);
+  const methods: readonly string[] = opts.allowInScope ? [...APPROVAL_METHODS, "in_scope"] : APPROVAL_METHODS;
+  if (!methods.includes(input.method)) throw validationError([{ field: "approvalMethod", code: "invalid" }]);
   const at = input.at ? new Date(input.at) : now();
   if (Number.isNaN(at.getTime()) || at > new Date(now().getTime() + 5 * 60_000)) throw validationError([{ field: "approvalAt", code: "invalid_date" }]);
   return { method: input.method as Approval["method"], at: at.toISOString(), employeeId: actorId, note: input.note?.trim() || null };

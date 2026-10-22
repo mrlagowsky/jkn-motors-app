@@ -295,7 +295,11 @@ export default async function VisitPage({ params, searchParams }: PageProps<"/wi
                     {[
                       i.performedBy ? t("performedBy", { name: nameOf(i.performedBy), date: formatDate(i.performedAt) }) : null,
                       i.torqueConfirmed ? t("torque") : null,
-                      i.extraApproval ? t("extraApproval", { method: tl(`approvalMethods.${i.extraApproval.method}`) }) : null,
+                      i.extraApproval
+                        ? i.extraApproval.method === "in_scope"
+                          ? t("inApprovedScope", { name: nameOf(i.extraApproval.employeeId) })
+                          : t("extraApproval", { method: tl(`approvalMethods.${i.extraApproval.method}`) })
+                        : null,
                       i.visibleToCustomer ? null : t("hiddenFromCustomer"),
                       i.nextDueDate || i.nextDueKm ? `→ ${[i.nextDueDate?.split("-").reverse().join("."), i.nextDueKm != null ? formatKm(i.nextDueKm) : null].filter(Boolean).join(" / ")}` : null,
                     ]

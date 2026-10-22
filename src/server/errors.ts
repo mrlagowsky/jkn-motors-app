@@ -27,7 +27,11 @@ export type DomainErrorCode =
   | "rule_r8_media_consent"
   | "rule_r8_plates"
   | "transition_not_allowed"
-  | "mileage_required";
+  | "mileage_required"
+  | "test_send_required"
+  | "no_recipients"
+  | "event_full"
+  | "rsvp_closed";
 
 export class DomainError extends Error {
   constructor(

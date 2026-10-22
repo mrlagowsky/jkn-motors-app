@@ -6,6 +6,7 @@ import { SubmitButton } from "@/components/ui/button";
 import { Field, Select, TextArea, Toggle } from "@/components/ui/field";
 import { Notice } from "@/components/ui/layout";
 import { ServerForm, useServerForm } from "@/components/ui/server-form";
+import { nextSeasonStart } from "@/lib/calendar";
 import { formatMoney } from "@/lib/format";
 import { grossOf, parseMoneyInput } from "@/lib/money";
 import { saveItemAction } from "./actions";
@@ -17,6 +18,8 @@ export type CatalogAction = {
   defaultKind: string;
   intervalMonths: number | null;
   intervalKm: number | null;
+  /** Seasonal actions (MM-DD): next due is the next season start. */
+  seasonStart: string | null;
   requiresTorque: boolean;
 };
 
@@ -132,7 +135,13 @@ export function ItemForm({
         serviceActionId: id,
         name: !prev.name || prev.name === prevAction?.namePl ? a?.namePl ?? "" : prev.name,
         kind: a?.defaultKind ?? prev.kind,
-        nextDueDate: a?.intervalMonths ? addMonths(base, a.intervalMonths) : a ? "" : prev.nextDueDate,
+        nextDueDate: a?.seasonStart
+          ? nextSeasonStart(base, a.seasonStart)
+          : a?.intervalMonths
+            ? addMonths(base, a.intervalMonths)
+            : a
+              ? ""
+              : prev.nextDueDate,
         nextDueKm: a?.intervalKm && mileageInKm != null ? String(mileageInKm + a.intervalKm) : a ? "" : prev.nextDueKm,
       };
     });
@@ -252,7 +261,7 @@ export function ItemForm({
           <div className="grid gap-3 sm:grid-cols-2">
             <Select id="extraMethod" name="extraMethod" label={tv("approvalMethod")} value={d.extraMethod} onChange={(e) => set("extraMethod", e.target.value)}>
               <option value="">—</option>
-              {(["in_person", "phone", "sms", "app"] as const).map((m) => (
+              {(["in_scope", "in_person", "phone", "sms", "app"] as const).map((m) => (
                 <option key={m} value={m}>{tl(`approvalMethods.${m}`)}</option>
               ))}
             </Select>

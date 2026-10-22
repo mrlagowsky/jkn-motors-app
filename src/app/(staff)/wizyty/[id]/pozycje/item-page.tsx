@@ -2,6 +2,7 @@ import { asc, eq } from "drizzle-orm";
 import { getTranslations } from "next-intl/server";
 import { notFound } from "next/navigation";
 import { Page, ScreenHeader } from "@/components/ui/layout";
+import { nextSeasonStart } from "@/lib/calendar";
 import { moneyToInput } from "@/lib/money";
 import { requireStaff } from "@/server/auth/next";
 import { hasCapability } from "@/server/authz/capabilities";
@@ -83,7 +84,7 @@ export async function ItemPage({ visitId, itemId, actionId, duplicateOf }: { vis
         extraMethod: "",
         extraAt: "",
         extraNote: "",
-        nextDueDate: action?.intervalMonths ? addMonths(action.intervalMonths) : "",
+        nextDueDate: action?.seasonStart ? nextSeasonStart(today, action.seasonStart) : action?.intervalMonths ? addMonths(action.intervalMonths) : "",
         nextDueKm: action?.intervalKm && data.visit.mileageInKm != null ? String(data.visit.mileageInKm + action.intervalKm) : "",
         visibleToCustomer: true,
         resolvesRecommendationId: "",
@@ -97,7 +98,7 @@ export async function ItemPage({ visitId, itemId, actionId, duplicateOf }: { vis
         visitId={visitId}
         itemId={itemId ?? null}
         initial={initial}
-        catalog={catalog.map((a) => ({ id: a.id, namePl: a.namePl, categoryId: a.categoryId, defaultKind: a.defaultKind, intervalMonths: a.intervalMonths, intervalKm: a.intervalKm, requiresTorque: a.requiresTorque }))}
+        catalog={catalog.map((a) => ({ id: a.id, namePl: a.namePl, categoryId: a.categoryId, defaultKind: a.defaultKind, intervalMonths: a.intervalMonths, intervalKm: a.intervalKm, seasonStart: a.seasonStart, requiresTorque: a.requiresTorque }))}
         categories={categories}
         staff={staff}
         canEditCosts={canEditCosts}

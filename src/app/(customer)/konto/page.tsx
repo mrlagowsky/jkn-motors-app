@@ -1,6 +1,13 @@
+import { eq } from "drizzle-orm";
 import type { Metadata } from "next";
 import { getTranslations } from "next-intl/server";
 import { Eyebrow } from "@/components/brand/speed-lines";
+import { ActionForm } from "@/components/ui/action-form";
+import { Toggle } from "@/components/ui/field";
+import { db } from "@/server/db/client";
+import { customerProfiles } from "@/server/db/schema";
+import { CHANNELS, channelAllowed, MESSAGE_TYPES } from "@/server/notify/prefs";
+import { deletionRequestAction, savePrefsAction } from "../engagement-actions";
 import { InstallGuide } from "@/components/pwa/install-guide";
 import { PushToggle } from "@/components/pwa/push-toggle";
 import { vapidPublicKey } from "@/server/messaging/providers";
@@ -23,7 +30,12 @@ export default async function AccountPage() {
   const actor = await requireCustomer();
   const t = await getTranslations("customer.account");
   const tc = await getTranslations("common");
-  const [consents, business] = await Promise.all([getConsents(actor.user.id), getSettings("business")]);
+  const [consents, business, profile] = await Promise.all([
+    getConsents(actor.user.id),
+    getSettings("business"),
+    db.select({ prefs: customerProfiles.notificationPrefs }).from(customerProfiles).where(eq(customerProfiles.userId, actor.user.id)).limit(1),
+  ]);
+  const prefs = profile[0]?.prefs ?? {};
   const address = [business.address.street, business.address.postalCode, business.address.locality]
     .filter(Boolean)
     .join(", ");
@@ -109,6 +121,48 @@ export default async function AccountPage() {
         </Card>
 
         <Card>
+          <Eyebrow className="mb-2">{t("prefsTitle")}</Eyebrow>
+          <p className="mb-3 text-[15px] text-muted">{t("prefsLead")}</p>
+          <ActionForm action={savePrefsAction} submitLabel={t("prefsSave")}>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left">
+                <thead>
+                  <tr className="label text-muted">
+                    <th className="py-2 pr-2 font-normal">{t("prefsType")}</th>
+                    {CHANNELS.map((c) => (
+                      <th key={c} className="px-1 py-2 text-center font-normal">{t(`prefsChannel.${c}`)}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {MESSAGE_TYPES.map((type) => (
+                    <tr key={type} className="border-t border-line">
+                      <th scope="row" className="py-3 pr-2 font-semibold">{t(`prefsTypes.${type}`)}</th>
+                      {CHANNELS.map((c) => (
+                        <td key={c} className="px-1 py-1 text-center">
+                          <label className="inline-flex min-h-touch min-w-12 cursor-pointer items-center justify-center">
+                            <input
+                              type="checkbox"
+                              name={`${type}_${c}`}
+                              defaultChecked={channelAllowed(prefs, type, c)}
+                              aria-label={`${t(`prefsTypes.${type}`)}: ${t(`prefsChannel.${c}`)}`}
+                              className="h-5 w-5 accent-[var(--red)]"
+                            />
+                          </label>
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {/* Not "marketing_push": that is the table's marketing × push cell. */}
+            <Toggle id="consent_marketing_push" name="consent_marketing_push" label={t("marketingPush")} hint={t("marketingPushHint")} defaultChecked={consents.marketing_push.granted} />
+            <p className="text-[13px] text-muted">{t("prefsNote")}</p>
+          </ActionForm>
+        </Card>
+
+        <Card>
           <InstallGuide />
           <div className="mt-4">
             <PushToggle vapidPublicKey={vapidPublicKey()} />
@@ -116,8 +170,15 @@ export default async function AccountPage() {
         </Card>
 
         <Card>
+          <Eyebrow className="mb-2">{t("dataTitle")}</Eyebrow>
+          <p className="mb-3 text-[15px] text-muted">{t("dataLead")}</p>
+          <a href="/konto/dane" className={buttonClass("secondary", true)} download>{t("dataDownload")}</a>
+        </Card>
+
+        <Card>
           <Eyebrow className="mb-2">{t("deleteTitle")}</Eyebrow>
-          <p className="text-[15px] text-muted">{t("deleteLead", { email: business.email })}</p>
+          <p className="mb-3 text-[15px] text-muted">{t("deleteLead")}</p>
+          <ActionForm action={deletionRequestAction} submitLabel={t("deleteRequest")} variant="ghost" confirm={t("deleteConfirm")} />
         </Card>
 
         <SignOutButton label={tc("signOut")} />

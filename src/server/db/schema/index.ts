@@ -6,3 +6,5 @@ export * from "./audit";
 export * from "./vehicles";
 export * from "./visits";
 export * from "./media";
+export * from "./engagement";
+export * from "./campaigns";

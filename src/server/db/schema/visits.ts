@@ -34,7 +34,8 @@ export const visitStatus = pgEnum("visit_status", [
   "cancelled",
 ]);
 
-export type Approval = { method: "in_person" | "phone" | "sms" | "app"; at: string; employeeId: string; note?: string | null };
+/** "in_scope" only on items (R2): covered by the approved scope, confirmed by the employee. */
+export type Approval = { method: "in_person" | "phone" | "sms" | "app" | "in_scope"; at: string; employeeId: string; note?: string | null };
 export type IntakeChecklist = { checked: string[]; by: string; at: string };
 export type QualityCheck = {
   checkedBy: string;
@@ -191,6 +192,10 @@ export const recommendations = pgTable(
     declinedReason: text(),
     resolvedByItemId: uuid(),
     visibleToCustomer: boolean().notNull().default(true),
+    /** Call-list owner for urgent recommendations (spec §5). */
+    assignedTo: uuid().references(() => users.id, { onDelete: "set null" }),
+    /** "Nie teraz" from the customer: hidden from the call list until then. */
+    snoozedUntil: date({ mode: "string" }),
     ...auditColumns,
   },
   (t) => [index("recommendations_vehicle_idx").on(t.vehicleId, t.status)],
@@ -227,6 +232,8 @@ export const reminders = pgTable(
     assignedTo: uuid().references(() => users.id),
     closedReason: text(),
     note: text(),
+    /** "To już zrobione" from the customer: messages stop until staff update the record. */
+    customerReportedDoneAt: ts(),
     ...auditColumns,
   },
   (t) => [
