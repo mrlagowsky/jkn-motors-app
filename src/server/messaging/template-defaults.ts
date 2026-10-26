@@ -360,6 +360,55 @@ TEMPLATE_DEFAULTS.push(
     labelPl: "Odpowiedź na pytanie (SMS)",
     bodyPl: "JKN Motors: {imię}, odpowiedzieliśmy na Twoje pytanie. Szczegóły: {link}",
   },
+  // ---- Online quotes (phase 3; builder's drafts in the package's tone) ----
+  {
+    key: "quote_ready",
+    channel: "sms",
+    kind: "operational",
+    labelPl: "Wycena do akceptacji (SMS)",
+    bodyPl: "JKN Motors: wycena dla {pojazd} jest gotowa — {kwota}. Zobacz raport i zdecyduj w aplikacji: {link}",
+  },
+  {
+    key: "quote_ready",
+    channel: "email",
+    kind: "operational",
+    labelPl: "Wycena do akceptacji (e-mail)",
+    subject: "Wycena: {pojazd}",
+    bodyPl:
+      "Cześć {imię},\n\nprzygotowaliśmy wycenę dla {pojazd}: {kwota} brutto, ważna do {termin}. Zobacz raport z diagnozy, pozycje i zdecyduj w aplikacji — bez dzwonienia. Bez Twojej zgody nie zaczynamy pracy.\n\nZobacz wycenę: {link}",
+  },
+  {
+    key: "quote_ready",
+    channel: "push",
+    kind: "operational",
+    labelPl: "Wycena do akceptacji (push)",
+    subject: "Wycena gotowa",
+    bodyPl: "{pojazd}: {kwota}. Zobacz raport i zdecyduj.",
+  },
+  {
+    key: "quote_additional",
+    channel: "sms",
+    kind: "operational",
+    labelPl: "Wycena dodatkowa (SMS)",
+    bodyPl: "JKN Motors: przy {pojazd} znaleźliśmy coś jeszcze — wycena dodatkowa {kwota}. Bez Twojej zgody tego nie robimy: {link}",
+  },
+  {
+    key: "quote_additional",
+    channel: "email",
+    kind: "operational",
+    labelPl: "Wycena dodatkowa (e-mail)",
+    subject: "Wycena dodatkowa: {pojazd}",
+    bodyPl:
+      "Cześć {imię},\n\nprzy pracy nad {pojazd} znaleźliśmy coś, czego nie było w wycenie: {powód}. Wycena dodatkowa: {kwota} brutto, ważna do {termin}. Bez Twojej zgody tego nie zrobimy.\n\nZobacz i zdecyduj: {link}",
+  },
+  {
+    key: "quote_additional",
+    channel: "push",
+    kind: "operational",
+    labelPl: "Wycena dodatkowa (push)",
+    subject: "Wycena dodatkowa",
+    bodyPl: "{pojazd}: {kwota}. Bez Twojej zgody tego nie robimy.",
+  },
   {
     key: "event_reminder",
     channel: "sms",

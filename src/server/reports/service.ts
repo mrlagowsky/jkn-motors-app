@@ -25,13 +25,13 @@ export async function reports(actor: Actor) {
   const [byMonth, byCategory, due, conversion, campaigns, smsSpend, activation, top] = await Promise.all([
     rows<{ month: string; visits: number; gross: number }>(sql`
       select ${month(sql`v.delivered_at`)} as month, count(distinct v.id)::int as visits, coalesce(sum(si.gross_grosze), 0)::bigint as gross
-      from visits v left join service_items si on si.visit_id = v.id
+      from visits v left join service_items si on si.visit_id = v.id and si.approval_status = 'approved'
       where v.status = 'delivered' and v.is_backfill = false and v.delivered_at >= ${since}
       group by 1 order by 1`),
     rows<{ category: string | null; items: number; gross: number }>(sql`
       select coalesce(c.name, 'Inne') as category, count(si.id)::int as items, coalesce(sum(si.gross_grosze), 0)::bigint as gross
       from service_items si join visits v on v.id = si.visit_id left join service_categories c on c.id = si.category_id
-      where v.status = 'delivered' and v.is_backfill = false and v.delivered_at >= ${since}
+      where v.status = 'delivered' and v.is_backfill = false and v.delivered_at >= ${since} and si.approval_status = 'approved'
       group by 1 order by 3 desc`),
     rows<{ state: string; n: number }>(sql`
       select r.state::text as state, count(*)::int as n from reminders r join vehicles ve on ve.id = r.vehicle_id
@@ -67,7 +67,7 @@ export async function reports(actor: Actor) {
       from users u join customer_profiles p on p.user_id = u.id where u.role = 'customer' and u.status <> 'deactivated'`),
     rows<{ id: string; first_name: string; last_name: string; vip: boolean; visits: number; gross: number }>(sql`
       select u.id, u.first_name, u.last_name, p.vip, count(distinct v.id)::int as visits, coalesce(sum(si.gross_grosze), 0)::bigint as gross
-      from visits v join users u on u.id = v.customer_id join customer_profiles p on p.user_id = u.id left join service_items si on si.visit_id = v.id
+      from visits v join users u on u.id = v.customer_id join customer_profiles p on p.user_id = u.id left join service_items si on si.visit_id = v.id and si.approval_status = 'approved'
       where v.status = 'delivered' and v.is_backfill = false and v.delivered_at >= ${since} and u.status <> 'deactivated'
       group by u.id, u.first_name, u.last_name, p.vip order by gross desc limit 10`),
   ]);

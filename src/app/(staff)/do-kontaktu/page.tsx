@@ -85,7 +85,7 @@ export default async function ToContactPage({ searchParams }: PageProps<"/do-kon
                     </span>
                     <span className="block font-bold">{`${customer.firstName} ${customer.lastName}`.trim()}</span>
                     <span className="block truncate text-[15px] text-muted">
-                      {[vehicle?.make ? `${vehicle.make} ${vehicle.model}` : null, r.payload.what ?? r.payload.question].filter(Boolean).join(" · ")}
+                      {[vehicle?.make ? `${vehicle.make} ${vehicle.model}` : null, r.payload.what ?? r.payload.question ?? (r.type === "quote" ? r.payload.note : null)].filter(Boolean).join(" · ")}
                     </span>
                   </span>
                   <ChevronRightIcon className="shrink-0 text-muted" />

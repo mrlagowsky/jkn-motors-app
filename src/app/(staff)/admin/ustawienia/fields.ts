@@ -19,7 +19,9 @@ export type FieldDef = { path: string; type: FieldType; nullable?: boolean };
 
 export const SECTION_ORDER = [
   "business",
+  "booking",
   "pricing",
+  "quotes",
   "sms",
   "reminders",
   "quietHours",
@@ -61,10 +63,27 @@ export const SECTION_FIELDS: Record<SectionKey, FieldDef[]> = {
     { path: "legal.krsOrCeidg", type: "text", nullable: true },
     { path: "googleReviewUrl", type: "text", nullable: true },
   ],
+  booking: [
+    { path: "days", type: "weekdays", nullable: true },
+    { path: "morningAt", type: "time", nullable: true },
+    { path: "afternoonAt", type: "time", nullable: true },
+    { path: "horizonDays", type: "int" },
+    { path: "minNoticeHours", type: "int" },
+    { path: "changeUntilHours", type: "int" },
+    { path: "halfDays.mechanika", type: "int" },
+    { path: "halfDays.renowacje", type: "int" },
+    { path: "halfDays.modyfikacje", type: "int" },
+    { path: "halfDays.usa", type: "int" },
+    { path: "bodywork.mechanika", type: "bool" },
+    { path: "bodywork.renowacje", type: "bool" },
+    { path: "bodywork.modyfikacje", type: "bool" },
+    { path: "bodywork.usa", type: "bool" },
+  ],
   pricing: [
     { path: "labourRateNetGrosze", type: "money", nullable: true },
     { path: "defaultVatRate", type: "percent" },
   ],
+  quotes: [{ path: "validityDays", type: "int" }],
   sms: [
     { path: "senderName", type: "text", nullable: true },
     { path: "pricePerPartGrosze", type: "money", nullable: true },

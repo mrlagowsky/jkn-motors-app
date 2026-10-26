@@ -34,16 +34,20 @@ export function StatusChip({ status, className = "", audience = "staff" }: { sta
   );
 }
 
-const TIMELINE = ["checked_in", "diagnosing", "in_progress", "quality_check", "ready", "delivered"] as const;
+const TIMELINE = ["checked_in", "diagnosing", "quote_pending", "in_progress", "quality_check", "ready", "delivered"] as const;
 
-/** The customer's status timeline: Polish labels, current step highlighted (spec §8). */
+/**
+ * The customer's status timeline: Polish labels, current step highlighted (spec §8).
+ * The quote step shows only for visits that went through an online quote.
+ */
 export function StatusTimeline({ status, reached }: { status: string; reached: string[] }) {
   const t = useTranslations("statuses");
+  const steps = TIMELINE.filter((s) => s !== "quote_pending" || status === s || reached.includes(s));
   const side = status === "waiting_parts" || status === "on_hold" ? status : null;
-  const currentIndex = side ? TIMELINE.indexOf("in_progress") : TIMELINE.indexOf(status as (typeof TIMELINE)[number]);
+  const currentIndex = side ? steps.indexOf("in_progress") : steps.indexOf(status as (typeof TIMELINE)[number]);
   return (
     <ol className="space-y-0">
-      {TIMELINE.map((s, i) => {
+      {steps.map((s, i) => {
         const done = i < currentIndex || reached.includes(s) && i <= currentIndex;
         const current = i === currentIndex;
         return (
@@ -53,7 +57,7 @@ export function StatusTimeline({ status, reached }: { status: string; reached: s
                 aria-hidden="true"
                 className={`mt-1.5 h-3 w-3 rounded-full border-2 ${current ? "border-red bg-red" : done ? "border-ink bg-ink" : "border-line"}`}
               />
-              {i < TIMELINE.length - 1 && <span aria-hidden="true" className={`w-px flex-1 ${done ? "bg-ink" : "bg-line"}`} />}
+              {i < steps.length - 1 && <span aria-hidden="true" className={`w-px flex-1 ${done ? "bg-ink" : "bg-line"}`} />}
             </span>
             <span className={`pb-4 ${current ? "font-bold text-ink" : done ? "text-ink" : "text-muted"}`}>
               {t(s)}

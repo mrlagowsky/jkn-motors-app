@@ -43,6 +43,13 @@
       "when": 1792614892507,
       "tag": "0005_engagement",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1793027045911,
+      "tag": "0006_quotes_booking",
+      "breakpoints": true
     }
   ]
 }

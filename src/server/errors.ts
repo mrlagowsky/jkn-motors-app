@@ -31,7 +31,15 @@ export type DomainErrorCode =
   | "test_send_required"
   | "no_recipients"
   | "event_full"
-  | "rsvp_closed";
+  | "rsvp_closed"
+  | "rule_r2_pending"
+  | "quote_open_locked"
+  | "quote_not_open"
+  | "quote_expired"
+  | "quote_empty"
+  | "booking_disabled"
+  | "slot_unavailable"
+  | "too_late_to_change";
 
 export class DomainError extends Error {
   constructor(

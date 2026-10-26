@@ -16,11 +16,12 @@ import { formatDate, formatDateTime, formatKm, formatMoney, formatTime } from "@
 import { requireStaff } from "@/server/auth/next";
 import { hasCapability } from "@/server/authz/capabilities";
 import { isDomainError } from "@/server/errors";
+import { quotesForStaff } from "@/server/quotes/service";
 import { getSettings } from "@/server/settings/service";
 import { activeVisitsByVehicle } from "@/server/vehicles/service";
 import { quickAddActions } from "@/server/visits/items";
 import { getVisitForStaff, staffDirectory } from "@/server/visits/queries";
-import { TRANSITIONS, type VisitStatus } from "@/server/visits/rules";
+import { FLOW_ONLY_STATUSES, TRANSITIONS, type VisitStatus } from "@/server/visits/rules";
 import {
   closeBackfillAction,
   deleteItemAction,
@@ -35,6 +36,7 @@ import {
   scopeAction,
 } from "./actions";
 import { DiagnosisVideo } from "./diagnosis-video";
+import { QuotePanel } from "./quote-panel";
 import { StatusChanger, type NextStep } from "./status-changer";
 import { UpdateComposer } from "./update-composer";
 
@@ -85,7 +87,15 @@ export default async function VisitPage({ params, searchParams }: PageProps<"/wi
   const nameOf = (uid: string | null | undefined) => (uid ? `${names.get(uid)?.firstName ?? ""} ${names.get(uid)?.lastName ?? ""}`.trim() : "");
   const stageLabel = (s: string | null) =>
     !s ? null : s.startsWith("renovation:") ? tl(`renovationSteps.${s.slice(11)}` as "renovationSteps.inspection") : tl(`stages.${s}` as "stages.done");
-  const targets = locked || visit.isBackfill ? [] : TRANSITIONS[visit.status as VisitStatus].filter((s) => s !== "ready" && s !== "delivered");
+  const targets = locked || visit.isBackfill ? [] : TRANSITIONS[visit.status as VisitStatus].filter((s) => !FLOW_ONLY_STATUSES.includes(s));
+  // Quotes (phase 3): what waits for the customer, and what can be sent next.
+  const tq = await getTranslations("quotes");
+  const quoteData = await quotesForStaff(actor, visit.id);
+  const openQuotes = quoteData.quotes.filter((q) => q.status === "sent");
+  const openInitial = openQuotes.find((q) => q.type === "initial");
+  const lockedItemIds = new Set(openQuotes.flatMap((q) => q.lines.map((l) => l.itemId)));
+  const canSendInitial = !locked && !visit.isBackfill && !visit.scopeApproval && ["checked_in", "diagnosing", "on_hold", "quote_pending"].includes(visit.status);
+  const canSendAdditional = !locked && !!visit.scopeApproval && ["in_progress", "waiting_parts", "on_hold"].includes(visit.status);
   // Forward steps with their own form: finishing goes through the quality check (R4), handing over through R6.
   const tStatus = await getTranslations("statuses");
   const moveTo = (s: string) => t("moveTo", { status: staffStatusLabel(tStatus, s) });
@@ -93,7 +103,9 @@ export default async function VisitPage({ params, searchParams }: PageProps<"/wi
   const otherActive = closed ? (await activeVisitsByVehicle([vehicle.id])).get(vehicle.id) : undefined;
   const next: NextStep[] = visit.isBackfill
     ? []
-    : visit.status === "quality_check"
+    : canSendInitial && !openInitial && quoteData.next.initial.lines.length > 0
+      ? [{ label: tq("nextSend"), href: `/wizyty/${visit.id}?tab=pozycje#wycena`, hint: tq("nextSendHint") }]
+      : visit.status === "quality_check"
       ? [{ label: moveTo("ready"), href: `/wizyty/${visit.id}?tab=kontrola#kontrola-jakosci`, hint: t("finishHint") }]
       : visit.status === "ready"
         ? [{ label: moveTo("delivered"), href: `/wizyty/${visit.id}?tab=kontrola#wydanie`, hint: t("handoverHint") }]
@@ -158,6 +170,11 @@ export default async function VisitPage({ params, searchParams }: PageProps<"/wi
           {(targets.length > 0 || next.length > 0) && (
             <Card>
               <Eyebrow className="mb-3">{t("statusTitle")}</Eyebrow>
+              {openInitial && (
+                <div className="mb-4">
+                  <Notice tone="info">{tq("statusWaiting", { date: formatDateTime(openInitial.sentAt), until: openInitial.validUntil.split("-").reverse().join(".") })}</Notice>
+                </div>
+              )}
               <StatusChanger visitId={visit.id} targets={targets} next={next} />
             </Card>
           )}
@@ -208,11 +225,13 @@ export default async function VisitPage({ params, searchParams }: PageProps<"/wi
               {visit.scopeApproval ? (
                 <p className="mb-1">
                   <span className="text-success">✓ </span>
-                  {t("scopeGiven", {
-                    method: tl(`approvalMethods.${visit.scopeApproval.method}`),
-                    date: formatDateTime(new Date(visit.scopeApproval.at)),
-                    name: nameOf(visit.scopeApproval.employeeId),
-                  })}
+                  {visit.scopeApproval.method === "app" && !visit.scopeApproval.employeeId
+                    ? tq("scopeFromApp", { date: formatDateTime(new Date(visit.scopeApproval.at)) })
+                    : t("scopeGiven", {
+                        method: tl(`approvalMethods.${visit.scopeApproval.method}`),
+                        date: formatDateTime(new Date(visit.scopeApproval.at)),
+                        name: nameOf(visit.scopeApproval.employeeId),
+                      })}
                   {visit.scopeApproval.note ? <span className="block text-muted">{visit.scopeApproval.note}</span> : null}
                 </p>
               ) : (
@@ -307,7 +326,8 @@ export default async function VisitPage({ params, searchParams }: PageProps<"/wi
 
       {tab === "pozycje" && (
         <div className="space-y-5">
-          {editable && (
+          {openInitial && <Notice tone="info">{tq("lockedNote")}</Notice>}
+          {editable && !openInitial && (
             <>
               {quick.length > 0 && (
                 <div>
@@ -329,11 +349,16 @@ export default async function VisitPage({ params, searchParams }: PageProps<"/wi
           ) : (
             <ul className="space-y-3">
               {items.map((i) => (
-                <Card as="li" key={i.id}>
+                <Card as="li" key={i.id} className={i.approvalStatus === "declined" ? "opacity-60" : i.approvalStatus === "pending" ? "border-warning/60" : ""}>
                   <p className="label mb-1 flex justify-between gap-2 text-muted">
                     <span>{tl(`kinds.${i.kind}`)}</span>
-                    {canSeeCosts && <span>{formatMoney(i.grossGrosze)} {tl("gross")}</span>}
+                    {canSeeCosts && <span className={i.approvalStatus === "declined" ? "line-through" : ""}>{formatMoney(i.grossGrosze)} {tl("gross")}</span>}
                   </p>
+                  {i.approvalStatus !== "approved" && (
+                    <p className={`mb-1 text-[13px] font-semibold ${i.approvalStatus === "pending" ? "text-warning" : "text-muted"}`}>
+                      {tq(i.approvalStatus === "pending" ? "pendingBadge" : "declinedBadge")}
+                    </p>
+                  )}
                   <p className="font-bold">{i.name}</p>
                   {i.component && <p>{i.component}</p>}
                   {i.description && <p className="text-muted">{i.description}</p>}
@@ -355,7 +380,7 @@ export default async function VisitPage({ params, searchParams }: PageProps<"/wi
                       .filter(Boolean)
                       .join(" · ")}
                   </p>
-                  {editable && (
+                  {editable && !openInitial && !lockedItemIds.has(i.id) && (
                     <div className="mt-3 flex flex-wrap gap-2">
                       <Link href={`/wizyty/${visit.id}/pozycje/${i.id}` as Route} className={buttonClass("secondary")}>{t("edit")}</Link>
                       <Link href={`/wizyty/${visit.id}/pozycje/nowa?z=${i.id}` as Route} className={buttonClass("secondary")}>{t("duplicate")}</Link>
@@ -377,6 +402,18 @@ export default async function VisitPage({ params, searchParams }: PageProps<"/wi
             </Card>
           ) : (
             items.length > 0 && <p className="text-muted">{t("costsHidden")}</p>
+          )}
+          {!visit.isBackfill && (
+            <QuotePanel
+              visitId={visit.id}
+              canSendInitial={canSendInitial}
+              canSendAdditional={canSendAdditional}
+              canEdit={hasCapability(actor.user, "costs.edit")}
+              next={quoteData.next}
+              quotes={quoteData.quotes}
+              names={quoteData.names}
+              media={media}
+            />
           )}
         </div>
       )}

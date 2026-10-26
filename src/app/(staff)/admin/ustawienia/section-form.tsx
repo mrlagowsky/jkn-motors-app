@@ -54,7 +54,11 @@ export function SectionForm({ section, values }: { section: SectionKey; values: 
           case "weekdays":
             return (
               <fieldset key={id}>
-                <legend className="label mb-2 text-muted">{tf(key)}</legend>
+                <legend className="label mb-2 inline-flex flex-wrap items-center gap-2 text-muted">
+                  {tf(key)}
+                  {def.nullable && ((value as number[]) ?? []).length === 0 && <Missing>{tc("missingValue")}</Missing>}
+                </legend>
+                {hint && <p className="mb-2 text-[15px] text-muted">{hint}</p>}
                 <div className="flex flex-wrap gap-x-5">
                   {weekdays.map((d, i) => (
                     <Checkbox

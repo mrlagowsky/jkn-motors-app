@@ -46,7 +46,8 @@ export const jobRuns = pgTable(
   (t) => [index("job_runs_name_idx").on(t.name, t.startedAt)],
 );
 
-export const requestType = pgEnum("request_type", ["appointment", "question", "done_elsewhere", "deletion"]);
+/** "quote": a customer rejected a quote — staff call back (phase 3). */
+export const requestType = pgEnum("request_type", ["appointment", "question", "done_elsewhere", "deletion", "quote"]);
 export const requestStatus = pgEnum("request_status", ["new", "in_progress", "closed"]);
 export const requestSource = pgEnum("request_source", ["app", "reminder", "recommendation", "campaign", "staff"]);
 
@@ -59,6 +60,9 @@ export type RequestPayload = {
   slots?: RequestSlot[];
   note?: string | null;
   question?: string | null;
+  /** "quote": the rejected quote and its visit. */
+  quoteId?: string | null;
+  visitId?: string | null;
 };
 
 /** Appointment requests, questions, "already done", deletion requests — they feed "Do kontaktu" (spec §8, §9, §11). */

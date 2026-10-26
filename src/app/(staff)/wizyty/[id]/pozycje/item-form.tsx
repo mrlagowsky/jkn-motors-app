@@ -243,6 +243,7 @@ export function ItemForm({
 
       <div className="grid grid-cols-2 gap-3">
         <Select id="performedBy" name="performedBy" label={t("performedBy")} value={d.performedBy} onChange={(e) => set("performedBy", e.target.value)}>
+          <option value="">{t("notPerformed")}</option>
           {staff.map((s) => (
             <option key={s.id} value={s.id}>{`${s.firstName} ${s.lastName}`.trim()}</option>
           ))}
@@ -261,13 +262,20 @@ export function ItemForm({
           <div className="grid gap-3 sm:grid-cols-2">
             <Select id="extraMethod" name="extraMethod" label={tv("approvalMethod")} value={d.extraMethod} onChange={(e) => set("extraMethod", e.target.value)}>
               <option value="">—</option>
-              {(["in_scope", "in_person", "phone", "sms", "app"] as const).map((m) => (
+              {/* "quote": the item waits; the customer decides on the additional quote in the app. */}
+              {(["quote", "in_scope", "in_person", "phone", "sms", "app"] as const).map((m) => (
                 <option key={m} value={m}>{tl(`approvalMethods.${m}`)}</option>
               ))}
             </Select>
-            <Field id="extraAt" name="extraAt" type="datetime-local" label={tv("approvalAt")} value={d.extraAt} onChange={(e) => set("extraAt", e.target.value)} />
+            {d.extraMethod !== "quote" && (
+              <Field id="extraAt" name="extraAt" type="datetime-local" label={tv("approvalAt")} value={d.extraAt} onChange={(e) => set("extraAt", e.target.value)} />
+            )}
           </div>
-          <Field id="extraNote" name="extraNote" label={tv("approvalNote")} value={d.extraNote} onChange={(e) => set("extraNote", e.target.value)} />
+          {d.extraMethod === "quote" ? (
+            <p className="text-[15px] text-muted">{t("extraQuoteHint")}</p>
+          ) : (
+            <Field id="extraNote" name="extraNote" label={tv("approvalNote")} value={d.extraNote} onChange={(e) => set("extraNote", e.target.value)} />
+          )}
         </fieldset>
       )}
 

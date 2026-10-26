@@ -8,6 +8,7 @@ import { now } from "../clock";
 import { db, type Tx } from "../db/client";
 import {
   mediaAssets,
+  quotes,
   serviceItems,
   users,
   vehicles,
@@ -290,13 +291,30 @@ export async function recordScopeApproval(
   await db.transaction(async (tx) => {
     const { visit } = await lockVisit(tx, visitId);
     assertEditable(actor, visit, input.editReason);
-    await tx.update(visits).set({ scopeApproval: approval }).where(eq(visits.id, visitId));
+    // A quote waiting in the app is the same decision, given another way: it is accepted too.
+    const [open] = await tx
+      .select({ id: quotes.id })
+      .from(quotes)
+      .where(and(eq(quotes.visitId, visitId), eq(quotes.type, "initial"), eq(quotes.status, "sent")))
+      .limit(1);
+    const scopeApproval = open ? { ...approval, quoteId: open.id } : approval;
+    await tx.update(visits).set({ scopeApproval }).where(eq(visits.id, visitId));
+    if (open) {
+      await tx
+        .update(quotes)
+        .set({
+          status: "accepted",
+          decision: { by: actor.user.id, at: approval.at, method: approval.method as "phone" | "in_person" | "sms" | "app", note: approval.note ?? null },
+          decidedAt: new Date(approval.at),
+        })
+        .where(eq(quotes.id, open.id));
+    }
     await recordAudit(tx, auditContext(actor), {
       entity: "visit",
       entityId: visitId,
       action: "scope_approval",
       before: visit.scopeApproval,
-      after: approval,
+      after: scopeApproval,
       reason: input.editReason ?? null,
     });
   });
@@ -320,13 +338,21 @@ export async function setDiagnosisNoVideoReason(actor: Actor, visitId: string, r
   });
 }
 
-async function hasDiagnosisVideo(tx: Tx, visitId: string) {
+export async function hasDiagnosisVideo(tx: Tx, visitId: string) {
   const [row] = await tx
     .select({ id: mediaAssets.id })
     .from(mediaAssets)
     .where(and(eq(mediaAssets.visitId, visitId), eq(mediaAssets.type, "video"), eq(mediaAssets.stage, "diagnosis"), ne(mediaAssets.status, "failed")))
     .limit(1);
   return !!row;
+}
+
+async function pendingItemCount(tx: Tx, visitId: string) {
+  const rows = await tx
+    .select({ id: serviceItems.id })
+    .from(serviceItems)
+    .where(and(eq(serviceItems.visitId, visitId), eq(serviceItems.approvalStatus, "pending")));
+  return rows.length;
 }
 
 // ------------------------------------------------------------- transitions
@@ -351,6 +377,7 @@ export async function changeStatus(
       hasScopeApproval: !!visit.scopeApproval,
       hasDiagnosisVideo: visit.status === "diagnosing" ? await hasDiagnosisVideo(tx, visitId) : false,
       hasNoVideoReason: !!visit.diagnosisNoVideoReason?.trim(),
+      pendingItems: to === "quality_check" ? await pendingItemCount(tx, visitId) : 0,
     });
     if (blocker) throw new DomainError(blocker, { from: visit.status, to });
     const comment = to === "waiting_parts" && input.parts ? [input.parts, input.comment].filter(Boolean).join(" — ") : input.comment;
@@ -379,7 +406,7 @@ async function performerIds(tx: Tx, visitId: string) {
   const rows = await tx
     .selectDistinct({ id: serviceItems.performedBy })
     .from(serviceItems)
-    .where(and(eq(serviceItems.visitId, visitId), isNotNull(serviceItems.performedBy)));
+    .where(and(eq(serviceItems.visitId, visitId), isNotNull(serviceItems.performedBy), eq(serviceItems.approvalStatus, "approved")));
   return rows.map((r) => r.id!).filter(Boolean);
 }
 
@@ -460,7 +487,7 @@ export async function handOver(
     const replaced = await tx
       .select({ id: serviceItems.id })
       .from(serviceItems)
-      .where(and(eq(serviceItems.visitId, visitId), eq(serviceItems.kind, "replaced")))
+      .where(and(eq(serviceItems.visitId, visitId), eq(serviceItems.kind, "replaced"), eq(serviceItems.approvalStatus, "approved")))
       .limit(1);
     const blocker = partsShownBlocker({
       hasReplacedItems: replaced.length > 0,
@@ -504,4 +531,4 @@ export async function closeBackfill(actor: Actor, visitId: string) {
   });
 }
 
-export { lockVisit };
+export { lockVisit, writeChange };

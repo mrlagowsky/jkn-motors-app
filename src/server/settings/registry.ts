@@ -121,6 +121,36 @@ export const settingsSchemas = {
     underbodyWash: z.object({ start: monthDay, end: monthDay }),
     trackSeason: z.object({ start: monthDay, end: monthDay }),
   }),
+  quotes: z.object({
+    validityDays: z.number().int().min(1).max(60),
+  }),
+  /**
+   * Online booking (phase 3). Capacity is counted in half-days per bay. The
+   * days the workshop takes cars and the drop-off times are [BRAK]: until
+   * they are set, customers send an appointment request instead.
+   */
+  booking: z.object({
+    days: z.array(z.number().int().min(1).max(7)),
+    morningAt: time.nullable(),
+    afternoonAt: time.nullable(),
+    horizonDays: z.number().int().min(1).max(180),
+    minNoticeHours: z.number().int().min(0),
+    changeUntilHours: z.number().int().min(0),
+    /** Length of a booking per service category (docs/spec/data/services.json), in half-days. */
+    halfDays: z.object({
+      mechanika: z.number().int().min(1),
+      renowacje: z.number().int().min(1),
+      modyfikacje: z.number().int().min(1),
+      usa: z.number().int().min(1),
+    }),
+    /** Categories booked on the bodywork bay instead of a lift. */
+    bodywork: z.object({
+      mechanika: z.boolean(),
+      renowacje: z.boolean(),
+      modyfikacje: z.boolean(),
+      usa: z.boolean(),
+    }),
+  }),
 };
 
 export type SettingsKey = keyof typeof settingsSchemas;
@@ -200,6 +230,17 @@ export const settingsDefaults: AllSettings = {
     underbodyWash: { start: "03-15", end: "04-30" },
     trackSeason: { start: "03-01", end: "03-31" },
   },
+  quotes: { validityDays: 7 },
+  booking: {
+    days: [], // [BRAK] — opening days
+    morningAt: null, // [BRAK] — drop-off times
+    afternoonAt: null,
+    horizonDays: 28,
+    minNoticeHours: 24,
+    changeUntilHours: 24,
+    halfDays: { mechanika: 2, renowacje: 10, modyfikacje: 4, usa: 2 },
+    bodywork: { mechanika: false, renowacje: true, modyfikacje: false, usa: false },
+  },
 };
 
 /** Paths of [PROPOZYCJA] defaults, for the assumptions list. */
@@ -218,4 +259,10 @@ export const settingsProposals: string[] = [
   "media.*",
   "retention.*",
   "seasons.*",
+  "quotes.*",
+  "booking.horizonDays",
+  "booking.minNoticeHours",
+  "booking.changeUntilHours",
+  "booking.halfDays.*",
+  "booking.bodywork.*",
 ];

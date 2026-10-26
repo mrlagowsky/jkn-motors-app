@@ -19,25 +19,29 @@ export type VisitStatus =
   | "cancelled";
 
 /**
- * Phase 1 flow: checked_in → diagnosing → in_progress (⇄ waiting_parts,
- * on_hold) → quality_check → ready → delivered, plus cancelled.
- * A simple job (e.g. an oil change) may skip diagnosing.
- * requested / scheduled / quote_pending switch on in phase 2.
+ * checked_in → diagnosing → (quote_pending) → in_progress (⇄ waiting_parts,
+ * on_hold) → quality_check → ready → delivered, plus cancelled. A simple job
+ * (e.g. an oil change) may skip diagnosing. quote_pending (phase 3) is
+ * entered only by sending a quote; the customer's acceptance moves it on.
+ * Bookings live in their own table, so requested / scheduled stay unused.
  */
 export const TRANSITIONS: Record<VisitStatus, VisitStatus[]> = {
   requested: [],
   scheduled: [],
-  quote_pending: [],
-  checked_in: ["diagnosing", "in_progress", "on_hold", "cancelled"],
-  diagnosing: ["in_progress", "waiting_parts", "on_hold", "cancelled"],
+  checked_in: ["diagnosing", "quote_pending", "in_progress", "on_hold", "cancelled"],
+  diagnosing: ["quote_pending", "in_progress", "waiting_parts", "on_hold", "cancelled"],
+  quote_pending: ["in_progress", "diagnosing", "on_hold", "cancelled"],
   in_progress: ["waiting_parts", "on_hold", "quality_check", "cancelled"],
   waiting_parts: ["in_progress", "on_hold", "cancelled"],
-  on_hold: ["diagnosing", "in_progress", "waiting_parts", "cancelled"],
+  on_hold: ["diagnosing", "quote_pending", "in_progress", "waiting_parts", "cancelled"],
   quality_check: ["in_progress", "ready"],
   ready: ["delivered", "in_progress"],
   delivered: [],
   cancelled: [],
 };
+
+/** Reached only through their own flows: the quote, the quality check, the handover. */
+export const FLOW_ONLY_STATUSES: VisitStatus[] = ["quote_pending", "ready", "delivered"];
 
 export const ACTIVE_STATUSES: VisitStatus[] = [
   "checked_in",
@@ -50,8 +54,8 @@ export const ACTIVE_STATUSES: VisitStatus[] = [
   "on_hold",
 ];
 
-/** The customer-facing timeline in order (spec §8). */
-export const TIMELINE: VisitStatus[] = ["checked_in", "diagnosing", "in_progress", "quality_check", "ready", "delivered"];
+/** The customer-facing timeline in order (spec §8); quote_pending shows only on visits that had a quote. */
+export const TIMELINE: VisitStatus[] = ["checked_in", "diagnosing", "quote_pending", "in_progress", "quality_check", "ready", "delivered"];
 
 export type TransitionFacts = {
   from: VisitStatus;
@@ -64,22 +68,34 @@ export type TransitionFacts = {
   /** R3. */
   hasDiagnosisVideo: boolean;
   hasNoVideoReason: boolean;
+  /** R2: items waiting for the customer's decision on an additional quote. */
+  pendingItems?: number;
+  /** Set by the flow that owns the target status (the quote service for quote_pending). */
+  via?: "quote";
 };
 
 /** Returns the rule that blocks the transition, or null when it may happen. */
 export function transitionBlocker(f: TransitionFacts): DomainErrorCode | null {
   if (!TRANSITIONS[f.from]?.includes(f.to)) return "transition_not_allowed";
   if (f.to === "cancelled") return null;
+  if (f.to === "quote_pending" && f.via !== "quote") return "transition_not_allowed";
   // R7: the car is protected (covers, steering-wheel film, gloves) before work starts.
   if (f.from === "checked_in" && f.to !== "on_hold" && !f.requiredIntake.every((i) => f.checkedIntake.includes(i))) {
     return "rule_r7_protection";
   }
-  // R3: diagnosing closes with a video report or a written reason.
-  if (f.from === "diagnosing" && (f.to === "in_progress" || f.to === "waiting_parts") && !f.hasDiagnosisVideo && !f.hasNoVideoReason) {
+  // R3: diagnosing closes with a video report or a written reason — also before the quote goes out.
+  if (
+    f.from === "diagnosing" &&
+    (f.to === "in_progress" || f.to === "waiting_parts" || f.to === "quote_pending") &&
+    !f.hasDiagnosisVideo &&
+    !f.hasNoVideoReason
+  ) {
     return "rule_r3_diagnosis_video";
   }
   // R1: no repair work without the customer's approval of the scope.
   if (f.to === "in_progress" && !f.hasScopeApproval) return "rule_r1_scope_approval";
+  // R2: the quality check waits until the customer has decided on all extra work.
+  if (f.to === "quality_check" && (f.pendingItems ?? 0) > 0) return "rule_r2_pending";
   // ready and delivered go through the quality-check and handover flows only.
   if (f.to === "ready" || f.to === "delivered") return "transition_not_allowed";
   return null;

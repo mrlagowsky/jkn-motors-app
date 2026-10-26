@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { dynamicRoute, requireStaff } from "@/server/auth/next";
 import { intOrNull } from "@/server/form-input";
 import { deleteMedia, updateMedia, type MediaStage } from "@/server/media/service";
+import { recordQuoteDecision, sendQuote, withdrawQuote } from "@/server/quotes/service";
 import { deleteItem } from "@/server/visits/items";
 import type { VisitStatus } from "@/server/visits/rules";
 import {
@@ -105,6 +106,38 @@ export async function handoverAction(_prev: FormState, form: FormData): Promise<
 export async function closeBackfillAction(_prev: FormState, form: FormData): Promise<FormState> {
   const actor = await requireStaff();
   return run(() => closeBackfill(actor, str(form, "id")));
+}
+
+export async function sendQuoteAction(_prev: FormState, form: FormData): Promise<FormState> {
+  const actor = await requireStaff();
+  const t = await getTranslations("quotes");
+  return run(
+    () =>
+      sendQuote(actor, str(form, "id"), {
+        type: str(form, "type") === "additional" ? "additional" : "initial",
+        message: str(form, "message") || null,
+        reason: str(form, "reason") || null,
+        mediaIds: strings(form, "media"),
+      }),
+    t("sent"),
+  );
+}
+
+export async function quoteDecisionAction(_prev: FormState, form: FormData): Promise<FormState> {
+  const actor = await requireStaff();
+  const m = str(form, "method");
+  return run(() =>
+    recordQuoteDecision(actor, str(form, "quoteId"), {
+      accept: str(form, "decision") === "accept",
+      method: m === "in_person" || m === "sms" ? m : "phone",
+      note: str(form, "note") || null,
+    }),
+  );
+}
+
+export async function withdrawQuoteAction(_prev: FormState, form: FormData): Promise<FormState> {
+  const actor = await requireStaff();
+  return run(() => withdrawQuote(actor, str(form, "quoteId")));
 }
 
 export async function deleteItemAction(_prev: FormState, form: FormData): Promise<FormState> {

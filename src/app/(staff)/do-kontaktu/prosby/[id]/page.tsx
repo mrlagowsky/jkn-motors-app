@@ -90,7 +90,12 @@ export default async function RequestPage({ params }: PageProps<"/do-kontaktu/pr
               </div>
             )}
           </dl>
-          <Link href={`/klienci/${customer.id}` as Route} className={`${buttonClass("secondary")} mt-4`}>{t("openCustomer")}</Link>
+          <div className="mt-4 flex flex-wrap gap-2">
+            {r.type === "quote" && r.payload.visitId && (
+              <Link href={`/wizyty/${r.payload.visitId}?tab=pozycje#wycena` as Route} className={buttonClass("primary")}>{t("openQuote")}</Link>
+            )}
+            <Link href={`/klienci/${customer.id}` as Route} className={buttonClass("secondary")}>{t("openCustomer")}</Link>
+          </div>
         </Card>
 
         {closed ? (

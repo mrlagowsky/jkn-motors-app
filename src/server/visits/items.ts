@@ -5,7 +5,7 @@ import { assertStaff, auditContext, type Actor } from "../authz/actor";
 import { hasCapability } from "../authz/capabilities";
 import { addDays, now } from "../clock";
 import { db, type Tx } from "../db/client";
-import { recommendations, serviceActions, serviceItems, users, type PartLine } from "../db/schema";
+import { quotes, recommendations, serviceActions, serviceItems, users, type PartLine } from "../db/schema";
 import { DomainError, validationError, type FieldIssue } from "../errors";
 import {
   closeSupersededReminders,
@@ -32,6 +32,7 @@ export type ItemInput = {
   labourNetGrosze?: number | null;
   partsNetGrosze?: number | null;
   vatRate?: number | null;
+  /** undefined = whoever records it; null = nobody yet (proposed work). */
   performedBy?: string | null;
   /** YYYY-MM-DD. */
   performedAt?: string | null;
@@ -82,7 +83,7 @@ function validateItem(input: ItemInput) {
   return { name, parts };
 }
 
-async function syncItemReminder(tx: Tx, item: typeof serviceItems.$inferSelect, actorId: string) {
+export async function syncItemReminder(tx: Tx, item: typeof serviceItems.$inferSelect, actorId: string) {
   await upsertSourceReminder(tx, {
     vehicleId: item.vehicleId,
     sourceType: "item",
@@ -138,25 +139,57 @@ async function assertPerformer(tx: Tx, id: string) {
   if (!u || u.role === "customer") throw validationError([{ field: "performedBy", code: "invalid" }]);
 }
 
+/**
+ * What the customer is deciding on can't change under them: while an initial
+ * quote waits, the visit's items are frozen; while an additional quote waits,
+ * its own items are. Withdrawing the quote unlocks them.
+ */
+async function assertNotQuoted(tx: Tx, visitId: string, itemId: string | null) {
+  const open = await tx
+    .select({ type: quotes.type, lines: quotes.lines })
+    .from(quotes)
+    .where(and(eq(quotes.visitId, visitId), eq(quotes.status, "sent")));
+  for (const q of open) {
+    if (q.type === "initial" || (itemId && q.lines.some((l) => l.itemId === itemId))) throw new DomainError("quote_open_locked");
+  }
+}
+
+/**
+ * R2 after the scope was approved: an approval (method + time, or "in
+ * scope"), or "quote" — the item waits for the customer's decision on an
+ * additional quote in the app.
+ */
+function extraApprovalFor(input: ItemInput["extraApproval"], actorId: string, scopeApproved: boolean) {
+  if (input?.method === "quote") {
+    if (!scopeApproved) return { extraApproval: null, approvalStatus: "approved" as const };
+    return { extraApproval: null, approvalStatus: "pending" as const };
+  }
+  const extraApproval = parseApproval(input ?? {}, actorId, { allowInScope: true });
+  return { extraApproval, approvalStatus: "approved" as const };
+}
+
 export async function addItem(actor: Actor, visitId: string, input: ItemInput) {
   assertStaff(actor);
   const { name, parts } = validateItem(input);
   return db.transaction(async (tx) => {
     const { visit } = await lockVisit(tx, visitId);
     assertEditable(actor, visit, input.editReason);
+    await assertNotQuoted(tx, visitId, null);
     const action = input.serviceActionId
       ? (await tx.select().from(serviceActions).where(eq(serviceActions.id, input.serviceActionId)).limit(1))[0]
       : null;
     if (input.serviceActionId && !action) throw validationError([{ field: "serviceActionId", code: "invalid" }]);
     // R5: torque wrench on wheels, suspension and brakes.
     if (action?.requiresTorque && !input.torqueConfirmed) throw new DomainError("rule_r5_torque");
-    // R2: no extra work without the customer's consent (who, when, how).
-    const extraApproval = parseApproval(input.extraApproval ?? {}, actor.user.id, { allowInScope: true });
-    if (needsExtraApproval({ scopeApproved: !!visit.scopeApproval, isBackfill: visit.isBackfill }) && !extraApproval) {
+    // R2: no extra work without the customer's consent (who, when, how) — or an additional quote they decide on.
+    const scopeApproved = needsExtraApproval({ scopeApproved: !!visit.scopeApproval, isBackfill: visit.isBackfill });
+    const { extraApproval, approvalStatus } = extraApprovalFor(input.extraApproval, actor.user.id, scopeApproved);
+    if (scopeApproved && !extraApproval && approvalStatus !== "pending") {
       throw new DomainError("rule_r2_extra_approval");
     }
-    const performedBy = input.performedBy ?? actor.user.id;
-    await assertPerformer(tx, performedBy);
+    // null: nobody yet (work proposed in a quote); left out: whoever records it.
+    const performedBy = input.performedBy === null ? null : input.performedBy ?? actor.user.id;
+    if (performedBy) await assertPerformer(tx, performedBy);
     const performedAt = input.performedAt ? new Date(`${input.performedAt}T12:00:00Z`) : visit.isBackfill ? visit.checkedInAt : now();
     const money = await computeMoney(tx, actor, input);
     const nextDueDate =
@@ -192,15 +225,18 @@ export async function addItem(actor: Actor, visitId: string, input: ItemInput) {
         performedAt,
         torqueConfirmed: !!input.torqueConfirmed,
         extraApproval,
+        approvalStatus,
         nextDueDate,
         nextDueKm,
-        visibleToCustomer: input.visibleToCustomer ?? true,
+        // The customer sees what they are asked to approve.
+        visibleToCustomer: approvalStatus === "pending" ? true : input.visibleToCustomer ?? true,
         resolvesRecommendationId: input.resolvesRecommendationId ?? null,
         sortOrder: n,
         createdBy: actor.user.id,
       })
       .returning();
-    await syncItemReminder(tx, item, actor.user.id);
+    // Work waiting for the customer's decision creates no reminder yet; accepting the quote does.
+    if (approvalStatus === "approved") await syncItemReminder(tx, item, actor.user.id);
     await resolveRecommendation(tx, visit.vehicleId, input.resolvesRecommendationId, item.id);
     await recordAudit(tx, auditContext(actor), {
       entity: "service_item",
@@ -221,14 +257,20 @@ export async function updateItem(actor: Actor, itemId: string, input: ItemInput)
     if (!before) throw new DomainError("not_found");
     const { visit } = await lockVisit(tx, before.visitId);
     assertEditable(actor, visit, input.editReason);
+    await assertNotQuoted(tx, visit.id, itemId);
     const action = before.serviceActionId
       ? (await tx.select().from(serviceActions).where(eq(serviceActions.id, before.serviceActionId)).limit(1))[0]
       : null;
     if (action?.requiresTorque && !input.torqueConfirmed) throw new DomainError("rule_r5_torque");
-    const performedBy = input.performedBy ?? before.performedBy ?? actor.user.id;
-    await assertPerformer(tx, performedBy);
+    const performedBy = input.performedBy === null ? null : input.performedBy ?? before.performedBy ?? actor.user.id;
+    if (performedBy) await assertPerformer(tx, performedBy);
     const money = await computeMoney(tx, actor, input, before);
-    const extraApproval = input.extraApproval?.method ? parseApproval(input.extraApproval, actor.user.id, { allowInScope: true }) : before.extraApproval;
+    // A new approval (e.g. the customer agreed by phone after all) or a move to an additional quote.
+    const scopeApproved = needsExtraApproval({ scopeApproved: !!visit.scopeApproval, isBackfill: visit.isBackfill });
+    const approval = input.extraApproval?.method
+      ? extraApprovalFor(input.extraApproval, actor.user.id, scopeApproved)
+      : { extraApproval: before.extraApproval, approvalStatus: before.approvalStatus };
+    const extraApproval = approval.extraApproval;
     const next = {
       name,
       kind: input.kind,
@@ -241,13 +283,15 @@ export async function updateItem(actor: Actor, itemId: string, input: ItemInput)
       performedAt: input.performedAt ? new Date(`${input.performedAt}T12:00:00Z`) : before.performedAt,
       torqueConfirmed: !!input.torqueConfirmed,
       extraApproval,
+      approvalStatus: approval.approvalStatus,
       nextDueDate: input.nextDueDate !== undefined ? input.nextDueDate || null : before.nextDueDate,
       nextDueKm: input.nextDueKm !== undefined ? input.nextDueKm : before.nextDueKm,
-      visibleToCustomer: input.visibleToCustomer ?? before.visibleToCustomer,
+      visibleToCustomer: approval.approvalStatus === "pending" ? true : input.visibleToCustomer ?? before.visibleToCustomer,
       resolvesRecommendationId: input.resolvesRecommendationId ?? before.resolvesRecommendationId,
     };
     const [item] = await tx.update(serviceItems).set(next).where(eq(serviceItems.id, itemId)).returning();
-    await syncItemReminder(tx, item, actor.user.id);
+    if (item.approvalStatus === "approved") await syncItemReminder(tx, item, actor.user.id);
+    else await removeSourceReminder(tx, "item", item.id);
     if (input.resolvesRecommendationId && input.resolvesRecommendationId !== before.resolvesRecommendationId) {
       await resolveRecommendation(tx, visit.vehicleId, input.resolvesRecommendationId, item.id);
     }
@@ -271,6 +315,7 @@ export async function deleteItem(actor: Actor, itemId: string, editReason?: stri
     if (!before) throw new DomainError("not_found");
     const { visit } = await lockVisit(tx, before.visitId);
     assertEditable(actor, visit, editReason);
+    await assertNotQuoted(tx, visit.id, itemId);
     await tx.delete(serviceItems).where(eq(serviceItems.id, itemId));
     await removeSourceReminder(tx, "item", itemId);
     const { createdAt: _c, updatedAt: _u, ...beforeValues } = before;

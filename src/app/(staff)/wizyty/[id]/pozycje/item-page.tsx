@@ -36,6 +36,8 @@ export async function ItemPage({ visitId, itemId, actionId, duplicateOf }: { vis
   if (itemId && (!source || source.visitId !== visitId)) notFound();
   const canEditCosts = hasCapability(actor.user, "costs.edit");
   const today = new Date().toISOString().slice(0, 10);
+  // Before the customer agrees to the scope the work is only proposed (a quote): nobody has done it yet.
+  const proposed = !data.visit.isBackfill && !data.visit.scopeApproval;
   const action = actionId ? catalog.find((a) => a.id === actionId) : null;
   const addMonths = (months: number) => {
     const d = new Date();
@@ -55,8 +57,8 @@ export async function ItemPage({ visitId, itemId, actionId, duplicateOf }: { vis
         labourNet: canEditCosts && source.labourNetGrosze ? moneyToInput(source.labourNetGrosze) : "",
         partsNet: canEditCosts && source.partsNetGrosze ? moneyToInput(source.partsNetGrosze) : "",
         vatRate: String(source.vatRate ?? pricing.defaultVatRate),
-        performedBy: itemId ? source.performedBy ?? actor.user.id : actor.user.id,
-        performedAt: itemId && source.performedAt ? source.performedAt.toISOString().slice(0, 10) : today,
+        performedBy: itemId ? source.performedBy ?? "" : proposed ? "" : actor.user.id,
+        performedAt: itemId ? source.performedAt?.toISOString().slice(0, 10) ?? "" : proposed ? "" : today,
         torqueConfirmed: itemId ? source.torqueConfirmed : false,
         extraMethod: "",
         extraAt: "",
@@ -78,8 +80,8 @@ export async function ItemPage({ visitId, itemId, actionId, duplicateOf }: { vis
         labourNet: "",
         partsNet: "",
         vatRate: String(pricing.defaultVatRate),
-        performedBy: actor.user.id,
-        performedAt: today,
+        performedBy: proposed ? "" : actor.user.id,
+        performedAt: proposed ? "" : today,
         torqueConfirmed: false,
         extraMethod: "",
         extraAt: "",

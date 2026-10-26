@@ -17,6 +17,7 @@ import { QUEUE_DEFINITIONS, QUEUES, type CampaignRunJob, type MediaProcessJob, t
 import { runCampaign } from "@/server/campaigns/send";
 import { sendEventReminders } from "@/server/events/service";
 import { processMedia } from "@/server/media/process";
+import { expireQuotes } from "@/server/quotes/service";
 import { deliverMessage } from "@/server/messaging/deliver";
 import { runDailyReminders, runRemindersForVehicle } from "@/server/reminders/engine";
 import { applyRetention } from "@/server/rodo/service";
@@ -60,7 +61,8 @@ async function main() {
   await boss.work(QUEUES.remindersDaily, async () => {
     const reminders = await runDailyReminders();
     const events = await sendEventReminders();
-    return { ...reminders, eventReminders: events };
+    const expiredQuotes = await expireQuotes();
+    return { ...reminders, eventReminders: events, expiredQuotes };
   });
   // The run time is a setting; a change takes effect when the worker restarts.
   const { dailyRunAt } = await getSettings("reminders");

@@ -18,9 +18,12 @@ export async function resetDb() {
       vehicles, vehicle_ownerships, mileage_readings, recent_views, visit_counters, visits,
       visit_status_changes, service_items, recommendations, reminders, media_assets,
       progress_updates, push_subscriptions, short_links, reminder_notifications, job_runs,
-      customer_requests, contact_logs, segments, campaigns, campaign_recipients, events, event_rsvps
+      customer_requests, contact_logs, segments, campaigns, campaign_recipients, events, event_rsvps,
+      quotes, appointments, bay_closures
     RESTART IDENTITY CASCADE
   `);
+  // The five bays come from the migration; tests only switch them on and off.
+  await db.execute(sql`UPDATE bays SET active = true`);
   await db.execute(sql`DELETE FROM pgboss.job`);
 }
 

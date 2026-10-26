@@ -1,0 +1,136 @@
+import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { and, eq } from "drizzle-orm";
+import { warsawTime } from "@/lib/calendar";
+import { DEFAULT_EMPLOYEE_CAPABILITIES } from "@/server/authz/capabilities";
+import { setClock } from "@/server/clock";
+import { createCustomerWithVehicle } from "@/server/customers/service";
+import { closeDb, db } from "@/server/db/client";
+import { customerRequests, outboundMessages, quotes, reminders, serviceItems, users, visits } from "@/server/db/schema";
+import { stopProducer } from "@/server/jobs/boss";
+import { decideQuote, expireQuotes, recordQuoteDecision, sendQuote, withdrawQuote } from "@/server/quotes/service";
+import { addItem, updateItem } from "@/server/visits/items";
+import { getVisitForStaff } from "@/server/visits/queries";
+import { changeStatus, checkIn, recordScopeApproval, setDiagnosisNoVideoReason } from "@/server/visits/service";
+import { actorFor, createCustomerRow, createStaff, resetDb, seedCatalog } from "../helpers/db";
+
+const INTAKE = ["Pokrowce na fotele", "Folia na kierownicę", "Rękawiczki"];
+
+beforeEach(async () => {
+  setClock(null);
+  await resetDb();
+});
+afterAll(async () => {
+  setClock(null);
+  await stopProducer();
+  await closeDb();
+});
+
+/** Monday 1 Feb 2027: a Porsche in diagnosis with two items found. */
+async function world() {
+  setClock(() => warsawTime("2027-02-01", "10:00"));
+  const action = await seedCatalog();
+  const admin = await createStaff({ email: "kuba@t.test", role: "admin", firstName: "Kuba" });
+  const mechanic = await createStaff({ email: "krzysztof@t.test", capabilities: DEFAULT_EMPLOYEE_CAPABILITIES, firstName: "Krzysztof" });
+  const created = await createCustomerWithVehicle(actorFor(admin), {
+    customer: { firstName: "Marcin", lastName: "Kowalski", phone: "600100200", email: "marcin@t.test" },
+    vehicle: { make: "Porsche", model: "911", origin: "eu", plate: "WX 12345", mileage: { value: 60000, unit: "km" } },
+    consents: null,
+  });
+  const [customer] = await db.select().from(users).where(eq(users.id, created.userId));
+  const A = actorFor(mechanic);
+  const visit = await checkIn(A, created.vehicleId!, { mileage: { value: 61000, unit: "km" }, intakeChecked: INTAKE });
+  await changeStatus(A, visit.id, "diagnosing");
+  const brakes = action("Kontrola hamulców (klocki, tarcze)");
+  const pads = await addItem(A, visit.id, { serviceActionId: brakes.id, name: "Klocki i tarcze przód", kind: "replaced", torqueConfirmed: true, labourNetGrosze: 30000, partsNetGrosze: 90000 });
+  const oil = await addItem(A, visit.id, { name: "Olej silnikowy i filtr", kind: "replaced", labourNetGrosze: 10000, partsNetGrosze: 25000 });
+  return { admin, mechanic, A, customer, C: actorFor(customer), visit, pads, oil, vehicleId: created.vehicleId! };
+}
+
+const visitRow = async (id: string) => (await db.select().from(visits).where(eq(visits.id, id)))[0];
+
+describe("online quotes (phase 3, package US-C06/C07)", () => {
+  it("initial quote: R3 first; sent to the customer; items frozen; accepting records R1 from the app and starts the repair", async () => {
+    const { A, C, visit, oil } = await world();
+
+    // R3: the diagnosis video (or a reason) comes before the quote.
+    await expect(sendQuote(A, visit.id, { type: "initial" })).rejects.toMatchObject({ code: "rule_r3_diagnosis_video" });
+    await setDiagnosisNoVideoReason(A, visit.id, "Zużycie widać na zdjęciach");
+    const quote = await sendQuote(A, visit.id, { type: "initial", message: "Hamulce do wymiany od razu, olej przy okazji." });
+    expect(quote).toMatchObject({ version: 1, type: "initial", status: "sent", validUntil: "2027-02-08", grossGrosze: Math.round(120000 * 1.23) + Math.round(35000 * 1.23) });
+    expect(quote.lines.map((l) => l.name)).toEqual(["Klocki i tarcze przód", "Olej silnikowy i filtr"]);
+    expect((await visitRow(visit.id)).status).toBe("quote_pending");
+    const sent = await db.select().from(outboundMessages).where(eq(outboundMessages.templateKey, "quote_ready"));
+    expect(sent.length).toBeGreaterThan(0);
+    expect(sent[0].bodyRendered).toMatch(/1 906,50 zł/);
+
+    // What the customer is looking at can't change under them.
+    await expect(addItem(A, visit.id, { name: "Wycieraczki", kind: "replaced" })).rejects.toMatchObject({ code: "quote_open_locked" });
+    await expect(updateItem(A, oil.id, { name: "Olej 5W40", kind: "replaced" })).rejects.toMatchObject({ code: "quote_open_locked" });
+    // Nobody else decides for the customer.
+    await expect(decideQuote(A, quote.id, { accept: true })).rejects.toMatchObject({ code: "forbidden" });
+    const other = actorFor(await createCustomerRow({ phone: "+48600100999", firstName: "Obcy" }));
+    await expect(decideQuote(other, quote.id, { accept: true })).rejects.toMatchObject({ code: "not_found" });
+
+    const accepted = await decideQuote(C, quote.id, { accept: true });
+    expect(accepted).toMatchObject({ status: "accepted", decision: { by: C.user.id, method: "app", ip: "127.0.0.1", userAgent: "vitest" } });
+    const v = await visitRow(visit.id);
+    expect(v.status).toBe("in_progress");
+    expect(v.scopeApproval).toMatchObject({ method: "app", employeeId: null, customerId: C.user.id, quoteId: quote.id });
+    await expect(decideQuote(C, quote.id, { accept: false })).rejects.toMatchObject({ code: "quote_not_open" });
+  });
+
+  it("additional quote: pending work blocks the quality check; a rejection declines it, keeps it off the bill and asks staff to call", async () => {
+    const { A, C, visit } = await world();
+    await setDiagnosisNoVideoReason(A, visit.id, "Widać gołym okiem");
+    await decideQuote(C, (await sendQuote(A, visit.id, { type: "initial" })).id, { accept: true });
+
+    // Found during the repair: it waits for the customer instead of needing a phone approval.
+    const extra = await addItem(A, visit.id, { name: "Tuleje wahacza", kind: "replaced", labourNetGrosze: 40000, partsNetGrosze: 20000, extraApproval: { method: "quote" } });
+    expect(extra).toMatchObject({ approvalStatus: "pending", extraApproval: null });
+    expect(await db.select().from(reminders).where(and(eq(reminders.sourceType, "item"), eq(reminders.sourceId, extra.id)))).toHaveLength(0);
+    await expect(changeStatus(A, visit.id, "quality_check")).rejects.toMatchObject({ code: "rule_r2_pending" });
+
+    await expect(sendQuote(A, visit.id, { type: "additional" })).rejects.toMatchObject({ code: "validation" });
+    const q2 = await sendQuote(A, visit.id, { type: "additional", reason: "Luz na tulejach przy wymianie hamulców" });
+    expect(q2).toMatchObject({ version: 2, type: "additional", lines: [expect.objectContaining({ itemId: extra.id })] });
+    expect((await db.select().from(outboundMessages).where(eq(outboundMessages.templateKey, "quote_additional"))).length).toBeGreaterThan(0);
+
+    await decideQuote(C, q2.id, { accept: false, note: "Zrobię przy następnej wizycie" });
+    const [declined] = await db.select().from(serviceItems).where(eq(serviceItems.id, extra.id));
+    expect(declined.approvalStatus).toBe("declined");
+    const [request] = await db.select().from(customerRequests).where(eq(customerRequests.type, "quote"));
+    expect(request.payload).toMatchObject({ quoteId: q2.id, note: "Zrobię przy następnej wizycie" });
+    const staffView = await getVisitForStaff(A, visit.id);
+    expect(staffView.totals?.gross).toBe(Math.round(120000 * 1.23) + Math.round(35000 * 1.23));
+    await changeStatus(A, visit.id, "quality_check");
+  });
+
+  it("expired quotes can't be accepted; a withdrawn one returns the visit to diagnosis; a phone 'yes' recorded by staff closes the quote", async () => {
+    const { A, C, visit } = await world();
+    await setDiagnosisNoVideoReason(A, visit.id, "Widać gołym okiem");
+    const first = await sendQuote(A, visit.id, { type: "initial" });
+
+    setClock(() => warsawTime("2027-02-09", "10:00"));
+    await expect(decideQuote(C, first.id, { accept: true })).rejects.toMatchObject({ code: "quote_expired" });
+    expect(await expireQuotes()).toBe(1);
+
+    const second = await sendQuote(A, visit.id, { type: "initial" });
+    expect(second.version).toBe(2);
+    await withdrawQuote(A, second.id);
+    expect((await visitRow(visit.id)).status).toBe("diagnosing");
+
+    const third = await sendQuote(A, visit.id, { type: "initial" });
+    await recordScopeApproval(A, visit.id, { method: "phone", note: "Zgoda telefoniczna" });
+    const [q3] = await db.select().from(quotes).where(eq(quotes.id, third.id));
+    expect(q3).toMatchObject({ status: "accepted", decision: { method: "phone", by: A.user.id } });
+    expect((await visitRow(visit.id)).scopeApproval).toMatchObject({ method: "phone", quoteId: third.id });
+
+    // Staff can also record a decision on an additional quote.
+    await changeStatus(A, visit.id, "in_progress");
+    await addItem(A, visit.id, { name: "Pióra wycieraczek", kind: "replaced", partsNetGrosze: 8000, extraApproval: { method: "quote" } });
+    const extra = await sendQuote(A, visit.id, { type: "additional", reason: "Smugi na szybie" });
+    await recordQuoteDecision(A, extra.id, { accept: true, method: "in_person", note: "Przy odbiorze kluczyków" });
+    const items = await db.select().from(serviceItems).where(eq(serviceItems.visitId, visit.id));
+    expect(items.find((i) => i.name === "Pióra wycieraczek")).toMatchObject({ approvalStatus: "approved", extraApproval: { method: "in_person", quoteId: extra.id } });
+  });
+});

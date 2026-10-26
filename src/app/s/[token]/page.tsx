@@ -19,6 +19,7 @@ import { coverUrlFor } from "@/server/media/service";
 import { findShortLink, openShortLink } from "@/server/notify/short-links";
 import { visitViewForCustomer } from "@/server/visits/queries";
 import { ACTIVE_STATUSES } from "@/server/visits/rules";
+import { customerVisitPath } from "@/server/visits/service";
 import { optOutAction, rsvpByTokenAction } from "./actions";
 
 export async function generateMetadata({ params }: PageProps<"/s/[token]">): Promise<Metadata> {
@@ -82,7 +83,7 @@ export default async function ShortLinkPage({ params }: PageProps<"/s/[token]">)
       body = (
         <>
           <Notice tone="info">{t("readOnly")}</Notice>
-          <CustomerVisitView view={view} />
+          <CustomerVisitView view={view} signInNext={customerVisitPath(row.vehicle.id, row.visit.id)} />
         </>
       );
     }
@@ -105,7 +106,7 @@ export default async function ShortLinkPage({ params }: PageProps<"/s/[token]">)
         body = (
           <>
             <Notice tone="info">{t("readOnly")}</Notice>
-            <CustomerVisitView view={view} />
+            <CustomerVisitView view={view} signInNext={customerVisitPath(car.id, current.id)} />
           </>
         );
       } else note = t("vehicleLink", { car: vehicleLabel(car) });

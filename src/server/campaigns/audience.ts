@@ -40,7 +40,7 @@ function conditions(f: AudienceFilter): SQL[] {
     if (h.categoryIds?.length) what.push(sql`si.category_id in (${list(h.categoryIds)})`);
     if (h.actionIds?.length) what.push(sql`si.service_action_id::text in (${list(h.actionIds)})`);
     const within = h.withinMonths ? sql` and coalesce(si.performed_at, vi.checked_in_at) >= ${now()}::timestamptz - make_interval(months => ${h.withinMonths}::int)` : sql``;
-    const q = sql`exists (select 1 from service_items si join visits vi on vi.id = si.visit_id where vi.customer_id = ${users.id} and vi.status <> 'cancelled' and (${sql.join(what, sql` or `)})${within})`;
+    const q = sql`exists (select 1 from service_items si join visits vi on vi.id = si.visit_id where vi.customer_id = ${users.id} and vi.status <> 'cancelled' and si.approval_status = 'approved' and (${sql.join(what, sql` or `)})${within})`;
     c.push(h.mode === "never" ? sql`not ${q}` : q);
   }
 

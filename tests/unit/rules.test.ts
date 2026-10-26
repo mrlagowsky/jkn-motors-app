@@ -79,7 +79,7 @@ describe("settings", () => {
 });
 
 describe("translations", () => {
-  it("customer status labels match docs/spec/data/order-statuses.json; staff wording only for finished and handed over", () => {
+  it("customer status labels match docs/spec/data/order-statuses.json; staff wording only for finished, handed over and a sent quote", () => {
     const spec = JSON.parse(readFileSync("docs/spec/data/order-statuses.json", "utf8")) as {
       statuses: { key: string; label_pl: string }[];
     };
@@ -87,7 +87,7 @@ describe("translations", () => {
       expect((pl.statuses as unknown as Record<string, string>)[s.key]).toBe(s.label_pl);
       expect(STATUS_LABELS_PL[s.key]).toBe(s.label_pl); // used in SMS and e-mail
     }
-    expect(pl.statuses.staff).toEqual({ ready: "Prace zakończone", delivered: "Auto oddane klientowi" });
+    expect(pl.statuses.staff).toEqual({ quote_pending: "Wycena wysłana", ready: "Prace zakończone", delivered: "Auto oddane klientowi" });
   });
   it("capability labels exist for every capability", () => {
     for (const cap of CAPABILITIES) {

@@ -1,9 +1,11 @@
 import { and, asc, desc, eq, inArray } from "drizzle-orm";
+import { warsawDay } from "@/lib/calendar";
 import { sumTotals } from "@/lib/money";
 import { assertStaff, type Actor } from "../authz/actor";
 import { hasCapability } from "../authz/capabilities";
+import { now } from "../clock";
 import { db } from "../db/client";
-import { customerProfiles, serviceItems, users, vehicles, visits, visitStatusChanges } from "../db/schema";
+import { customerProfiles, quotes, serviceItems, users, vehicles, visits, visitStatusChanges } from "../db/schema";
 import { DomainError } from "../errors";
 import { coverUrlFor, mediaForVehicle, mediaForVisit } from "../media/service";
 import { openRemindersForVehicle, openRemindersForVehicles } from "../reminders/service";
@@ -67,17 +69,19 @@ export async function getVisitForStaff(actor: Actor, visitId: string) {
     row.visit.scopeApproval?.employeeId,
     ...media.map((m) => m.uploadedBy),
   ]);
+  // Work the customer hasn't approved (or declined) is neither billed nor performed.
+  const approved = items.filter((i) => i.approvalStatus === "approved");
   return {
     ...row,
     items: maskCosts(items, canSeeCosts),
-    totals: canSeeCosts ? sumTotals(items) : null,
+    totals: canSeeCosts ? sumTotals(approved) : null,
     canSeeCosts,
     changes,
     media,
     updates,
     recommendations: recs,
     names,
-    performerIds: [...new Set(items.map((i) => i.performedBy).filter((x): x is string => !!x))],
+    performerIds: [...new Set(approved.map((i) => i.performedBy).filter((x): x is string => !!x))],
   };
 }
 
@@ -119,7 +123,10 @@ export async function vehicleHistoryForStaff(actor: Actor, vehicleId: string) {
   assertStaff(actor);
   const list = await db.select().from(visits).where(eq(visits.vehicleId, vehicleId)).orderBy(desc(visits.checkedInAt));
   const items = list.length
-    ? await db.select().from(serviceItems).where(inArray(serviceItems.visitId, list.map((v) => v.id)))
+    ? await db
+        .select()
+        .from(serviceItems)
+        .where(and(inArray(serviceItems.visitId, list.map((v) => v.id)), eq(serviceItems.approvalStatus, "approved")))
     : [];
   const canSeeCosts = hasCapability(actor.user, "costs.view");
   return list.map((v) => {
@@ -130,11 +137,14 @@ export async function vehicleHistoryForStaff(actor: Actor, vehicleId: string) {
 
 export async function staffCounts(actor: Actor) {
   assertStaff(actor);
-  const rows = await db
-    .select({ status: visits.status })
-    .from(visits)
-    .where(and(inArray(visits.status, ACTIVE_STATUSES), eq(visits.isBackfill, false)));
-  return { inWorkshop: rows.length, ready: rows.filter((r) => r.status === "ready").length };
+  const [rows, open] = await Promise.all([
+    db
+      .select({ status: visits.status })
+      .from(visits)
+      .where(and(inArray(visits.status, ACTIVE_STATUSES), eq(visits.isBackfill, false))),
+    db.selectDistinct({ visitId: quotes.visitId }).from(quotes).where(eq(quotes.status, "sent")),
+  ]);
+  return { inWorkshop: rows.length, ready: rows.filter((r) => r.status === "ready").length, awaitingDecision: open.length };
 }
 
 // ------------------------------------------------------------------ customer
@@ -190,7 +200,10 @@ export async function customerVehiclePage(actor: Actor, vehicleId: string) {
   const visitIds = myVisits.map((v) => v.id);
   const [items, reminders, recs, mileage, photos, covers] = await Promise.all([
     visitIds.length
-      ? db.select().from(serviceItems).where(and(inArray(serviceItems.visitId, visitIds), eq(serviceItems.visibleToCustomer, true)))
+      ? db
+          .select()
+          .from(serviceItems)
+          .where(and(inArray(serviceItems.visitId, visitIds), eq(serviceItems.visibleToCustomer, true), eq(serviceItems.approvalStatus, "approved")))
       : Promise.resolve([] as Item[]),
     openRemindersForVehicle(vehicleId, 3),
     recommendationsForVehicle(vehicleId, { customerView: true }),
@@ -239,19 +252,57 @@ export async function visitViewForCustomer(
   opts: { withCosts: boolean },
 ) {
   const [profile] = await db.select({ type: customerProfiles.type }).from(customerProfiles).where(eq(customerProfiles.userId, customerId));
-  const [items, changes, media, updates] = await Promise.all([
+  const isCompany = profile?.type === "company";
+  const [items, changes, media, updates, quoteRows] = await Promise.all([
+    // Pending extra work appears in its quote, not as work done.
     db
       .select()
       .from(serviceItems)
-      .where(and(eq(serviceItems.visitId, visit.id), eq(serviceItems.visibleToCustomer, true)))
+      .where(and(eq(serviceItems.visitId, visit.id), eq(serviceItems.visibleToCustomer, true), eq(serviceItems.approvalStatus, "approved")))
       .orderBy(asc(serviceItems.sortOrder)),
     db.select().from(visitStatusChanges).where(eq(visitStatusChanges.visitId, visit.id)).orderBy(asc(visitStatusChanges.at)),
     mediaForVisit(visit.id, { customerView: true }),
     updatesForVisit(visit.id, { customerView: true }),
+    db
+      .select()
+      .from(quotes)
+      .where(and(eq(quotes.visitId, visit.id), inArray(quotes.status, ["sent", "accepted", "rejected", "expired"])))
+      .orderBy(desc(quotes.version)),
   ]);
   const team = await namesFor([...visit.assignedEmployeeIds, ...items.map((i) => i.performedBy)]);
+  // Quotes are prices: read-only links only say one is waiting (to decide, sign in).
+  const today = warsawDay(now());
+  const customerQuotes = opts.withCosts
+    ? quoteRows.map((q) => ({
+        id: q.id,
+        version: q.version,
+        type: q.type,
+        // Past its date but not yet swept by the daily job: already expired for the customer.
+        status: q.status === "sent" && q.validUntil < today ? ("expired" as const) : q.status,
+        lines: q.lines.map((l) => ({
+          itemId: l.itemId,
+          name: l.name,
+          kind: l.kind,
+          component: l.component,
+          description: l.description,
+          parts: l.parts,
+          gross: l.grossGrosze,
+          net: isCompany ? l.labourNetGrosze + l.partsNetGrosze : null,
+          vatRate: isCompany ? l.vatRate : null,
+        })),
+        gross: q.grossGrosze,
+        net: isCompany ? q.netGrosze : null,
+        vat: isCompany ? q.grossGrosze - q.netGrosze : null,
+        reason: q.reason,
+        message: q.message,
+        media: media.filter((m) => q.mediaIds.includes(m.id)),
+        validUntil: q.validUntil,
+        sentAt: q.sentAt,
+        decidedAt: q.decidedAt,
+      }))
+    : [];
+  const quoteWaiting = quoteRows.some((q) => q.status === "sent" && q.validUntil >= today);
   const qcBy = visit.qualityCheck?.checkedBy ? (await namesFor([visit.qualityCheck.checkedBy])).get(visit.qualityCheck.checkedBy) : null;
-  const isCompany = profile?.type === "company";
   const customerItems = items.map((i) => ({
     id: i.id,
     name: i.name,
@@ -282,6 +333,8 @@ export async function visitViewForCustomer(
       isBackfill: visit.isBackfill,
       externalWorkshopName: visit.externalWorkshopName,
       qualityCheckedBy: qcBy?.firstName ?? null,
+      // Until the customer agrees to the scope, the items are a proposal, not work done.
+      workProposed: !visit.isBackfill && !visit.scopeApproval,
     },
     vehicle: { id: vehicle.id, make: vehicle.make, model: vehicle.model, nickname: vehicle.nickname, plate: vehicle.plate },
     items: customerItems,
@@ -293,5 +346,7 @@ export async function visitViewForCustomer(
       .filter((x): x is NonNullable<typeof x> => !!x)
       .map((t) => ({ firstName: t.firstName, photoUrl: t.photoUrl })),
     isCompany,
+    quotes: customerQuotes,
+    quoteWaiting,
   };
 }

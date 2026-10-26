@@ -6,6 +6,7 @@ import { Card, EmptyState } from "@/components/ui/layout";
 import { StatusChip, StatusTimeline } from "@/components/ui/status";
 import { formatDate, formatKm, formatMoney, formatTime } from "@/lib/format";
 import type { visitViewForCustomer } from "@/server/visits/queries";
+import { QuoteCards, QuoteWaitingNotice } from "./quote-card";
 
 type View = Awaited<ReturnType<typeof visitViewForCustomer>>;
 
@@ -15,13 +16,15 @@ type View = Awaited<ReturnType<typeof visitViewForCustomer>>;
  * VAT for companies), quality check and parts shown. Costs are omitted on
  * read-only links.
  */
-export async function CustomerVisitView({ view }: { view: View }) {
+export async function CustomerVisitView({ view, signInNext }: { view: View; /** Read-only link: where signing in leads. */ signInNext?: string }) {
   const t = await getTranslations("customerVisit");
   const tl = await getTranslations("labels");
   const tc = await getTranslations("car");
   const { visit, items, totals, changes, media, updates, team } = view;
   const reached = changes.map((c) => c.to);
   const active = !["delivered", "cancelled"].includes(visit.status);
+  // A waiting initial quote already lists the proposed items with their prices.
+  const inQuote = view.quotes.some((q) => q.status === "sent" && q.type === "initial");
   return (
     <div className="space-y-6">
       <header className="space-y-2">
@@ -33,6 +36,9 @@ export async function CustomerVisitView({ view }: { view: View }) {
         {active && visit.eta && <p className="text-lg">{t("eta", { date: visit.eta.split("-").reverse().join(".") })}</p>}
         {visit.isBackfill && <p className="text-warning">{visit.externalWorkshopName ? `${tc("external")} · ${visit.externalWorkshopName}` : tc("backfill")}</p>}
       </header>
+
+      <QuoteCards view={view} part="open" />
+      {signInNext && view.quoteWaiting && <QuoteWaitingNotice next={signInNext} />}
 
       {!visit.isBackfill && visit.status !== "cancelled" && (
         <Card>
@@ -87,8 +93,8 @@ export async function CustomerVisitView({ view }: { view: View }) {
         </section>
       )}
 
-      <Card>
-        <Eyebrow className="mb-3">{t("items")}</Eyebrow>
+      {!inQuote && <Card>
+        <Eyebrow className="mb-3">{visit.workProposed ? t("itemsProposed") : t("items")}</Eyebrow>
         {items.length === 0 ? (
           <p className="text-muted">{t("itemsEmpty")}</p>
         ) : (
@@ -121,7 +127,9 @@ export async function CustomerVisitView({ view }: { view: View }) {
             <p className="display mt-1 flex justify-between text-2xl"><span>{t("total")}</span><span>{formatMoney(totals.gross)}</span></p>
           </div>
         )}
-      </Card>
+      </Card>}
+
+      <QuoteCards view={view} part="history" />
 
       {(visit.qualityCheckedBy || visit.partsShown || visit.summaryForCustomer || visit.mileageOutKm != null) && (
         <Card>

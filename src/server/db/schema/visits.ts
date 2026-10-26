@@ -34,8 +34,19 @@ export const visitStatus = pgEnum("visit_status", [
   "cancelled",
 ]);
 
-/** "in_scope" only on items (R2): covered by the approved scope, confirmed by the employee. */
-export type Approval = { method: "in_person" | "phone" | "sms" | "app" | "in_scope"; at: string; employeeId: string; note?: string | null };
+/**
+ * "in_scope" only on items (R2): covered by the approved scope, confirmed by
+ * the employee. A customer's own decision in the app on a quote (phase 3)
+ * has no employee: `customerId` and `quoteId` say who and which quote.
+ */
+export type Approval = {
+  method: "in_person" | "phone" | "sms" | "app" | "in_scope";
+  at: string;
+  employeeId: string | null;
+  note?: string | null;
+  customerId?: string | null;
+  quoteId?: string | null;
+};
 export type IntakeChecklist = { checked: string[]; by: string; at: string };
 export type QualityCheck = {
   checkedBy: string;
@@ -126,6 +137,14 @@ export const visitStatusChanges = pgTable(
 
 export type PartLine = { name: string; brand?: string | null; partNo?: string | null; qty: number };
 
+/**
+ * R2 for an item added after the scope was approved: "approved" (its own
+ * approval, or covered by the scope), "pending" (waiting for the customer's
+ * decision on an additional quote) or "declined" (the customer said no — not
+ * done, not billed).
+ */
+export const itemApproval = pgEnum("item_approval", ["approved", "pending", "declined"]);
+
 /** What was replaced, fixed or done. Money in grosze. */
 export const serviceItems = pgTable(
   "service_items",
@@ -155,6 +174,7 @@ export const serviceItems = pgTable(
     torqueConfirmed: boolean().notNull().default(false),
     /** R2: approval for work added after the scope was approved. */
     extraApproval: jsonb().$type<Approval>(),
+    approvalStatus: itemApproval().notNull().default("approved"),
     nextDueDate: date({ mode: "string" }),
     nextDueKm: integer(),
     visibleToCustomer: boolean().notNull().default(true),

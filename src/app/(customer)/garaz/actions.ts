@@ -3,6 +3,7 @@
 import { getTranslations } from "next-intl/server";
 import { requireCustomer } from "@/server/auth/next";
 import { intOrNull } from "@/server/form-input";
+import { decideQuote } from "@/server/quotes/service";
 import { customerSetNickname, customerUpdateMileage } from "@/server/vehicles/service";
 import { validationError } from "@/server/errors";
 import { formError, str, type FormState } from "@/server/actions";
@@ -16,6 +17,18 @@ export async function updateMileageAction(_prev: FormState, form: FormData): Pro
     await customerUpdateMileage(actor, str(form, "vehicleId"), km);
     const t = await getTranslations("car");
     return { ok: true, message: t("mileageSaved") };
+  } catch (err) {
+    return formError(err);
+  }
+}
+
+/** "Akceptuję" / "Odrzucam" on a quote (US-C06/C07). The service checks it is this customer's visit. */
+export async function decideQuoteAction(_prev: FormState, form: FormData): Promise<FormState> {
+  const actor = await requireCustomer();
+  try {
+    await decideQuote(actor, str(form, "quoteId"), { accept: str(form, "decision") === "accept", note: str(form, "note") || null });
+    const t = await getTranslations("quotes");
+    return { ok: true, message: t("c_decided") };
   } catch (err) {
     return formError(err);
   }

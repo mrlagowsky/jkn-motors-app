@@ -8,3 +8,5 @@ export * from "./visits";
 export * from "./media";
 export * from "./engagement";
 export * from "./campaigns";
+export * from "./quotes";
+export * from "./booking";
