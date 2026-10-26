@@ -47,11 +47,11 @@ export function StaffNav({ canCreateCustomers }: { canCreateCustomers: boolean }
         key={href}
         href={href}
         aria-current={active ? "page" : undefined}
-        className={`relative flex min-h-[64px] flex-col items-center justify-center gap-1 text-[12px] font-semibold ${
+        className={`relative flex min-h-[64px] flex-col items-center justify-center gap-1 text-[12px] font-semibold transition-colors ${
           active ? "text-ink" : "text-muted hover:text-ink"
         }`}
       >
-        {active && <span aria-hidden="true" className="absolute top-0 h-[3px] w-8 bg-red" />}
+        {active && <span aria-hidden="true" className="jkn-underline-center absolute top-0 h-[3px] w-8 bg-red" />}
         <Icon />
         {t(key)}
       </Link>
@@ -69,15 +69,13 @@ export function StaffNav({ canCreateCustomers }: { canCreateCustomers: boolean }
             aria-expanded={open}
             aria-haspopup="menu"
             onClick={() => setOpen((v) => !v)}
-            className="flex h-14 w-14 items-center justify-center rounded-full bg-red text-on-red shadow-lg hover:bg-red2"
+            className="flex h-14 w-14 items-center justify-center rounded-full bg-red text-on-red shadow-lg transition-[background-color,transform] duration-150 hover:bg-red2 active:scale-95"
           >
-            <PlusIcon className={`transition-transform ${open ? "rotate-45" : ""}`} />
+            <PlusIcon className={`transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${open ? "rotate-45" : ""}`} />
           </button>
           {open && (
-            <div
-              role="menu"
-              className="absolute bottom-[72px] left-1/2 w-64 -translate-x-1/2 overflow-hidden rounded-card border border-line bg-bg2"
-            >
+            <div role="menu" className="absolute bottom-[72px] left-1/2 w-64 -translate-x-1/2">
+              <div className="jkn-pop overflow-hidden rounded-card border border-line bg-bg2 shadow-lg">
               {canCreateCustomers && (
                 <Link
                   role="menuitem"
@@ -103,6 +101,7 @@ export function StaffNav({ canCreateCustomers }: { canCreateCustomers: boolean }
                   {t(k)}
                 </Link>
               ))}
+              </div>
             </div>
           )}
         </div>

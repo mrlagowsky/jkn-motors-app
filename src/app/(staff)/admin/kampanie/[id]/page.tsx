@@ -4,6 +4,7 @@ import Link from "next/link";
 import { getTranslations } from "next-intl/server";
 import { notFound } from "next/navigation";
 import { ActionForm } from "@/components/ui/action-form";
+import { CountUp } from "@/components/ui/count-up";
 import { buttonClass } from "@/components/ui/button-styles";
 import { Checkbox, Field, Select, TextArea } from "@/components/ui/field";
 import { Card, Notice, Page, ScreenHeader } from "@/components/ui/layout";
@@ -229,7 +230,7 @@ async function ResultsStep({ id }: { id: string }) {
       <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3">
         {tiles.map(([label, value]) => (
           <Card as="li" key={label}>
-            <p className="display text-3xl">{value}</p>
+            <p className="display text-3xl">{typeof value === "number" ? <CountUp value={value} /> : value}</p>
             <p className="mt-1 text-[15px] text-muted">{label}</p>
           </Card>
         ))}

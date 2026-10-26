@@ -31,16 +31,19 @@ export default async function GaragePage({ searchParams }: PageProps<"/garaz">) 
       {cars.length === 0 ? (
         <EmptyState title={t("emptyTitle")}>{t("empty")}</EmptyState>
       ) : (
-        <ul className="space-y-4">
+        <ul className="space-y-5">
           {cars.map((c) => (
-            <li key={c.id}>
-              <Link href={`/garaz/${c.id}` as Route} className="block overflow-hidden rounded-card border border-line bg-bg2 hover:border-muted">
+            <li key={c.id} className="jkn-rise">
+              <Link
+                href={`/garaz/${c.id}` as Route}
+                className="block overflow-hidden rounded-card border border-line bg-bg2 transition-[border-color,transform] duration-200 hover:border-muted active:scale-[0.99]"
+              >
                 {c.coverUrl ? (
                   <img src={c.coverUrl} alt="" className="aspect-video w-full object-cover" />
                 ) : (
                   <div aria-hidden="true" className="aspect-[16/5] w-full bg-gradient-to-br from-bg3 to-bg" />
                 )}
-                <div className="space-y-1 p-4">
+                <div className="space-y-2 p-5">
                   <p className="heading text-xl">{c.nickname || `${c.make} ${c.model}`}</p>
                   <p className="flex items-center gap-2 text-[15px] text-muted">
                     {c.colourHex && <span aria-hidden="true" className="h-3 w-3 rounded-full border border-line" style={{ background: c.colourHex }} />}

@@ -27,7 +27,7 @@ export async function CustomerVisitView({ view }: { view: View }) {
       <header className="space-y-2">
         <p className="eyebrow flex flex-wrap items-center gap-2">
           <span>{t("title", { number: visit.number })}</span>
-          <StatusChip status={visit.status} />
+          <StatusChip status={visit.status} audience="customer" />
         </p>
         <h1 className="display text-[clamp(1.8rem,8vw,2.6rem)]">{view.vehicle.nickname || `${view.vehicle.make} ${view.vehicle.model}`}</h1>
         {active && visit.eta && <p className="text-lg">{t("eta", { date: visit.eta.split("-").reverse().join(".") })}</p>}

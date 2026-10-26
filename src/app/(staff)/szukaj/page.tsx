@@ -3,7 +3,9 @@ import Link from "next/link";
 import { getTranslations } from "next-intl/server";
 import { Eyebrow } from "@/components/brand/speed-lines";
 import { LiveSearch } from "@/components/staff/live-search";
-import { Card, Page, ScreenHeader } from "@/components/ui/layout";
+import { CountUp } from "@/components/ui/count-up";
+import { ChevronRightIcon } from "@/components/ui/icons";
+import { Page, ScreenHeader } from "@/components/ui/layout";
 import { requireStaff } from "@/server/auth/next";
 import { recentFor } from "@/server/search/service";
 import { todayCounts } from "@/server/staff/queries";
@@ -31,36 +33,44 @@ export default async function StaffHomePage() {
       <ScreenHeader title={t("title")} />
       <LiveSearch
         renderEmpty={
-          <section className="mt-6 space-y-6">
+          <section className="mt-10 space-y-10">
             <div>
-              <Eyebrow className="mb-3">{t("todayTitle")}</Eyebrow>
-              <ul className="grid grid-cols-2 gap-3">
+              <Eyebrow className="mb-4">{t("todayTitle")}</Eyebrow>
+              <ul className="grid grid-cols-2 gap-3 sm:gap-4">
                 {tiles.map((tile) => (
-                  <li key={tile.key}>
-                    <Link href={tile.href as Route}>
-                      <Card as="div" className={"alert" in tile && tile.alert ? "border-danger/60" : ""}>
-                        <p className={`display text-4xl ${"alert" in tile && tile.alert ? "text-danger" : ""}`}>{tile.value}</p>
-                        <p className="mt-2 text-[15px] text-muted">{t(tile.key)}</p>
-                      </Card>
+                  <li key={tile.key} className="jkn-rise">
+                    <Link href={tile.href as Route} className="group block h-full">
+                      <div
+                        className={`flex h-full flex-col justify-between gap-4 rounded-card border bg-bg2 p-5 transition-[border-color,transform] duration-200 group-hover:border-muted group-active:scale-[0.98] sm:p-6 ${
+                          "alert" in tile && tile.alert ? "border-danger/60" : "border-line"
+                        }`}
+                      >
+                        <p className={`display text-[2.75rem] ${"alert" in tile && tile.alert ? "text-danger" : ""}`}>
+                          <CountUp value={tile.value} />
+                        </p>
+                        <p className="text-[15px] leading-snug text-muted">{t(tile.key)}</p>
+                      </div>
                     </Link>
                   </li>
                 ))}
               </ul>
             </div>
             <div>
-              <Eyebrow className="mb-2">{ts("recentTitle")}</Eyebrow>
+              <Eyebrow className="mb-4">{ts("recentTitle")}</Eyebrow>
               {recent.length === 0 ? (
                 <p className="text-muted">{ts("recentEmpty")}</p>
               ) : (
-                <ul className="divide-y divide-line border-y border-line">
+                <ul className="overflow-hidden rounded-card border border-line bg-bg2">
                   {recent.map((r) => (
-                    <li key={`${r.type}-${r.id}`}>
+                    <li key={`${r.type}-${r.id}`} className="jkn-rise border-b border-line last:border-b-0">
                       <Link
                         href={(r.type === "customer" ? `/klienci/${r.id}` : `/pojazdy/${r.id}`) as Route}
-                        className="flex min-h-touch items-center justify-between gap-3 py-2 hover:text-red2"
+                        className="flex min-h-[60px] items-center gap-4 px-5 py-3 transition-colors hover:bg-bg3"
                       >
-                        <span className="font-semibold">{r.label}</span>
-                        {r.sub && <span className="text-[15px] text-muted">{r.sub}</span>}
+                        <span className="label w-14 shrink-0 text-muted">{ts(r.type === "customer" ? "typeCustomer" : "typeVehicle")}</span>
+                        <span className="min-w-0 flex-1 truncate font-semibold">{r.label}</span>
+                        {r.sub && <span className="shrink-0 text-[15px] text-muted">{r.sub}</span>}
+                        <ChevronRightIcon className="shrink-0 text-muted" />
                       </Link>
                     </li>
                   ))}

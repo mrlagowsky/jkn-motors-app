@@ -4,7 +4,8 @@ import { getTranslations } from "next-intl/server";
 import { Eyebrow } from "@/components/brand/speed-lines";
 import { Card, EmptyState, Page, ScreenHeader } from "@/components/ui/layout";
 import { warsawDay } from "@/lib/calendar";
-import { formatInt, formatMoney } from "@/lib/format";
+import { CountUp } from "@/components/ui/count-up";
+import { formatMoney } from "@/lib/format";
 import { requireAdmin } from "@/server/auth/next";
 import { now } from "@/server/clock";
 import { reports } from "@/server/reports/service";
@@ -67,7 +68,9 @@ export default async function ReportsPage() {
             <Card as="li" key={label}>
               {/* The number never breaks inside; only the unit may wrap on a narrow tile. */}
               <p className="display text-2xl sm:text-3xl">
-                <span className="whitespace-nowrap">{formatInt(n)}</span>
+                <span className="whitespace-nowrap">
+                  <CountUp value={n} />
+                </span>
                 {unit}
               </p>
               <p className="mt-1 text-[15px] text-muted">{label}</p>

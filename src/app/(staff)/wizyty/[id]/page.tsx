@@ -9,14 +9,15 @@ import { MediaUploader } from "@/components/media/uploader";
 import { ActionForm } from "@/components/ui/action-form";
 import { buttonClass } from "@/components/ui/button-styles";
 import { Checkbox, Field, Select, TextArea, Toggle } from "@/components/ui/field";
-import { Card, EmptyState, Notice, Page } from "@/components/ui/layout";
-import { StatusChip } from "@/components/ui/status";
+import { Card, Collapsible, EmptyState, Notice, Page } from "@/components/ui/layout";
+import { StatusChip, staffStatusLabel } from "@/components/ui/status";
 import { Tabs } from "@/components/ui/tabs";
 import { formatDate, formatDateTime, formatKm, formatMoney, formatTime } from "@/lib/format";
 import { requireStaff } from "@/server/auth/next";
 import { hasCapability } from "@/server/authz/capabilities";
 import { isDomainError } from "@/server/errors";
 import { getSettings } from "@/server/settings/service";
+import { activeVisitsByVehicle } from "@/server/vehicles/service";
 import { quickAddActions } from "@/server/visits/items";
 import { getVisitForStaff, staffDirectory } from "@/server/visits/queries";
 import { TRANSITIONS, type VisitStatus } from "@/server/visits/rules";
@@ -33,7 +34,8 @@ import {
   qualityCheckAction,
   scopeAction,
 } from "./actions";
-import { StatusChanger } from "./status-changer";
+import { DiagnosisVideo } from "./diagnosis-video";
+import { StatusChanger, type NextStep } from "./status-changer";
 import { UpdateComposer } from "./update-composer";
 
 const TABS = ["przeglad", "pozycje", "media", "aktualnosci", "kontrola"] as const;
@@ -84,17 +86,36 @@ export default async function VisitPage({ params, searchParams }: PageProps<"/wi
   const stageLabel = (s: string | null) =>
     !s ? null : s.startsWith("renovation:") ? tl(`renovationSteps.${s.slice(11)}` as "renovationSteps.inspection") : tl(`stages.${s}` as "stages.done");
   const targets = locked || visit.isBackfill ? [] : TRANSITIONS[visit.status as VisitStatus].filter((s) => s !== "ready" && s !== "delivered");
+  // Forward steps with their own form: finishing goes through the quality check (R4), handing over through R6.
+  const tStatus = await getTranslations("statuses");
+  const moveTo = (s: string) => t("moveTo", { status: staffStatusLabel(tStatus, s) });
+  const closed = visit.status === "delivered" || visit.status === "cancelled";
+  const otherActive = closed ? (await activeVisitsByVehicle([vehicle.id])).get(vehicle.id) : undefined;
+  const next: NextStep[] = visit.isBackfill
+    ? []
+    : visit.status === "quality_check"
+      ? [{ label: moveTo("ready"), href: `/wizyty/${visit.id}?tab=kontrola#kontrola-jakosci`, hint: t("finishHint") }]
+      : visit.status === "ready"
+        ? [{ label: moveTo("delivered"), href: `/wizyty/${visit.id}?tab=kontrola#wydanie`, hint: t("handoverHint") }]
+        : closed && !otherActive
+          ? [{ label: t("checkInAgain"), href: `/pojazdy/${vehicle.id}/nowa-wizyta` }]
+          : [];
   const visitRecs = recommendations.filter((r) => r.visitId === visit.id);
+  const hasDiagnosisVideo = media.some((m) => m.type === "video" && m.stage === "diagnosis" && m.status !== "failed");
+  const intakeDone = checklists.intake.every((i) => visit.intakeChecklist?.checked.includes(i));
+  // Recording is offered while the car is in for diagnosis; afterwards the card only says how R3 was met.
+  const diagnosisOpen = !visit.isBackfill && !locked && (visit.status === "checked_in" || visit.status === "diagnosing");
+  const diagnosisDone = !diagnosisOpen && changes.some((c) => c.to === "diagnosing") && (hasDiagnosisVideo || !!visit.diagnosisNoVideoReason);
   const reason = locked && canEditClosed ? <Field id="editReason" name="editReason" label={t("editReason")} /> : null;
 
   return (
     <Page>
       <header className="mb-5 space-y-2">
-        <p className="eyebrow flex flex-wrap items-center gap-2">
-          <span>{visit.number}</span>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <p className="eyebrow">{visit.number}</p>
           <StatusChip status={visit.status} />
           {profile.vip && <span className="rounded border border-red px-1.5 text-[12px] font-bold text-red2">{tl("vip")}</span>}
-        </p>
+        </div>
         <h1 className="display text-[clamp(1.8rem,8vw,2.6rem)]">
           {vehicle.make} {vehicle.model}
         </h1>
@@ -134,22 +155,50 @@ export default async function VisitPage({ params, searchParams }: PageProps<"/wi
 
       {tab === "przeglad" && (
         <div className="space-y-6">
-          {targets.length > 0 && (
+          {(targets.length > 0 || next.length > 0) && (
             <Card>
               <Eyebrow className="mb-3">{t("statusTitle")}</Eyebrow>
-              <StatusChanger visitId={visit.id} targets={targets} />
+              <StatusChanger visitId={visit.id} targets={targets} next={next} />
+            </Card>
+          )}
+
+          {/* R3, right under the status while diagnosing: record the video before moving on to the repair. */}
+          {diagnosisOpen && (
+            <Card className={hasDiagnosisVideo || visit.diagnosisNoVideoReason ? "" : "border-warning/60"}>
+              <Eyebrow className="mb-3">{t("diagnosisTitle")}</Eyebrow>
+              {hasDiagnosisVideo ? (
+                <p className="text-success">{t("diagnosisVideoOk")}</p>
+              ) : (
+                <div className="space-y-4">
+                  <p className="text-[15px] text-muted">{t("diagnosisLead")}</p>
+                  <DiagnosisVideo vehicleId={vehicle.id} visitId={visit.id} maxVideoMinutes={mediaSettings.maxVideoMinutes} />
+                  {visit.diagnosisNoVideoReason && <p>{t("diagnosisReasonSaved", { reason: visit.diagnosisNoVideoReason })}</p>}
+                  <details className="group">
+                    <summary className="cursor-pointer list-none text-[15px] font-semibold text-muted underline underline-offset-4 hover:text-ink">{t("diagnosisNoVideoToggle")}</summary>
+                    <div className="mt-3">
+                      <ActionForm action={noVideoReasonAction} submitLabel={t("saveReason")}>
+                        <input type="hidden" name="id" value={visit.id} />
+                        <TextArea id="reason" name="reason" label={t("diagnosisNoVideo")} rows={2} defaultValue={visit.diagnosisNoVideoReason ?? ""} />
+                      </ActionForm>
+                    </div>
+                  </details>
+                </div>
+              )}
             </Card>
           )}
 
           {!visit.isBackfill && (
-            <Card>
+            <Card className={intakeDone ? "" : "border-warning/60"}>
               <Eyebrow className="mb-3">{t("intakeTitle")}</Eyebrow>
-              <ActionForm action={intakeAction} submitLabel={t("saveIntake")}>
-                <input type="hidden" name="id" value={visit.id} />
-                {checklists.intake.map((item) => (
-                  <Checkbox key={item} id={`intake-${item}`} name="intake" value={item} label={item} defaultChecked={visit.intakeChecklist?.checked.includes(item)} disabled={locked} />
-                ))}
-              </ActionForm>
+              {intakeDone && <p className="mb-1 text-success">✓ {t("intakeDone", { items: checklists.intake.join(", ") })}</p>}
+              {(!locked || !intakeDone) && <Collapsible open={!intakeDone} label={t("change")}>
+                <ActionForm action={intakeAction} submitLabel={t("saveIntake")}>
+                  <input type="hidden" name="id" value={visit.id} />
+                  {checklists.intake.map((item) => (
+                    <Checkbox key={item} id={`intake-${item}`} name="intake" value={item} label={item} defaultChecked={visit.intakeChecklist?.checked.includes(item)} disabled={locked} />
+                  ))}
+                </ActionForm>
+              </Collapsible>}
             </Card>
           )}
 
@@ -157,7 +206,8 @@ export default async function VisitPage({ params, searchParams }: PageProps<"/wi
             <Card className={visit.scopeApproval ? "" : "border-warning/60"}>
               <Eyebrow className="mb-3">{t("scopeTitle")}</Eyebrow>
               {visit.scopeApproval ? (
-                <p className="mb-3">
+                <p className="mb-1">
+                  <span className="text-success">✓ </span>
                   {t("scopeGiven", {
                     method: tl(`approvalMethods.${visit.scopeApproval.method}`),
                     date: formatDateTime(new Date(visit.scopeApproval.at)),
@@ -169,33 +219,32 @@ export default async function VisitPage({ params, searchParams }: PageProps<"/wi
                 <p className="mb-3 text-warning">{t("scopeNone")}</p>
               )}
               {editable && (
-                <ActionForm action={scopeAction} submitLabel={t("saveScope")}>
-                  <input type="hidden" name="id" value={visit.id} />
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <Select id="method" name="method" label={t("approvalMethod")} defaultValue={visit.scopeApproval?.method ?? "phone"}>
-                      {(["in_person", "phone", "sms", "app"] as const).map((m) => (
-                        <option key={m} value={m}>{tl(`approvalMethods.${m}`)}</option>
-                      ))}
-                    </Select>
-                    <Field id="at" name="at" type="datetime-local" label={t("approvalAt")} />
-                  </div>
-                  <TextArea id="note" name="note" label={t("approvalNote")} rows={2} defaultValue={visit.scopeApproval?.note ?? ""} />
-                  {reason}
-                </ActionForm>
+                <Collapsible open={!visit.scopeApproval} label={t("change")}>
+                  <ActionForm action={scopeAction} submitLabel={t("saveScope")}>
+                    <input type="hidden" name="id" value={visit.id} />
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <Select id="method" name="method" label={t("approvalMethod")} defaultValue={visit.scopeApproval?.method ?? "phone"}>
+                        {(["in_person", "phone", "sms", "app"] as const).map((m) => (
+                          <option key={m} value={m}>{tl(`approvalMethods.${m}`)}</option>
+                        ))}
+                      </Select>
+                      <Field id="at" name="at" type="datetime-local" label={t("approvalAt")} />
+                    </div>
+                    <TextArea id="note" name="note" label={t("approvalNote")} rows={2} defaultValue={visit.scopeApproval?.note ?? ""} />
+                    {reason}
+                  </ActionForm>
+                </Collapsible>
               )}
             </Card>
           )}
 
-          {(visit.status === "diagnosing" || changes.some((c) => c.to === "diagnosing")) && (
+          {diagnosisDone && (
             <Card>
               <Eyebrow className="mb-3">{t("diagnosisTitle")}</Eyebrow>
-              {media.some((m) => m.type === "video" && m.stage === "diagnosis" && m.status !== "failed") ? (
+              {hasDiagnosisVideo ? (
                 <p className="text-success">{t("diagnosisVideoOk")}</p>
               ) : (
-                <ActionForm action={noVideoReasonAction} submitLabel={t("saveReason")}>
-                  <input type="hidden" name="id" value={visit.id} />
-                  <TextArea id="reason" name="reason" label={t("diagnosisNoVideo")} rows={2} defaultValue={visit.diagnosisNoVideoReason ?? ""} />
-                </ActionForm>
+                <p>{t("diagnosisReasonSaved", { reason: visit.diagnosisNoVideoReason ?? "" })}</p>
               )}
             </Card>
           )}
@@ -418,7 +467,7 @@ export default async function VisitPage({ params, searchParams }: PageProps<"/wi
 
       {tab === "kontrola" && (
         <div className="space-y-6">
-          <Card>
+          <Card id="kontrola-jakosci">
             <Eyebrow className="mb-2">{t("qcTitle")}</Eyebrow>
             <p className="mb-3 text-[15px] text-muted">{t("qcLead")}</p>
             {visit.qualityCheck && (
@@ -455,7 +504,7 @@ export default async function VisitPage({ params, searchParams }: PageProps<"/wi
             )}
           </Card>
 
-          <Card>
+          <Card id="wydanie">
             <Eyebrow className="mb-3">{t("handoverTitle")}</Eyebrow>
             {visit.status === "delivered" ? (
               <div className="space-y-1">

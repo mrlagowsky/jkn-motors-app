@@ -21,7 +21,7 @@ export function CustomerNav({ unread = 0 }: { unread?: number }) {
       <div className="mx-auto max-w-3xl px-4 pt-3">
         <Link
           href="/umow"
-          className="flex min-h-touch w-full items-center justify-center rounded-full bg-red font-bold text-on-red hover:bg-red2"
+          className="flex min-h-touch w-full items-center justify-center rounded-full bg-red font-bold text-on-red transition-[background-color,transform] duration-150 hover:bg-red2 active:scale-[0.98]"
         >
           {t("book")}
         </Link>
@@ -34,11 +34,11 @@ export function CustomerNav({ unread = 0 }: { unread?: number }) {
               key={href}
               href={href}
               aria-current={active ? "page" : undefined}
-              className={`relative flex min-h-[60px] flex-col items-center justify-center gap-1 text-[12px] font-semibold ${
+              className={`relative flex min-h-[60px] flex-col items-center justify-center gap-1 text-[12px] font-semibold transition-colors ${
                 active ? "text-ink" : "text-muted hover:text-ink"
               }`}
             >
-              {active && <span aria-hidden="true" className="absolute top-0 h-[3px] w-8 bg-red" />}
+              {active && <span aria-hidden="true" className="jkn-underline-center absolute top-0 h-[3px] w-8 bg-red" />}
               <span className="relative">
                 <Icon />
                 {key === "messages" && unread > 0 && (

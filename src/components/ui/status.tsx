@@ -12,12 +12,24 @@ const TONE: Record<string, string> = {
   cancelled: "border-line text-muted line-through",
 };
 
-/** Polish status label from docs/spec/data/order-statuses.json. */
-export function StatusChip({ status, className = "" }: { status: string; className?: string }) {
+type StatusT = { (key: string): string; has(key: string): boolean };
+
+/**
+ * The status as staff say it. Customers keep the labels from
+ * docs/spec/data/order-statuses.json ("Gotowe do odbioru", "Wydane"); the team
+ * says "Prace zakończone" and "Auto oddane klientowi" (owner's request).
+ */
+export function staffStatusLabel(t: unknown, status: string): string {
+  const tt = t as StatusT;
+  return tt.has(`staff.${status}`) ? tt(`staff.${status}`) : tt(status);
+}
+
+/** Polish status label; `audience="customer"` uses the customer's wording. */
+export function StatusChip({ status, className = "", audience = "staff" }: { status: string; className?: string; audience?: "staff" | "customer" }) {
   const t = useTranslations("statuses");
   return (
-    <span className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[13px] font-semibold ${TONE[status] ?? "border-line"} ${className}`}>
-      {t(status as "ready")}
+    <span className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[13px] font-semibold normal-case tracking-normal ${TONE[status] ?? "border-line"} ${className}`}>
+      {audience === "staff" ? staffStatusLabel(t, status) : t(status as "ready")}
     </span>
   );
 }

@@ -11,7 +11,7 @@ import { buttonClass } from "@/components/ui/button-styles";
 import { Field } from "@/components/ui/field";
 import { ChevronRightIcon } from "@/components/ui/icons";
 import { Card, EmptyState, Page } from "@/components/ui/layout";
-import { StatusChip } from "@/components/ui/status";
+import { StatusChip, staffStatusLabel } from "@/components/ui/status";
 import { Tabs } from "@/components/ui/tabs";
 import { formatDate, formatKm, formatMoney } from "@/lib/format";
 import { formatPhone } from "@/lib/identity";
@@ -108,15 +108,18 @@ export default async function VehiclePage({ params, searchParams }: PageProps<"/
 
       {activeVisit && (
         <Link href={`/wizyty/${activeVisit.id}` as Route} className="mb-5 flex min-h-touch items-center justify-between gap-3 rounded-card border border-red/70 bg-red/10 px-4 py-3">
-          <span className="font-bold">{t("activeVisit", { number: activeVisit.number, status: ts(activeVisit.status) })}</span>
+          <span className="font-bold">{t("activeVisit", { number: activeVisit.number, status: staffStatusLabel(ts, activeVisit.status) })}</span>
           <ChevronRightIcon />
         </Link>
       )}
-      <div className="mb-6 grid grid-cols-3 gap-2">
-        {activeVisit ? (
-          <Link href={`/wizyty/${activeVisit.id}?tab=aktualnosci` as Route} className={buttonClass("primary")}>{t("addUpdate")}</Link>
+      <div className="mb-8 grid grid-cols-2 gap-3 sm:grid-cols-3">
+        {activeVisit?.status === "ready" ? (
+          // Work finished: the next step is handing the car over; after that it can be checked in again.
+          <Link href={`/wizyty/${activeVisit.id}?tab=kontrola#wydanie` as Route} className={`${buttonClass("primary")} col-span-2 sm:col-span-1`}>{t("handOver")}</Link>
+        ) : activeVisit ? (
+          <Link href={`/wizyty/${activeVisit.id}?tab=aktualnosci` as Route} className={`${buttonClass("primary")} col-span-2 sm:col-span-1`}>{t("addUpdate")}</Link>
         ) : (
-          <Link href={`/pojazdy/${vehicle.id}/nowa-wizyta` as Route} className={buttonClass("primary")}>{t("newVisit")}</Link>
+          <Link href={`/pojazdy/${vehicle.id}/nowa-wizyta` as Route} className={`${buttonClass("primary")} col-span-2 sm:col-span-1`}>{t("newVisit")}</Link>
         )}
         <Link href={`/pojazdy/${vehicle.id}/przypomnienie` as Route} className={buttonClass("secondary")}>{t("addReminder")}</Link>
         <Link href={`/pojazdy/${vehicle.id}/rekomendacja` as Route} className={buttonClass("secondary")}>{t("addRecommendation")}</Link>

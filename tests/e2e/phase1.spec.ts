@@ -74,6 +74,9 @@ test("Scenario 2: visit rules R1–R7 from check-in to handover", async ({ page,
   await page.goto(visitUrl);
   await moveTo(page, "Naprawa w toku");
   await expect(page.getByText(/^R3:/)).toBeVisible();
+  // The diagnosis card offers the camera first; the written reason is the fallback.
+  await expect(page.getByRole("button", { name: "Nagraj wideo z diagnozy" })).toBeVisible();
+  await page.getByText("Nie da się nagrać wideo? Wpisz powód").click();
   await page.getByLabel("Powód braku wideo").fill("Zużycie widać na zdjęciach.");
   await page.getByRole("button", { name: "Zapisz powód" }).click();
   await moveTo(page, "Naprawa w toku");
@@ -102,14 +105,19 @@ test("Scenario 2: visit rules R1–R7 from check-in to handover", async ({ page,
   await page.goto(`${visitUrl}?tab=kontrola`);
   await expect(page.getByText(/Masz wpisane prace przy tym aucie/)).toBeVisible();
 
-  // Kuba checks, then hands the car over (R6).
+  // Kuba finishes the work through the quality check, then hands the car over (R6).
   const boss = await newPhone(browser);
   await staffSignIn(boss.page, "kuba@e2e.test", kuba.id);
-  await boss.page.goto(`${visitUrl}?tab=kontrola`);
+  await boss.page.goto(visitUrl);
+  await boss.page.getByRole("link", { name: "→ Prace zakończone" }).click();
+  await expect(boss.page).toHaveURL(/tab=kontrola#kontrola-jakosci$/);
   const qc = boss.page.locator("form").filter({ has: boss.page.getByRole("button", { name: "Zatwierdź kontrolę" }) });
   for (const box of await qc.getByRole("checkbox").all()) await box.check();
   await boss.page.getByRole("button", { name: "Zatwierdź kontrolę" }).click();
-  await expect(boss.page.locator("main header")).toContainText("Gotowe do odbioru");
+  await expect(boss.page.locator("main header")).toContainText("Prace zakończone");
+  await boss.page.goto(visitUrl);
+  await boss.page.getByRole("link", { name: "→ Auto oddane klientowi" }).click();
+  await expect(boss.page).toHaveURL(/tab=kontrola#wydanie$/);
   await boss.page.getByLabel("Podsumowanie dla klienta").fill("Nowe klocki i tarcze z przodu.");
   await boss.page.getByRole("button", { name: "Wydaj auto i zamknij wizytę" }).click();
   await expect(boss.page.getByText(/^R6:/)).toBeVisible();
@@ -117,7 +125,13 @@ test("Scenario 2: visit rules R1–R7 from check-in to handover", async ({ page,
   await boss.page.getByText("Wymienione części pokazane klientowi (R6)").click();
   await boss.page.getByRole("button", { name: "Wydaj auto i zamknij wizytę" }).click();
   await expect(boss.page.getByText(/^Wydano /)).toBeVisible();
-  await expect(boss.page.locator("main header")).toContainText("Wydane");
+  await expect(boss.page.locator("main header")).toContainText("Auto oddane klientowi");
+
+  // The same car can come back: check it in again from the closed visit.
+  await boss.page.goto(visitUrl);
+  await boss.page.getByRole("link", { name: "Przyjmij auto ponownie" }).click();
+  await expect(boss.page).toHaveURL(/\/nowa-wizyta$/);
+  await expect(boss.page.getByRole("heading", { name: "Przyjęcie auta" })).toBeVisible();
   await boss.ctx.close();
 });
 

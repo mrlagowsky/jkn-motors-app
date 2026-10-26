@@ -3,7 +3,7 @@ import Link from "next/link";
 import { getTranslations } from "next-intl/server";
 import { ChevronRightIcon } from "@/components/ui/icons";
 import { EmptyState, Page, ScreenHeader } from "@/components/ui/layout";
-import { StatusChip } from "@/components/ui/status";
+import { StatusChip, staffStatusLabel } from "@/components/ui/status";
 import { requireStaff } from "@/server/auth/next";
 import { workshopBoard } from "@/server/visits/queries";
 
@@ -44,7 +44,7 @@ export default async function WorkshopPage({ searchParams }: PageProps<"/warszta
       ) : (
         <div className="space-y-6">
           {groups.map((g) => (
-            <section key={g.status} aria-label={ts(g.status as "ready")}>
+            <section key={g.status} aria-label={staffStatusLabel(ts, g.status)}>
               <h2 className="mb-2 flex items-center gap-2">
                 <StatusChip status={g.status} />
                 <span className="text-muted">{g.rows.length}</span>

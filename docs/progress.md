@@ -88,6 +88,12 @@ See `docs/assumptions.md` A-15 … A-28 — notably A-15 (strict R2), A-18 (FFmp
 ### Assumptions made this phase
 See `docs/assumptions.md` A-29 … A-52.
 
+### Owner feedback (26.10.2026)
+- Statuses: the team now sees "Prace zakończone" and "Auto oddane klientowi" (customers keep "Gotowe do odbioru" / "Wydane"); the status card leads to the quality check, the handover and, for a closed visit, "Przyjmij auto ponownie"; the car page says "Przyjmij auto" (or "Wydaj auto" when the work is finished) (A-53).
+- R3: record the diagnosis video straight from the visit overview (camera or a recorded file, through the offline queue) (A-54).
+- Layout: more space between sections, chips no longer take the eyebrow's spacing, done steps collapse, home tiles and recent records reworked.
+- Motion: entrances, speed lines, underlines, button feedback, counting numbers, all off with reduced motion (A-55).
+
 ### Missing / next
 - The exit gate itself needs real providers (Q4, Q5) and a deployment (Q6).
 - Owner review: drafted reminder, event and question texts (Q33, Q34), campaign SMS without Polish letters by default (Q35), call-list behaviour for customers without consent (Q36).

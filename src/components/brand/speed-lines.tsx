@@ -4,8 +4,9 @@
  */
 export function SpeedLines({ className = "", animated = false }: { className?: string; animated?: boolean }) {
   const anim = animated ? "animate-[jkn-speed_0.9s_ease-out_infinite]" : "";
+  // Static lines slide in once (eyebrows); the loader keeps moving.
   return (
-    <span aria-hidden="true" className={`inline-flex flex-col items-end gap-[3px] ${className}`}>
+    <span aria-hidden="true" className={`inline-flex flex-col items-end gap-[3px] ${animated ? "" : "jkn-lines"} ${className}`}>
       <span className={`block h-[3px] w-[26px] bg-red ${anim}`} />
       <span className={`block h-[3px] w-[18px] bg-red ${anim} [animation-delay:90ms]`} />
       <span className={`block h-[3px] w-[10px] bg-red ${anim} [animation-delay:180ms]`} />

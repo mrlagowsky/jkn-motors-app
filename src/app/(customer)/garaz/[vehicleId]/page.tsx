@@ -7,6 +7,7 @@ import { Eyebrow } from "@/components/brand/speed-lines";
 import { Gallery } from "@/components/media/gallery";
 import { ActionForm } from "@/components/ui/action-form";
 import { buttonClass } from "@/components/ui/button-styles";
+import { CountUp } from "@/components/ui/count-up";
 import { Field } from "@/components/ui/field";
 import { ChevronRightIcon } from "@/components/ui/icons";
 import { Card, EmptyState, Page } from "@/components/ui/layout";
@@ -47,14 +48,14 @@ export default async function CarPage({ params, searchParams }: PageProps<"/gara
 
   return (
     <Page>
-      <div className="-mx-4 mb-5 overflow-hidden sm:mx-0 sm:rounded-card">
+      <div className="jkn-rise -mx-4 mb-6 overflow-hidden sm:mx-0 sm:rounded-card">
         {coverUrl ? (
           <img src={coverUrl} alt={`${vehicle.make} ${vehicle.model}`} className="aspect-video w-full object-cover" />
         ) : (
           <div aria-hidden="true" className="aspect-[16/6] w-full bg-gradient-to-br from-bg3 to-bg" />
         )}
       </div>
-      <header className="mb-6 space-y-2">
+      <header className="mb-8 space-y-2">
         <p className="eyebrow">{[vehicle.modelYear, vehicle.colour, vehicle.plate].filter(Boolean).join(" · ")}</p>
         <h1 className="display text-[clamp(2rem,9vw,3rem)]">{vehicle.nickname || `${vehicle.make} ${vehicle.model}`}</h1>
         {vehicle.nickname && <p className="text-muted">{vehicle.make} {vehicle.model}</p>}
@@ -67,7 +68,7 @@ export default async function CarPage({ params, searchParams }: PageProps<"/gara
 
       <div className="space-y-6">
         <Card>
-          <Eyebrow className="mb-2">{t("now")}</Eyebrow>
+          <Eyebrow className="mb-3">{t("now")}</Eyebrow>
           {activeVisit ? (
             <Link href={`/garaz/${vehicle.id}/wizyty/${activeVisit.id}` as Route} className="flex min-h-touch items-center justify-between gap-3 rounded-media border border-red/60 bg-red/10 px-4 py-3">
               <span>
@@ -82,8 +83,16 @@ export default async function CarPage({ params, searchParams }: PageProps<"/gara
         </Card>
 
         <Card>
-          <Eyebrow className="mb-2">{t("mileage")}</Eyebrow>
-          <p className="display mb-3 text-3xl">{mileage ? formatKm(mileage.valueKm) : "—"}</p>
+          <Eyebrow className="mb-3">{t("mileage")}</Eyebrow>
+          <p className="display mb-4 text-3xl">
+            {mileage ? (
+              <>
+                <CountUp value={mileage.valueKm} /> {tl("km")}
+              </>
+            ) : (
+              "—"
+            )}
+          </p>
           <ActionForm action={updateMileageAction} submitLabel={t("updateMileage")}>
             <input type="hidden" name="vehicleId" value={vehicle.id} />
             <Field id="mileage" name="mileage" inputMode="numeric" label={`${t("mileage")} (${tl("km")})`} />

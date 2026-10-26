@@ -146,6 +146,112 @@
   }
 }
 
+/*
+ * Motion (spec §13, brand tokens): fast entrances with expo-out, never in the
+ * way of work. Screens rise in (title, tabs, then cards one after another),
+ * speed lines slide in, active underlines draw, numbers count up (CountUp).
+ * All of it is switched off by prefers-reduced-motion below.
+ */
+@keyframes jkn-rise {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes jkn-draw {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes jkn-line-in {
+  from {
+    opacity: 0;
+    transform: translateX(16px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes jkn-pop {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* The screen's own header and tabs. */
+.jkn-enter > :is(header, nav) {
+  animation: jkn-rise 0.45s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.jkn-enter > nav {
+  animation-delay: 40ms;
+}
+
+/* Cards and list rows rise in one after another. */
+.jkn-rise {
+  animation: jkn-rise 0.5s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation-delay: 60ms;
+}
+.jkn-rise:nth-child(2) {
+  animation-delay: 100ms;
+}
+.jkn-rise:nth-child(3) {
+  animation-delay: 140ms;
+}
+.jkn-rise:nth-child(4) {
+  animation-delay: 180ms;
+}
+.jkn-rise:nth-child(5) {
+  animation-delay: 220ms;
+}
+.jkn-rise:nth-child(6) {
+  animation-delay: 260ms;
+}
+.jkn-rise:nth-child(n + 7) {
+  animation-delay: 300ms;
+}
+
+/* Speed lines slide in from the right, longest first. */
+.jkn-lines > span {
+  animation: jkn-line-in 0.5s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.jkn-lines > span:nth-child(2) {
+  animation-delay: 60ms;
+}
+.jkn-lines > span:nth-child(3) {
+  animation-delay: 120ms;
+}
+
+/* Active tab and navigation underlines draw in. */
+.jkn-underline {
+  transform-origin: left;
+  animation: jkn-draw 0.35s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.jkn-underline-center {
+  transform-origin: center;
+  animation: jkn-draw 0.35s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* Menus, notices and results appear with a small pop. */
+.jkn-pop {
+  animation: jkn-pop 0.28s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
 /* Red-and-black curtain, played once between sign-in and the first screen. */
 @keyframes jkn-curtain {
   0% {
@@ -161,6 +267,7 @@
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
+    animation-delay: 0s !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;

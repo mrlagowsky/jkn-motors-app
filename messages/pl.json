@@ -45,7 +45,7 @@
       "add": "Dodaj",
       "addMenu": "Dodaj nowy",
       "newCustomer": "Nowy klient",
-      "newVisit": "Nowa wizyta",
+      "newVisit": "Przyjmij auto",
       "quickPhoto": "Szybkie zdjęcie",
       "availableLater": "w kolejnym etapie"
     }
@@ -341,7 +341,7 @@
       "comingSoon": "Wyszukiwarka klientów i aut pojawi się w kolejnym etapie.",
       "todayTitle": "Dzisiaj",
       "inWorkshop": "W warsztacie",
-      "ready": "Gotowe do odbioru",
+      "ready": "Prace zakończone",
       "requests": "Prośby czekają",
       "failedMessages": "Nieudane wysyłki"
     },
@@ -699,6 +699,8 @@
     "noResults": "Nic nie znaleziono.",
     "recentTitle": "Ostatnio otwierane",
     "recentEmpty": "Tu pojawią się ostatnio otwierane karty klientów i aut.",
+    "typeCustomer": "Klient",
+    "typeVehicle": "Auto",
     "openCustomer": "Otwórz kartę: {name}"
   },
   "newCustomer": {
@@ -1092,7 +1094,8 @@
     "sendSms": "Wyślij SMS",
     "activeVisit": "W warsztacie: {number} · {status}",
     "openVisit": "Otwórz wizytę",
-    "newVisit": "Nowa wizyta",
+    "newVisit": "Przyjmij auto",
+    "handOver": "Wydaj auto",
     "addUpdate": "Dodaj aktualność",
     "addReminder": "Dodaj przypomnienie",
     "addRecommendation": "Dodaj rekomendację",
@@ -1121,7 +1124,7 @@
     "addBackfill": "Dodaj wpis historyczny"
   },
   "checkIn": {
-    "title": "Nowa wizyta",
+    "title": "Przyjęcie auta",
     "mileage": "Przebieg przy przyjęciu",
     "customerRequest": "Prośba klienta (jego słowami)",
     "customerRequestHint": "Możesz dyktować z klawiatury telefonu.",
@@ -1149,6 +1152,8 @@
     "saveDetails": "Zapisz",
     "editReason": "Powód zmiany (wizyta zamknięta)",
     "intakeTitle": "Zabezpieczenie auta (R7)",
+    "intakeDone": "Auto zabezpieczone: {items}.",
+    "change": "Zmień",
     "saveIntake": "Zapisz zabezpieczenie",
     "scopeTitle": "Zgoda na zakres prac (R1)",
     "scopeNone": "Brak zgody — naprawa nie może ruszyć.",
@@ -1158,11 +1163,21 @@
     "approvalNote": "Notatka (np. uzgodniony zakres)",
     "saveScope": "Zapisz zgodę",
     "diagnosisTitle": "Raport z diagnozy (R3)",
+    "diagnosisLead": "Nagraj krótkie wideo z diagnozy — klient zobaczy je przy wycenie. Bez wideo naprawa nie ruszy, chyba że wpiszesz powód.",
     "diagnosisVideoOk": "Raport wideo dodany.",
+    "diagnosisRecord": "Nagraj wideo z diagnozy",
+    "diagnosisPick": "Wybierz nagrane wideo",
+    "diagnosisCaption": "Raport z diagnozy",
+    "diagnosisQueued": "Wideo w kolejce — wyśle się samo, także po powrocie zasięgu.",
+    "diagnosisNoVideoToggle": "Nie da się nagrać wideo? Wpisz powód",
     "diagnosisNoVideo": "Powód braku wideo",
+    "diagnosisReasonSaved": "Bez wideo — powód: {reason}",
     "saveReason": "Zapisz powód",
     "statusTitle": "Status",
     "moveTo": "→ {status}",
+    "finishHint": "Kontrolę jakości robi osoba, która nie wykonywała prac (R4). Po jej zatwierdzeniu prace są zakończone.",
+    "handoverHint": "Przebieg, pokazane części (R6) i podsumowanie dla klienta.",
+    "checkInAgain": "Przyjmij auto ponownie",
     "comment": "Komentarz (opcjonalnie)",
     "partsWaiting": "Na jakie części czekamy?",
     "partsEta": "Przewidywana dostawa",
@@ -1226,7 +1241,7 @@
     "handover": "Wydaj auto i zamknij wizytę",
     "handedOver": "Wydano {date}.",
     "checkedInAt": "Przyjęto {date}.",
-    "handoverNotYet": "Wydanie jest możliwe, gdy wizyta ma status „Gotowe do odbioru”.",
+    "handoverNotYet": "Wydanie jest możliwe, gdy prace są zakończone (po kontroli jakości).",
     "openVehicle": "Karta auta",
     "openCustomer": "Karta klienta"
   },
@@ -1526,7 +1541,11 @@
     "ready": "Gotowe do odbioru",
     "delivered": "Wydane",
     "on_hold": "Wstrzymane",
-    "cancelled": "Anulowane"
+    "cancelled": "Anulowane",
+    "staff": {
+      "ready": "Prace zakończone",
+      "delivered": "Auto oddane klientowi"
+    }
   },
   "errors": {
     "forbidden": "Nie masz uprawnień do tej operacji.",
@@ -1547,7 +1566,7 @@
     "reason_required": "Podaj powód.",
     "rule_r1_scope_approval": "R1: zanim ruszy naprawa, zapisz zgodę klienta na zakres prac (sposób i czas).",
     "rule_r2_extra_approval": "R2: zakres jest już zatwierdzony — ta pozycja wymaga osobnej zgody klienta (sposób i czas).",
-    "rule_r3_diagnosis_video": "R3: diagnozę zamyka raport wideo albo pisemny powód jego braku.",
+    "rule_r3_diagnosis_video": "R3: przed naprawą dodaj wideo z diagnozy (sekcja „Raport z diagnozy” poniżej) albo wpisz powód jego braku.",
     "rule_r4_quality_check": "R4: wymagana kontrola jakości.",
     "rule_r4_same_person": "R4: kontrolę robi inna osoba niż ta, która wykonywała prace.",
     "rule_r5_torque": "R5: potwierdź dokręcenie kluczem dynamometrycznym.",
