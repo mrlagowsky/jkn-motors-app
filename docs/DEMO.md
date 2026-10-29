@@ -139,6 +139,7 @@ npm run demo:code -- 600000101
 
 ## 7. A 15-minute tour
 
+0. **Staff Kuba** → **W warsztacie**: what's being worked on (*W pracy*), what's waiting on the premises and why (*Czekają na placu*), and every planned arrival with the job (*Zaplanowane przyjazdy*). Switch **↑ Najwcześniej / ↓ Najpóźniej** to order everything by the date of arrival.
 1. **Customer Marcin** → his Porsche → "Wycena czeka na Twoją decyzję" → read it → **Akceptuję**.
 2. **Staff Kuba** → Szukaj → Porsche → the visit is now "Naprawa w toku"; the approval card says it was accepted in the app (rule R1). Tab **Aktualności** → write an update, add a photo → Marcin sees it on his visit and in Wiadomości.
 3. **Customer Ola** → her Mustang → "Wycena dodatkowa" → accept or reject (a rejection lands with the team in Do kontaktu → Prośby). Until she decides, the car can't go to the quality check.

@@ -18,7 +18,19 @@ import { recordAudit } from "../audit/log";
 import { assertAdmin, assertStaff, auditContext, type Actor } from "../authz/actor";
 import { now } from "../clock";
 import { db, type DbOrTx, type Tx } from "../db/client";
-import { appointments, bayClosures, bays, recommendations, reminders, users, vehicles } from "../db/schema";
+import {
+  appointments,
+  bayClosures,
+  bays,
+  customerProfiles,
+  customerRequests,
+  recommendations,
+  reminders,
+  serviceCategories,
+  users,
+  vehicles,
+  visits,
+} from "../db/schema";
 import { DomainError, validationError, type FieldIssue } from "../errors";
 import { notifyCustomer } from "../notify/service";
 import { scheduleReminderRun } from "../reminders/schedule";
@@ -658,6 +670,145 @@ export async function nextAppointmentForVehicle(vehicleId: string) {
     .orderBy(asc(appointments.day), asc(appointments.part))
     .limit(1);
   return row ?? null;
+}
+
+export type PlannedArrival = {
+  kind: "booking" | "request";
+  id: string;
+  /** When the car is due: the drop-off time of a booking, the confirmed time of a request. */
+  at: Date;
+  day: string;
+  part: DayPart | null;
+  endDay: string | null;
+  vehicleId: string;
+  make: string;
+  model: string;
+  plate: string | null;
+  customerId: string;
+  customerFirst: string;
+  customerLast: string;
+  vip: boolean;
+  what: string;
+  category: string | null;
+  bayName: string | null;
+  /** The day passed and the car never came: check it in or mark a no-show. */
+  missed: boolean;
+};
+
+/**
+ * Cars expected at the workshop (US-S01): every booking still to arrive
+ * (including ones whose day passed without the car) and, when booking is
+ * off, the dates staff confirmed on requests — unless the car is already in.
+ */
+export async function plannedArrivals(actor: Actor): Promise<PlannedArrival[]> {
+  assertStaff(actor);
+  const c = await bookingConfig();
+  const today = warsawDay(now());
+  const [booked, confirmed, inside, categories] = await Promise.all([
+    db
+      .select({
+        a: appointments,
+        make: vehicles.make,
+        model: vehicles.model,
+        plate: vehicles.plate,
+        customerFirst: users.firstName,
+        customerLast: users.lastName,
+        vip: customerProfiles.vip,
+        bayName: bays.name,
+      })
+      .from(appointments)
+      .innerJoin(vehicles, eq(vehicles.id, appointments.vehicleId))
+      .innerJoin(users, eq(users.id, appointments.customerId))
+      .leftJoin(customerProfiles, eq(customerProfiles.userId, users.id))
+      .leftJoin(bays, eq(bays.id, appointments.bayId))
+      .where(eq(appointments.status, "scheduled")),
+    db
+      .select({
+        r: customerRequests,
+        make: vehicles.make,
+        model: vehicles.model,
+        plate: vehicles.plate,
+        customerFirst: users.firstName,
+        customerLast: users.lastName,
+        vip: customerProfiles.vip,
+      })
+      .from(customerRequests)
+      .innerJoin(vehicles, eq(vehicles.id, customerRequests.vehicleId))
+      .innerJoin(users, eq(users.id, customerRequests.customerId))
+      .leftJoin(customerProfiles, eq(customerProfiles.userId, users.id))
+      .where(
+        and(
+          eq(customerRequests.type, "appointment"),
+          eq(customerRequests.outcome, "booked"),
+          gte(customerRequests.appointmentAt, warsawTime(today, "00:00")),
+          // A date that also took a bay is listed once, as the booking.
+          sql`not exists (select 1 from ${appointments} where ${appointments.requestId} = ${customerRequests.id})`,
+        ),
+      ),
+    // Cars already in: a request's car checked in after the date was confirmed has arrived.
+    db
+      .select({ vehicleId: visits.vehicleId, checkedInAt: visits.checkedInAt })
+      .from(visits)
+      .where(and(ne(visits.status, "cancelled"), eq(visits.isBackfill, false), gte(visits.checkedInAt, warsawTime(addDaysToDay(today, -60), "00:00")))),
+    db.select({ id: serviceCategories.id, name: serviceCategories.name }).from(serviceCategories),
+  ]);
+  const categoryName = (id: string | null) => (id ? (categories.find((x) => x.id === id)?.name ?? id) : null);
+  const out: PlannedArrival[] = booked.map(({ a, ...r }) => ({
+    kind: "booking",
+    id: a.id,
+    at: startOf(c, a),
+    day: a.day,
+    part: a.part,
+    endDay: a.endDay !== a.day ? a.endDay : null,
+    vehicleId: a.vehicleId,
+    make: r.make,
+    model: r.model,
+    plate: r.plate,
+    customerId: a.customerId,
+    customerFirst: r.customerFirst,
+    customerLast: r.customerLast,
+    vip: !!r.vip,
+    what: a.what,
+    category: categoryName(a.categoryId),
+    bayName: r.bayName,
+    missed: a.day < today,
+  }));
+  for (const { r, ...v } of confirmed) {
+    if (!r.vehicleId || !r.appointmentAt) continue;
+    const arrived = inside.some((x) => x.vehicleId === r.vehicleId && r.closedAt && x.checkedInAt >= r.closedAt);
+    if (arrived) continue;
+    out.push({
+      kind: "request",
+      id: r.id,
+      at: r.appointmentAt,
+      day: warsawDay(r.appointmentAt),
+      part: null,
+      endDay: null,
+      vehicleId: r.vehicleId,
+      make: v.make,
+      model: v.model,
+      plate: v.plate,
+      customerId: r.customerId,
+      customerFirst: v.customerFirst,
+      customerLast: v.customerLast,
+      vip: !!v.vip,
+      what: r.payload.what ?? "",
+      category: null,
+      bayName: null,
+      missed: false,
+    });
+  }
+  return out;
+}
+
+/** Appointment requests still waiting for a date (a hint under the planned arrivals). */
+export async function requestsWithoutDate(actor: Actor) {
+  assertStaff(actor);
+  const [{ n }] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(customerRequests)
+    .where(and(eq(customerRequests.type, "appointment"), ne(customerRequests.status, "closed")));
+  return n;
 }
 
 /** Appointments made from these requests (so Terminy lists each date once). */

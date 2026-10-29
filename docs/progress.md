@@ -115,8 +115,11 @@ The owner chose the first Release 2 items: **online quote approval** (package US
 - Quoted work showed as done ("Wymieniono", a performer) to the customer (A-59); US cars showed kilometres to their owners (A-66).
 - Counting numbers could stay at 0 in a backgrounded tab; history created by the demo seed no longer floods the inbox; the bay type label repeated the bay's name.
 
+### Owner request (29.10.2026)
+- **W warsztacie** now answers "what is here and what is coming": cars being worked on, cars waiting on the premises with the reason, and all planned arrivals with the job, bay and time — sorted by arrival date, earliest or latest first, with missed arrivals flagged (A-67). Covered by an end-to-end scenario and integration tests.
+
 ### Assumptions made this phase
-See `docs/assumptions.md` A-56 … A-66.
+See `docs/assumptions.md` A-56 … A-67.
 
 ### Missing / next
 - Owner: booking weekdays and drop-off times (Q38) — online booking is off until set; job lengths and rules (Q39, Q40); walk-ins and capacity (Q41); quote validity and texts (Q42, Q43).

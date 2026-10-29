@@ -9,6 +9,7 @@ import {
   customerAppointments,
   dayBoard,
   markNoShow,
+  plannedArrivals,
   rescheduleAppointment,
   saveBay,
 } from "@/server/booking/service";
@@ -172,6 +173,39 @@ describe("online booking (phase 3, US-C03, US-S01)", () => {
     setClock(() => warsawTime("2027-02-05", "08:05"));
     const visit = await checkIn(S, people[0].vehicle.id, { mileage: { value: 50000, unit: "km" }, appointmentId: b.id });
     expect((await db.select().from(appointments).where(eq(appointments.id, b.id)))[0]).toMatchObject({ status: "checked_in", visitId: visit.id });
+  });
+
+  it("planned arrivals: dates confirmed on requests while booking is off, until the car comes in", async () => {
+    const { S, people } = await world({ open: false });
+    const req = await createAppointmentRequest(people[0].C, { vehicleId: people[0].vehicle.id, what: "Wymiana opon", slots: [{ date: "2027-02-03", part: "morning" }] });
+    await confirmAppointment(S, req.id, { day: "2027-02-03", time: "09:30" });
+    let list = await plannedArrivals(S);
+    expect(list).toHaveLength(1);
+    expect(list[0]).toMatchObject({ kind: "request", id: req.id, day: "2027-02-03", what: "Wymiana opon", part: null, missed: false });
+    expect(list[0].at).toEqual(warsawTime("2027-02-03", "09:30"));
+    // The car arrives: no longer expected.
+    setClock(() => warsawTime("2027-02-03", "09:40"));
+    await checkIn(S, people[0].vehicle.id, { mileage: { value: 40000, unit: "km" } });
+    list = await plannedArrivals(S);
+    expect(list).toHaveLength(0);
+  });
+
+  it("planned arrivals: bookings with the job and bay; a passed day without the car is flagged", async () => {
+    const { S, people } = await world();
+    await book(people[0]);
+    const later = await bookAppointment(people[1].C, { vehicleId: people[1].vehicle.id, categoryId: "renowacje", what: "Progi", slot: { day: "2027-02-08", part: "afternoon" } });
+    let list = await plannedArrivals(S);
+    expect(list.map((p) => [p.kind, p.day, p.part, p.what, p.category, p.bayName])).toEqual(
+      expect.arrayContaining([
+        ["booking", "2027-02-04", "morning", "Serwis olejowy", "mechanika", "Stanowisko 1"],
+        ["booking", "2027-02-08", "afternoon", "Progi", "renowacje", "Blacharnia"],
+      ]),
+    );
+    expect(list.find((p) => p.id === later.id)?.at).toEqual(warsawTime("2027-02-08", "13:00"));
+    setClock(() => warsawTime("2027-02-05", "09:00"));
+    list = await plannedArrivals(S);
+    expect(list.find((p) => p.day === "2027-02-04")?.missed).toBe(true);
+    expect(list.find((p) => p.id === later.id)?.missed).toBe(false);
   });
 
   it("with booking on, a request confirmed by staff also takes a lift", async () => {

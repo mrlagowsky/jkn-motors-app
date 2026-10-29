@@ -95,6 +95,7 @@ export async function workshopBoard(actor: Actor, opts: { mine?: boolean } = {})
       status: visits.status,
       eta: visits.eta,
       checkedInAt: visits.checkedInAt,
+      customerRequest: visits.customerRequest,
       assignedEmployeeIds: visits.assignedEmployeeIds,
       vehicleId: vehicles.id,
       make: vehicles.make,

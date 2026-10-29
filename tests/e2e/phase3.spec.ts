@@ -96,6 +96,65 @@ test("Quotes: sent from the visit, accepted in the app (R1 recorded, repair star
   await expect(page.getByRole("link", { name: "Otwórz wycenę" })).toHaveAttribute("href", `/wizyty/${visit.id}?tab=pozycje#wycena`);
 });
 
+test("W warsztacie: cars at work, cars waiting on the yard and planned arrivals, ordered by arrival date either way", async ({ page }) => {
+  const h = await helpers();
+  const { db } = await import("@/server/db/client");
+  const { settings } = await import("@/server/db/schema/catalog");
+  await db.insert(settings).values({ key: "booking", value: { days: [1, 2, 3, 4, 5], morningAt: "08:00", afternoonAt: "13:00" } });
+  const { addDaysToDay, isPublicHoliday, warsawDay, warsawTime, weekdayOf } = await import("@/lib/calendar");
+  const { setClock } = await import("@/server/clock");
+  const { createVehicle } = await import("@/server/vehicles/service");
+  const { changeStatus, checkIn } = await import("@/server/visits/service");
+  const { bookAppointment } = await import("@/server/booking/service");
+  const kuba = await h.createStaff({ email: "kuba@e2e.test", role: "admin", firstName: "Kuba" });
+  const K = h.actorFor(kuba);
+  const car = async (i: number, model: string) => {
+    const c = await h.createCustomerRow({ phone: `+4860010050${i}`, firstName: `Klient${i}` });
+    return (await createVehicle(K, c.id, { make: "Porsche", model, origin: "eu" })).vehicle;
+  };
+  const today = warsawDay(new Date());
+  const arriveDaysAgo = async (n: number, vehicleId: string) => {
+    setClock(() => warsawTime(addDaysToDay(today, -n), "09:00"));
+    try {
+      return await checkIn(K, vehicleId, { mileage: { value: 10000, unit: "km" }, intakeChecked: INTAKE });
+    } finally {
+      setClock(null);
+    }
+  };
+  // At work: in diagnosis. On the yard: two cars waiting to start, 3 days and 1 day in.
+  const working = await arriveDaysAgo(2, (await car(1, "911 Turbo")).id);
+  await changeStatus(K, working.id, "diagnosing");
+  await arriveDaysAgo(3, (await car(2, "Cayman")).id);
+  await arriveDaysAgo(1, (await car(3, "Boxster")).id);
+  // Two arrivals booked by staff on open days a week apart.
+  const openFrom = (d: string) => {
+    while (![1, 2, 3, 4, 5].includes(weekdayOf(d)) || isPublicHoliday(d)) d = addDaysToDay(d, 1);
+    return d;
+  };
+  const soon = openFrom(addDaysToDay(today, 3));
+  const later = openFrom(addDaysToDay(soon, 7));
+  await bookAppointment(K, { vehicleId: (await car(4, "Macan")).id, categoryId: "mechanika", what: "Wymiana oleju", slot: { day: soon, part: "morning" }, bay: "auto" });
+  await bookAppointment(K, { vehicleId: (await car(5, "Panamera")).id, categoryId: "mechanika", what: "Hamulce", slot: { day: later, part: "afternoon" }, bay: "auto" });
+
+  await staffSignIn(page, "kuba@e2e.test", kuba.id);
+  await page.goto("/warsztat");
+  const MODELS = ["911 Turbo", "Cayman", "Boxster", "Macan", "Panamera"];
+  const models = async (section: string) =>
+    (await page.locator(`#${section} li`).allTextContents()).map((text) => MODELS.find((m) => text.includes(m)));
+  await expect(page.locator("#w-pracy li")).toHaveCount(1);
+  expect(await models("w-pracy")).toEqual(["911 Turbo"]);
+  // Earliest arrival first: the car in for 3 days, then the one from yesterday; the nearer booking first.
+  expect(await models("na-placu")).toEqual(["Cayman", "Boxster"]);
+  await expect(page.locator("#na-placu")).toContainText("Czeka na rozpoczęcie");
+  expect(await models("przyjazdy")).toEqual(["Macan", "Panamera"]);
+  await expect(page.locator("#przyjazdy")).toContainText("Wymiana oleju");
+
+  await page.getByRole("link", { name: "↓ Najpóźniej" }).click();
+  await expect(page).toHaveURL(/kolejnosc=najpozniej/);
+  expect(await models("na-placu")).toEqual(["Boxster", "Cayman"]);
+  expect(await models("przyjazdy")).toEqual(["Panamera", "Macan"]);
+});
+
 test("Booking: the customer picks a free drop-off and moves it; staff find it in the Terminarz and check the car in from it", async ({ page, browser }) => {
   const h = await helpers();
   const { db } = await import("@/server/db/client");
