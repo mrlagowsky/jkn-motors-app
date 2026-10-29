@@ -121,9 +121,12 @@ test("W warsztacie: cars at work, cars waiting on the yard and planned arrivals,
       setClock(null);
     }
   };
-  // At work: in diagnosis. On the yard: two cars waiting to start, 3 days and 1 day in.
+  // At work: one in diagnosis (2 days in) and one on hold (4 days in). On the yard: two cars waiting to start, 3 days and 1 day in.
   const working = await arriveDaysAgo(2, (await car(1, "911 Turbo")).id);
   await changeStatus(K, working.id, "diagnosing");
+  const held = await arriveDaysAgo(4, (await car(6, "Taycan")).id);
+  await changeStatus(K, held.id, "diagnosing");
+  await changeStatus(K, held.id, "on_hold", { comment: "Klient się zastanawia" });
   await arriveDaysAgo(3, (await car(2, "Cayman")).id);
   await arriveDaysAgo(1, (await car(3, "Boxster")).id);
   // Two arrivals booked by staff on open days a week apart.
@@ -138,11 +141,12 @@ test("W warsztacie: cars at work, cars waiting on the yard and planned arrivals,
 
   await staffSignIn(page, "kuba@e2e.test", kuba.id);
   await page.goto("/warsztat");
-  const MODELS = ["911 Turbo", "Cayman", "Boxster", "Macan", "Panamera"];
+  const MODELS = ["911 Turbo", "Taycan", "Cayman", "Boxster", "Macan", "Panamera"];
   const models = async (section: string) =>
     (await page.locator(`#${section} li`).allTextContents()).map((text) => MODELS.find((m) => text.includes(m)));
-  await expect(page.locator("#w-pracy li")).toHaveCount(1);
-  expect(await models("w-pracy")).toEqual(["911 Turbo"]);
+  await expect(page.locator("#w-pracy li")).toHaveCount(2);
+  expect(await models("w-pracy")).toEqual(["Taycan", "911 Turbo"]);
+  await expect(page.locator("#w-pracy")).toContainText("Wstrzymane");
   // Earliest arrival first: the car in for 3 days, then the one from yesterday; the nearer booking first.
   expect(await models("na-placu")).toEqual(["Cayman", "Boxster"]);
   await expect(page.locator("#na-placu")).toContainText("Czeka na rozpoczęcie");
@@ -151,6 +155,7 @@ test("W warsztacie: cars at work, cars waiting on the yard and planned arrivals,
 
   await page.getByRole("link", { name: "↓ Najpóźniej" }).click();
   await expect(page).toHaveURL(/kolejnosc=najpozniej/);
+  expect(await models("w-pracy")).toEqual(["911 Turbo", "Taycan"]);
   expect(await models("na-placu")).toEqual(["Boxster", "Cayman"]);
   expect(await models("przyjazdy")).toEqual(["Panamera", "Macan"]);
 });

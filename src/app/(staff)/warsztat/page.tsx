@@ -19,10 +19,10 @@ export async function generateMetadata(): Promise<Metadata> {
   return { title: t("title") };
 }
 
-/** Someone is working on the car right now. */
-const WORKING = ["diagnosing", "in_progress", "quality_check"];
+/** The job is under way (a car on hold stays with the job, owner's call 29.10). */
+const WORKING = ["diagnosing", "in_progress", "on_hold", "quality_check"];
 /** The car is here, but nothing happens until something else does. */
-const WAITING = ["checked_in", "quote_pending", "waiting_parts", "on_hold", "ready"];
+const WAITING = ["checked_in", "quote_pending", "waiting_parts", "ready"];
 
 type Row = Awaited<ReturnType<typeof workshopBoard>>[number];
 

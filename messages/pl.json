@@ -1518,7 +1518,7 @@
     "eta": "odbiór {date}",
     "summary": "Na miejscu: {onSite, plural, one {# auto} few {# auta} other {# aut}} · zaplanowane przyjazdy: {planned}. Kolejność wg daty przyjazdu.",
     "sectionWorking": "W pracy",
-    "sectionWorkingHint": "Ktoś teraz przy nich pracuje: diagnoza, naprawa, kontrola jakości.",
+    "sectionWorkingHint": "Prace w toku: diagnoza, naprawa, kontrola jakości — także wstrzymane.",
     "sectionWaiting": "Czekają na placu",
     "sectionWaitingHint": "Są u nas, ale nic się przy nich teraz nie dzieje — i na co czekają.",
     "sectionPlanned": "Zaplanowane przyjazdy",
@@ -1542,7 +1542,6 @@
       "checked_in": "Czeka na rozpoczęcie",
       "quote_pending": "Czeka na decyzję klienta (wycena)",
       "waiting_parts": "Czeka na części",
-      "on_hold": "Wstrzymane",
       "ready": "Gotowe — czeka na odbiór"
     },
     "today": "Dziś",
