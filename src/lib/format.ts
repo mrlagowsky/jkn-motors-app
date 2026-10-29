@@ -28,6 +28,19 @@ export const formatDate = (d: Date | null | undefined) => (d ? dateFmt.format(d)
 export const formatDateTime = (d: Date | null | undefined) => (d ? dateTimeFmt.format(d) : "");
 export const formatTime = (d: Date | null | undefined) => (d ? timeFmt.format(d) : "");
 
+const weekdayFmt = new Intl.DateTimeFormat("pl-PL", { timeZone: "UTC", weekday: "short" });
+const longDayFmt = new Intl.DateTimeFormat("pl-PL", { timeZone: "UTC", weekday: "long", day: "numeric", month: "long" });
+
+/** A calendar day "2026-11-02" → "pon. 02.11". */
+export function formatDayShort(day: string): string {
+  return `${weekdayFmt.format(new Date(`${day}T12:00:00Z`))} ${day.slice(8, 10)}.${day.slice(5, 7)}`;
+}
+
+/** A calendar day "2026-11-02" → "poniedziałek, 2 listopada". */
+export function formatDayLong(day: string): string {
+  return longDayFmt.format(new Date(`${day}T12:00:00Z`));
+}
+
 /** Integer grosze → "1 234,56 zł". */
 export function formatMoney(grosze: number | null | undefined): string {
   if (grosze == null) return "";

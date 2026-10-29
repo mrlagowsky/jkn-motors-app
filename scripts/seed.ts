@@ -16,9 +16,11 @@ import { hashPassword } from "@/server/auth/password";
 import { newTotpSecret } from "@/server/auth/totp";
 import { DEFAULT_EMPLOYEE_CAPABILITIES, CAPABILITIES } from "@/server/authz/capabilities";
 import { closeDb, db } from "@/server/db/client";
-import { consents, customerProfiles, messageTemplates, serviceActions, serviceCategories, users } from "@/server/db/schema";
+import { consents, customerProfiles, messageTemplates, outboundMessages, serviceActions, serviceCategories, users, vehicles } from "@/server/db/schema";
 import { LEGACY_BODIES, placeholdersOf, TEMPLATE_DEFAULTS } from "@/server/messaging/template-defaults";
 import { CATALOG_SEED } from "@/server/seed/catalog";
+import { seedDemoWorkshop } from "@/server/seed/demo";
+import { stopProducer } from "@/server/jobs/boss";
 
 const DATA_DIR = join(process.cwd(), "docs", "spec", "data");
 const DEMO_DOMAIN = "demo.jkn.test";
@@ -121,6 +123,7 @@ async function seedDemo() {
     ["Marcin", "Demo", "+48600000101", `marcin@${DEMO_DOMAIN}`],
     ["Ola", "Demo", "+48600000102", `ola@${DEMO_DOMAIN}`],
     ["Tomasz", "Demo", "+48600000103", null],
+    ["Ewa", "Demo", "+48600000104", `ewa@${DEMO_DOMAIN}`],
   ] as const;
   for (const [firstName, lastName, phone, email] of customers) {
     const [u] = await db
@@ -132,7 +135,58 @@ async function seedDemo() {
       await db.insert(customerProfiles).values({ userId: u.id, inviteStatus: "activated", activatedAt: new Date() });
     }
   }
-  console.log(`✓ demo customers: ${customers.length} (cars, visits and photos join in phase 1)`);
+  console.log(`✓ demo customers: ${customers.length}`);
+  await seedDemoWorkshop();
+}
+
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+/**
+ * Delete rows and everything that points at them, following the database's
+ * own foreign keys: referencing rows are deleted (depth first), or set to
+ * null where the column allows it and the row isn't the demo's own.
+ */
+async function purge(tx: Tx, table: string, ids: string[], seen = new Set<string>()) {
+  const todo = ids.filter((id) => !seen.has(`${table}:${id}`));
+  if (todo.length === 0) return 0;
+  todo.forEach((id) => seen.add(`${table}:${id}`));
+  const refs = await tx.execute<{ tbl: string; col: string; del: string; nullable: boolean; has_id: boolean }>(sql`
+    SELECT c.conrelid::regclass::text AS tbl, a.attname AS col, c.confdeltype AS del, NOT a.attnotnull AS nullable,
+      EXISTS (SELECT 1 FROM pg_attribute x WHERE x.attrelid = c.conrelid AND x.attname = 'id' AND NOT x.attisdropped) AS has_id
+    FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+    WHERE c.contype = 'f' AND c.confrelid = ${table}::regclass`);
+  const list = sql.join(todo.map((id) => sql`${id}::uuid`), sql`, `);
+  const isOwn = (r: { del: string; col: string }) => r.del === "c" || ["customer_id", "user_id", "current_owner_id"].includes(r.col);
+  // Own rows first, so a demo employee's note on a demo customer's row is gone before the check below.
+  const ordered = [...refs.rows].sort((a, b) => Number(isOwn(b)) - Number(isOwn(a)));
+  for (const r of ordered) {
+    if (r.del === "n") continue; // the database sets it to null
+    const ref = sql.raw(`"${r.tbl.replace(/"/g, "")}"`);
+    const col = sql.raw(`"${r.col}"`);
+    // A demo user's own rows (as customer, their sessions, consents…) go; a
+    // demo employee's name on someone else's record (who performed, who
+    // checked) is cleared — or, where it can't be, nothing is removed.
+    if (table === "users" && !isOwn(r)) {
+      if (r.nullable) {
+        await tx.execute(sql`UPDATE ${ref} SET ${col} = NULL WHERE ${col} IN (${list})`);
+        continue;
+      }
+      const used = await tx.execute<{ n: number }>(sql`SELECT count(*)::int AS n FROM ${ref} WHERE ${col} IN (${list})`);
+      if (used.rows[0].n > 0) {
+        throw new Error(`Demo staff accounts appear on real records (${r.tbl}.${r.col}). Deactivate them in Zespół instead of removing.`);
+      }
+      continue;
+    }
+    if (r.has_id) {
+      const child = await tx.execute<{ id: string }>(sql`SELECT id::text AS id FROM ${ref} WHERE ${col} IN (${list})`);
+      await purge(tx, r.tbl, child.rows.map((c) => c.id), seen);
+    } else {
+      await tx.execute(sql`DELETE FROM ${ref} WHERE ${col} IN (${list})`);
+    }
+  }
+  await tx.execute(sql`DELETE FROM ${sql.raw(`"${table}"`)} WHERE id IN (${list})`);
+  return todo.length;
 }
 
 async function removeDemo() {
@@ -150,10 +204,15 @@ async function removeDemo() {
     // Demo cleanup is the one place consents may be deleted.
     await tx.execute(sql`ALTER TABLE consents DISABLE TRIGGER consents_append_only`);
     await tx.delete(consents).where(inArray(consents.userId, ids));
-    await tx.execute(sql`ALTER TABLE consents ENABLE TRIGGER consents_append_only`);
     await tx.update(customerProfiles).set({ contactPersonId: null }).where(inArray(customerProfiles.contactPersonId, ids));
-    await tx.delete(users).where(inArray(users.id, ids));
-    console.log(`✓ removed ${ids.length} demo users`);
+    // The demo's cars go with their owners (visits, items, quotes, bookings, photos).
+    const cars = await tx.select({ id: vehicles.id }).from(vehicles).where(inArray(vehicles.currentOwnerId, ids));
+    await tx.delete(outboundMessages).where(inArray(outboundMessages.userId, ids));
+    const seen = new Set<string>();
+    await purge(tx, "vehicles", cars.map((c) => c.id), seen);
+    const n = await purge(tx, "users", ids, seen);
+    await tx.execute(sql`ALTER TABLE consents ENABLE TRIGGER consents_append_only`);
+    console.log(`✓ removed ${n} demo users and ${cars.length} demo cars with their visits`);
   });
 }
 
@@ -168,11 +227,13 @@ async function main() {
       await seedDemo();
     }
   }
+  await stopProducer();
   await closeDb();
 }
 
 main().catch(async (err) => {
   console.error(err);
+  await stopProducer();
   await closeDb();
   process.exit(1);
 });

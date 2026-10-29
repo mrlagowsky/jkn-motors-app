@@ -98,3 +98,26 @@ See `docs/assumptions.md` A-29 … A-52.
 - The exit gate itself needs real providers (Q4, Q5) and a deployment (Q6).
 - Owner review: drafted reminder, event and question texts (Q33, Q34), campaign SMS without Polish letters by default (Q35), call-list behaviour for customers without consent (Q36).
 - After phase 2 the build spec (§15) has **Release 2**, prioritised by the owner: online booking against bay capacity, online quote approval, threaded messaging, service book PDF, ratings and Google reviews, ownership transfer, plate blurring, CSV import, win-back automation, data export.
+
+## Phase 3 — Release 2, part 1: online quotes and booking: built (29.10.2026)
+
+The owner chose the first Release 2 items: **online quote approval** (package US-C06/C07, US-S04) and **online booking against bay capacity** (US-C03, US-S01, US-S08). Verified by `tests/integration/quotes.test.ts`, `booking.test.ts`, `tests/unit/booking.test.ts` and two phone-viewport scenarios in `tests/e2e/phase3.spec.ts`, plus a walkthrough of every staff and customer screen on a production build (status, errors, overflow at 375 px, formats).
+
+### Built
+
+- **Quotes:** "Wycena dla klienta" on the visit's Pozycje tab — the items, totals and chosen photos/video go to the customer as a quote (before R1), or extra work found later as an additional quote with a reason (R2: "Wycena dla klienta w aplikacji"). The customer sees it on the visit with Akceptuję / Odrzucam (with a note) / Mam pytanie; acceptance records R1/R2 (who, when, IP, device) and starts the repair; rejected extra work is not done and not billed and becomes a call-back. Items freeze while a quote waits; staff can record a phone decision or withdraw; versions and history; expiry at the daily run; new status "Wycena czeka na Twoją decyzję" (staff: "Wycena wysłana"); counts on Szukaj, a badge in W warsztacie. Pending and declined items stay out of totals, history, reports, reminders, campaign audiences and the R4/R6 checks; the quality check waits for pending extra work.
+- **Booking:** capacity in half-days on 4 lifts + the bodywork bay (`src/lib/booking.ts`), skipping closed weekdays and public holidays. **Umów wizytę** offers free drop-offs (morning / afternoon) for the chosen kind of work and books at once (confirmation + day-before SMS); Terminy lists bookings with "Zmień termin", "Odwołaj" (until 24 h before) and calendar files; the request form stays as "Żaden termin nie pasuje?" and as the fallback while booking is off. **Terminarz** (W warsztacie → Terminarz): week strip with arrivals and load, the day by bay and half-day, bookings without a bay, cancelled ones; booking detail with Przyjmij auto (the visit links the booking), Zmień termin, Zmień stanowisko, Nie przyjechał, Odwołaj; admins close a bay or the workshop. Staff book from the car page. **Stanowiska** (admin): name, type, order, in use. Requests confirmed by staff take a bay too. "Dziś przyjazdy" on Szukaj.
+- **Demo installation:** `docs/DEMO.md`, a demo workshop built through the app's services, `npm run demo:setup` / `demo:code` / `demo:start`, `DEMO_MODE` (A-64).
+- **Tests:** 129 unit/integration tests, 13 Playwright scenarios (phases 0–3).
+
+### Fixed during testing
+- A production build opened over plain http on the local network loaded without scripts (https upgrade header) — now only sent over HTTPS (A-65).
+- Quoted work showed as done ("Wymieniono", a performer) to the customer (A-59); US cars showed kilometres to their owners (A-66).
+- Counting numbers could stay at 0 in a backgrounded tab; history created by the demo seed no longer floods the inbox; the bay type label repeated the bay's name.
+
+### Assumptions made this phase
+See `docs/assumptions.md` A-56 … A-66.
+
+### Missing / next
+- Owner: booking weekdays and drop-off times (Q38) — online booking is off until set; job lengths and rules (Q39, Q40); walk-ins and capacity (Q41); quote validity and texts (Q42, Q43).
+- Remaining Release 2 items: threaded messaging, service book PDF, ratings and Google reviews, ownership transfer, plate blurring, CSV import, win-back automation.

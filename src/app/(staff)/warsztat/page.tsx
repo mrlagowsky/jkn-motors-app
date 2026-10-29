@@ -4,6 +4,7 @@ import { getTranslations } from "next-intl/server";
 import { ChevronRightIcon } from "@/components/ui/icons";
 import { EmptyState, Page, ScreenHeader } from "@/components/ui/layout";
 import { StatusChip, staffStatusLabel } from "@/components/ui/status";
+import { Tabs } from "@/components/ui/tabs";
 import { requireStaff } from "@/server/auth/next";
 import { openQuoteVisitIds } from "@/server/quotes/service";
 import { workshopBoard } from "@/server/visits/queries";
@@ -25,6 +26,7 @@ export default async function WorkshopPage({ searchParams }: PageProps<"/warszta
   const ts = await getTranslations("statuses");
   const tl = await getTranslations("labels");
   const tq = await getTranslations("quotes");
+  const tb = await getTranslations("booking");
   const [rows, open] = await Promise.all([workshopBoard(actor, { mine }), openQuoteVisitIds()]);
   // Extra work waiting for the customer (an initial quote already shows as its own status).
   const awaiting = new Set(open.filter((q) => q.type === "additional").map((q) => q.visitId));
@@ -33,6 +35,13 @@ export default async function WorkshopPage({ searchParams }: PageProps<"/warszta
   return (
     <Page>
       <ScreenHeader title={t("title")} />
+      <Tabs
+        current="auta"
+        items={[
+          { key: "auta", label: tb("tabCars"), href: "/warsztat", count: rows.length },
+          { key: "terminarz", label: tb("title"), href: "/terminarz" },
+        ]}
+      />
       <div className="mb-5 flex gap-2">
         {[
           { key: "all", href: "/warsztat", label: tw("all"), active: !mine },

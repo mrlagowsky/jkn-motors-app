@@ -195,12 +195,13 @@ export async function setVehicleArchived(actor: Actor, vehicleId: string, archiv
 }
 
 /** Customers may update their own car's mileage (spec §8). */
-export async function customerUpdateMileage(actor: Actor, vehicleId: string, value: number) {
+/** "Aktualizuj przebieg" — in miles for a car whose odometer reads miles. */
+export async function customerUpdateMileage(actor: Actor, vehicleId: string, value: number, unit: "km" | "mi" = "km") {
   const vehicle = await getVehicleForCustomer(actor, vehicleId);
   if (!Number.isFinite(value) || value < 0 || value > 3_000_000) throw validationError([{ field: "mileage", code: "invalid_mileage" }]);
   await db.transaction(async (tx) => {
-    await addMileageReading(tx, { vehicleId: vehicle.id, value, unit: "km", source: "customer", actorId: actor.user.id });
-    await recordAudit(tx, auditContext(actor), { entity: "vehicle", entityId: vehicle.id, action: "mileage_by_customer", after: { value } });
+    await addMileageReading(tx, { vehicleId: vehicle.id, value, unit, source: "customer", actorId: actor.user.id });
+    await recordAudit(tx, auditContext(actor), { entity: "vehicle", entityId: vehicle.id, action: "mileage_by_customer", after: { value, unit } });
   });
 }
 

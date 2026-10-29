@@ -3,8 +3,10 @@
 import { getTranslations } from "next-intl/server";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
+import { parseSlotKey } from "@/lib/booking";
 import { auditContext } from "@/server/authz/actor";
 import { dynamicRoute, requireCustomer } from "@/server/auth/next";
+import { bookAppointment, cancelAppointment, rescheduleAppointment } from "@/server/booking/service";
 import { recordConsents } from "@/server/consents/service";
 import { db } from "@/server/db/client";
 import { customerProfiles, type NotificationPrefs } from "@/server/db/schema";
@@ -39,6 +41,50 @@ export async function bookAction(_prev: FormState, form: FormData): Promise<Form
     return formError(err);
   }
   redirect("/umow/wyslano");
+}
+
+/** "Rezerwuję": a free date for the chosen category (US-C03). */
+export async function bookOnlineAction(_prev: FormState, form: FormData): Promise<FormState> {
+  const actor = await requireCustomer();
+  let id: string;
+  try {
+    const row = await bookAppointment(actor, {
+      vehicleId: str(form, "vehicleId"),
+      categoryId: str(form, "categoryId"),
+      what: str(form, "what"),
+      note: str(form, "note") || null,
+      slot: parseSlotKey(str(form, "slot")),
+      reminderId: str(form, "reminderId") || null,
+      recommendationId: str(form, "recommendationId") || null,
+    });
+    id = row.id;
+  } catch (err) {
+    return formError(err);
+  }
+  redirect(dynamicRoute(`/terminy?rezerwacja=${id}`));
+}
+
+export async function rescheduleOnlineAction(_prev: FormState, form: FormData): Promise<FormState> {
+  const actor = await requireCustomer();
+  const id = str(form, "id");
+  try {
+    await rescheduleAppointment(actor, id, { slot: parseSlotKey(str(form, "slot")) });
+  } catch (err) {
+    return formError(err);
+  }
+  redirect(dynamicRoute(`/terminy?rezerwacja=${id}`));
+}
+
+export async function cancelBookingAction(_prev: FormState, form: FormData): Promise<FormState> {
+  const actor = await requireCustomer();
+  try {
+    await cancelAppointment(actor, str(form, "id"));
+    revalidatePath("/terminy");
+    const t = await getTranslations("customer.appointments");
+    return { ok: true, message: t("cancelledOk") };
+  } catch (err) {
+    return formError(err);
+  }
 }
 
 export async function snoozeReminderAction(_prev: FormState, form: FormData): Promise<FormState> {

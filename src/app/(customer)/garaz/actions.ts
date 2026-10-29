@@ -14,7 +14,7 @@ export async function updateMileageAction(_prev: FormState, form: FormData): Pro
   try {
     const km = intOrNull(str(form, "mileage"));
     if (km == null || Number.isNaN(km)) throw validationError([{ field: "mileage", code: "invalid_mileage" }]);
-    await customerUpdateMileage(actor, str(form, "vehicleId"), km);
+    await customerUpdateMileage(actor, str(form, "vehicleId"), km, str(form, "unit") === "mi" ? "mi" : "km");
     const t = await getTranslations("car");
     return { ok: true, message: t("mileageSaved") };
   } catch (err) {

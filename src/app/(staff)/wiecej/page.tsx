@@ -6,6 +6,7 @@ import { ChevronRightIcon } from "@/components/ui/icons";
 import { Page, ScreenHeader } from "@/components/ui/layout";
 import { SignOutButton } from "@/components/ui/sign-out-button";
 import { requireStaff } from "@/server/auth/next";
+import { outboxEnabled } from "@/server/env";
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getTranslations("staff.more");
@@ -36,7 +37,7 @@ export default async function MorePage() {
       <ScreenHeader title={t("title")} />
       <ul className="mb-8">
         <Row href="/profil">{t("profile")}</Row>
-        {process.env.NODE_ENV !== "production" && <Row href="/admin/wiadomosci">{t("outbox")}</Row>}
+        {outboxEnabled() && <Row href="/admin/wiadomosci">{t("outbox")}</Row>}
       </ul>
       {isAdmin && (
         <>
@@ -47,6 +48,7 @@ export default async function MorePage() {
             <Row href="/admin/raporty">{t("reports")}</Row>
             <Row href="/admin/zespol">{t("team")}</Row>
             <Row href="/admin/ustawienia">{t("settings")}</Row>
+            <Row href="/admin/stanowiska">{t("bays")}</Row>
             <Row href="/admin/katalog">{t("catalog")}</Row>
             <Row href="/admin/szablony">{t("templates")}</Row>
             <Row href="/admin/dziennik">{t("audit")}</Row>

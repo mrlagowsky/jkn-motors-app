@@ -7,6 +7,7 @@ import { CountUp } from "@/components/ui/count-up";
 import { ChevronRightIcon } from "@/components/ui/icons";
 import { Page, ScreenHeader } from "@/components/ui/layout";
 import { requireStaff } from "@/server/auth/next";
+import { arrivalsToday } from "@/server/booking/service";
 import { recentFor } from "@/server/search/service";
 import { todayCounts } from "@/server/staff/queries";
 import { staffCounts } from "@/server/visits/queries";
@@ -21,8 +22,9 @@ export default async function StaffHomePage() {
   const actor = await requireStaff();
   const t = await getTranslations("staff.search");
   const ts = await getTranslations("search");
-  const [counts, visitCounts, recent] = await Promise.all([todayCounts(actor), staffCounts(actor), recentFor(actor)]);
+  const [counts, visitCounts, recent, arrivals] = await Promise.all([todayCounts(actor), staffCounts(actor), recentFor(actor), arrivalsToday(actor)]);
   const tiles = [
+    { key: "arrivalsToday", value: arrivals, href: "/terminarz" },
     { key: "inWorkshop", value: visitCounts.inWorkshop, href: "/warsztat" },
     { key: "ready", value: visitCounts.ready, href: "/warsztat" },
     { key: "awaitingDecision", value: visitCounts.awaitingDecision, href: "/warsztat" },

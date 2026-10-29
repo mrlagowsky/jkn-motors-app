@@ -20,12 +20,17 @@ export function CountUp({ value, durationMs = 700 }: { value: number; durationMs
   useLayoutEffect(() => {
     const el = ref.current;
     const start = from.current;
-    if (!el || start === null || start === value || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    // A hidden page gets no animation frames: show the number as it is.
+    if (!el || start === null || start === value || document.hidden || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
       from.current = value;
       return;
     }
     let frame = 0;
     const t0 = performance.now();
+    const finish = () => {
+      el.textContent = formatInt(value);
+      from.current = value;
+    };
     const tick = (now: number) => {
       const p = Math.min(1, (now - t0) / durationMs);
       const eased = 1 - Math.pow(2, -10 * p); // expo-out
@@ -36,8 +41,11 @@ export function CountUp({ value, durationMs = 700 }: { value: number; durationMs
     };
     el.textContent = formatInt(start);
     frame = requestAnimationFrame(tick);
+    // Frames stop when the tab goes to the background: never leave a half-counted number.
+    const fallback = window.setTimeout(finish, durationMs + 150);
     return () => {
       cancelAnimationFrame(frame);
+      window.clearTimeout(fallback);
       el.textContent = formatInt(value);
     };
   }, [value, durationMs]);

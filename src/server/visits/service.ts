@@ -3,6 +3,7 @@ import { STATUS_LABELS_PL } from "@/lib/statuses";
 import { toKm, vehicleLabel } from "@/lib/vehicle";
 import { recordAudit } from "../audit/log";
 import { assertAdmin, assertCapability, assertStaff, auditContext, type Actor } from "../authz/actor";
+import { attachVisit } from "../booking/service";
 import { hasCapability } from "../authz/capabilities";
 import { now } from "../clock";
 import { db, type Tx } from "../db/client";
@@ -135,6 +136,8 @@ export type CheckInInput = {
   intakeChecked?: string[];
   /** Past record from paper cards or another workshop (spec §4). */
   backfill?: { date: string; externalWorkshopName?: string | null } | null;
+  /** The booking the car came for (phase 3): it is marked as arrived. */
+  appointmentId?: string | null;
 };
 
 export async function checkIn(actor: Actor, vehicleId: string, input: CheckInInput) {
@@ -188,6 +191,7 @@ export async function checkIn(actor: Actor, vehicleId: string, input: CheckInInp
       })
       .returning();
     const changeId = await writeChange(tx, visit.id, null, status, actor.user.id, backfill ? "Wpis historyczny" : null);
+    if (input.appointmentId && !backfill) await attachVisit(tx, input.appointmentId, vehicleId, visit.id);
     if (input.mileage) {
       await addMileageReading(tx, {
         vehicleId,

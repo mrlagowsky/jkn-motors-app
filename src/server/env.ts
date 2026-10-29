@@ -17,6 +17,11 @@ const schema = z.object({
   STORAGE_DIR: z.string().default("./storage"),
   /** Optional path to ffmpeg; without it videos are kept as uploaded (no HLS). */
   FFMPEG_PATH: z.string().optional(),
+  /**
+   * "on" for a demo installation: the staff outbox of fake-sent messages
+   * (sign-in codes, invites) stays available in a production build. Never in a live system.
+   */
+  DEMO_MODE: z.enum(["on", "off"]).default("off"),
 });
 
 export type Env = z.infer<typeof schema>;
@@ -37,3 +42,10 @@ export function env(): Env {
 }
 
 export const isProduction = () => env().NODE_ENV === "production";
+
+/**
+ * The outbox of messages the fake providers "sent": always in development,
+ * in a production build only for a demo with fake SMS and e-mail.
+ */
+export const outboxEnabled = () =>
+  !isProduction() || (env().DEMO_MODE === "on" && env().SMS_PROVIDER === "fake" && env().EMAIL_PROVIDER === "fake");

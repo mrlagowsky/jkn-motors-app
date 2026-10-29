@@ -91,11 +91,10 @@ async function candidates(tx: Tx, visitId: string, type: QuoteType) {
 export async function quotesForStaff(actor: Actor, visitId: string) {
   assertStaff(actor);
   return db.transaction(async (tx) => {
-    const [initial, additional, all] = await Promise.all([
-      candidates(tx, visitId, "initial"),
-      candidates(tx, visitId, "additional"),
-      tx.select().from(quotes).where(eq(quotes.visitId, visitId)).orderBy(desc(quotes.version)),
-    ]);
+    // Sequential: one connection.
+    const initial = await candidates(tx, visitId, "initial");
+    const additional = await candidates(tx, visitId, "additional");
+    const all = await tx.select().from(quotes).where(eq(quotes.visitId, visitId)).orderBy(desc(quotes.version));
     const deciders = [...new Set(all.flatMap((q) => [q.sentBy, q.decision?.by]).filter((x): x is string => !!x))];
     const names = deciders.length
       ? new Map((await tx.select({ id: users.id, firstName: users.firstName, role: users.role }).from(users).where(inArray(users.id, deciders))).map((u) => [u.id, u]))

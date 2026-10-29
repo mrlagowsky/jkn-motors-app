@@ -3,7 +3,8 @@
 Mobile-first web app (installable PWA) for **JKN Motors, Advanced Automotive Center**: a digital service book for every car, reminders, progress photos and messages for customers, and a staff app for the team's own phones.
 
 - **Specs:** [`docs/spec/build-specification.pdf`](docs/spec/build-specification.pdf) (scope, roles, screens, phases; plain-text copy in `build-specification.txt`) and the business package [`docs/spec/SPEC.md`](docs/spec/SPEC.md) with `data/` and `brand/`. When they disagree, see build spec §1.
-- **Status:** Phase 0 (foundation) done; Phase 1 (digital service book) built, owner pilot pending; Phase 2 (reminders and engagement) built, gate pending (first real campaign, a month of reminder logs) — see [`docs/progress.md`](docs/progress.md).
+- **Status:** Phase 0 (foundation) done; Phase 1 (digital service book) built, owner pilot pending; Phase 2 (reminders and engagement) built, gate pending (first real campaign, a month of reminder logs); Phase 3 (Release 2: online quotes and booking) built — see [`docs/progress.md`](docs/progress.md).
+- **Try it:** [`docs/DEMO.md`](docs/DEMO.md) — a demo installation on any computer, with a ready workshop to use as admin, employee and customer.
 - **Decisions:** [`docs/assumptions.md`](docs/assumptions.md) · **Owner questions:** [`docs/open-questions.md`](docs/open-questions.md)
 
 UI language is Polish (pl-PL); code, comments and docs are English.
@@ -59,8 +60,10 @@ Demo accounts (after `db:seed:demo`), all on the reserved `.test` domain:
 
 | Who | Sign in |
 |---|---|
-| Kuba (admin), Bartek, Krzysztof | `/zespol/logowanie`, e-mail `kuba@demo.jkn.test` etc., password = `DEMO_STAFF_PASSWORD` from `.env`, 2FA code from `npm run dev:totp -- kuba@demo.jkn.test` |
-| Customers Marcin, Ola, Tomasz | `/logowanie`, `marcin@demo.jkn.test` or `600 000 101`; the code appears in the dev outbox |
+| Kuba (admin), Bartek, Krzysztof | `/zespol/logowanie`, e-mail `kuba@demo.jkn.test` etc., password = `DEMO_STAFF_PASSWORD` from `.env`, 2FA code from `npm run demo:code -- kuba@demo.jkn.test` |
+| Customers Marcin, Ola, Tomasz, Ewa | `/logowanie`, `marcin@demo.jkn.test` or `600 000 101` (…104); the code from `npm run demo:code -- 600000101` or the dev outbox |
+
+The demo seed also builds a small workshop (cars, visits, a waiting quote, a car ready to hand over, bookings) — see [`docs/DEMO.md`](docs/DEMO.md) for what is where.
 
 Remove all demo data: `npm run db:demo:remove`.
 
@@ -87,6 +90,9 @@ Sends a staff invite (and prints the link). The admin sets a password (≥ 12 ch
 | `npm run db:seed[:demo]`, `db:demo:remove` | seed data |
 | `npm run admin:create` | bootstrap the first admin |
 | `npm run dev:totp -- <email>` | current 2FA code for a seeded staff account (disabled in production) |
+| `npm run demo:setup` | migrations + reference data + demo workshop (demo installations, [`docs/DEMO.md`](docs/DEMO.md)) |
+| `npm run demo:start` | production server + worker together (after `npm run build`) |
+| `npm run demo:code -- <email or phone>` | a demo staff member's 2FA code, or a customer's latest sign-in code |
 
 ## Project layout
 
@@ -95,8 +101,8 @@ src/
   app/                  routes (Polish URLs); route groups:
     (public)/           sign-in, activation, staff invite and 2FA screens
     (customer)/         Garaż (car, visit) · Terminy · Wiadomości · Konto, Umów wizytę, events, campaign pages
-    (staff)/            Szukaj · Nowy klient · klienci/pojazdy/wizyty · W warsztacie · Do kontaktu · Więcej,
-                        admin: Zespół, Ustawienia, Katalog, Szablony, Kampanie, Klienci, Raporty, Audyt
+    (staff)/            Szukaj · Nowy klient · klienci/pojazdy/wizyty · W warsztacie (+ Terminarz) · Do kontaktu · Więcej,
+                        admin: Zespół, Ustawienia, Stanowiska, Katalog, Szablony, Kampanie, Klienci, Raporty, Audyt
     s/[token]           short links from SMS/e-mail (read-only view, RSVP or opt-out when signed out)
     api/upload, api/m   resumable uploads (tus) and signed media; api/o: e-mail open pixel
   components/           brand (logo, speed lines, curtain), ui, nav, pwa
@@ -110,6 +116,8 @@ src/
     settings/           typed admin settings ([BRAK] = null, never invented)
     visits/             check-in, statuses, rules R1–R8 (rules.ts), items, updates, queries
     reminders/          reminder rows and the engine (states, mileage projection, steps, caps)
+    quotes/             online quotes: send, decide (app / phone), withdraw, expire
+    booking/            bay capacity bookings, Terminarz queries, closures, bays, visit-date messages
     requests/           appointment requests, questions, call list and outcomes
     campaigns/ events/  audience, rendering, sending, opt-out; RSVP, waitlist, guest list
     reports/ rodo/      admin reports; export, anonymisation, retention

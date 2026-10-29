@@ -1,30 +1,48 @@
 import { and, eq } from "drizzle-orm";
+import { warsawTime } from "@/lib/calendar";
 import { vehicleLabel } from "@/lib/vehicle";
 import { getActor } from "@/server/auth/next";
+import { bookingConfig, dropOffTime } from "@/server/booking/service";
 import { db } from "@/server/db/client";
-import { customerRequests, vehicles } from "@/server/db/schema";
+import { appointments, customerRequests, vehicles } from "@/server/db/schema";
 import { getSettings } from "@/server/settings/service";
 
 const stamp = (d: Date) => d.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
 const escapeIcs = (s: string) => s.replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\n/g, "\\n");
 
-/** "Add to calendar" for a confirmed appointment (spec §8). Owner only. */
-export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> }) {
-  const { id } = await ctx.params;
-  const actor = await getActor();
-  if (!actor || actor.user.role !== "customer" || !/^[0-9a-f-]{36}$/i.test(id)) return new Response("Not found", { status: 404 });
+/** The visit date as start, vehicle and description: a booking, or a date confirmed on a request. Owner only. */
+async function findDate(id: string, customerId: string) {
+  const [booking] = await db
+    .select({ appointment: appointments, vehicle: vehicles })
+    .from(appointments)
+    .innerJoin(vehicles, eq(vehicles.id, appointments.vehicleId))
+    .where(and(eq(appointments.id, id), eq(appointments.customerId, customerId), eq(appointments.status, "scheduled")))
+    .limit(1);
+  if (booking) {
+    const c = await bookingConfig();
+    return { start: warsawTime(booking.appointment.day, dropOffTime(c, booking.appointment.part)), vehicle: booking.vehicle, what: booking.appointment.what };
+  }
   const [row] = await db
     .select({ request: customerRequests, vehicle: vehicles })
     .from(customerRequests)
     .leftJoin(vehicles, eq(vehicles.id, customerRequests.vehicleId))
-    .where(and(eq(customerRequests.id, id), eq(customerRequests.customerId, actor.user.id), eq(customerRequests.type, "appointment")))
+    .where(and(eq(customerRequests.id, id), eq(customerRequests.customerId, customerId), eq(customerRequests.type, "appointment")))
     .limit(1);
-  if (!row?.request.appointmentAt) return new Response("Not found", { status: 404 });
+  if (!row?.request.appointmentAt) return null;
+  return { start: row.request.appointmentAt, vehicle: row.vehicle, what: row.request.payload.what ?? null };
+}
+
+/** "Add to calendar" for a confirmed visit date (spec §8). */
+export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> }) {
+  const { id } = await ctx.params;
+  const actor = await getActor();
+  if (!actor || actor.user.role !== "customer" || !/^[0-9a-f-]{36}$/i.test(id)) return new Response("Not found", { status: 404 });
+  const date = await findDate(id, actor.user.id);
+  if (!date) return new Response("Not found", { status: 404 });
   const business = await getSettings("business");
-  const start = row.request.appointmentAt;
-  const end = new Date(start.getTime() + 60 * 60_000);
+  const end = new Date(date.start.getTime() + 60 * 60_000);
   const place = [business.name, business.address.street, business.address.locality].filter(Boolean).join(", ");
-  const summary = `${business.name}: ${row.vehicle ? vehicleLabel(row.vehicle) : "wizyta"}`;
+  const summary = `${business.name}: ${date.vehicle ? vehicleLabel(date.vehicle) : "wizyta"}`;
   const body = [
     "BEGIN:VCALENDAR",
     "VERSION:2.0",
@@ -32,13 +50,13 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
     "CALSCALE:GREGORIAN",
     "METHOD:PUBLISH",
     "BEGIN:VEVENT",
-    `UID:${row.request.id}@jknmotors.pl`,
+    `UID:${id}@jknmotors.pl`,
     `DTSTAMP:${stamp(new Date())}`,
-    `DTSTART:${stamp(start)}`,
+    `DTSTART:${stamp(date.start)}`,
     `DTEND:${stamp(end)}`,
     `SUMMARY:${escapeIcs(summary)}`,
     `LOCATION:${escapeIcs(place)}`,
-    row.request.payload.what ? `DESCRIPTION:${escapeIcs(row.request.payload.what)}` : null,
+    date.what ? `DESCRIPTION:${escapeIcs(date.what)}` : null,
     "END:VEVENT",
     "END:VCALENDAR",
   ]

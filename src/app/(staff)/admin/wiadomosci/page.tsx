@@ -7,6 +7,7 @@ import { formatDateTime } from "@/lib/format";
 import { requireStaff } from "@/server/auth/next";
 import { db } from "@/server/db/client";
 import { outboundMessages } from "@/server/db/schema";
+import { outboxEnabled } from "@/server/env";
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getTranslations("admin.outbox");
@@ -14,11 +15,11 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 /**
- * Development only: what the fake SMS/e-mail providers "sent" (sign-in codes,
- * invites). Not available in production.
+ * Development and demo only: what the fake SMS/e-mail providers "sent"
+ * (sign-in codes, invites). Not available in a live system.
  */
 export default async function DevOutboxPage() {
-  if (process.env.NODE_ENV === "production") notFound();
+  if (!outboxEnabled()) notFound();
   await requireStaff();
   const t = await getTranslations("admin.outbox");
   const rows = await db.select().from(outboundMessages).orderBy(desc(outboundMessages.createdAt)).limit(50);

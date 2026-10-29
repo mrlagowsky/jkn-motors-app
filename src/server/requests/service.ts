@@ -1,8 +1,9 @@
 import { and, eq, inArray } from "drizzle-orm";
-import { vehicleLabel } from "@/lib/vehicle";
-import { addDaysToDay, sendTimeBefore, warsawDay, warsawParts, warsawTime, weekdayOf } from "@/lib/calendar";
+import { addDaysToDay, warsawDay, warsawTime } from "@/lib/calendar";
 import { recordAudit } from "../audit/log";
 import { assertStaff, auditContext, type Actor } from "../authz/actor";
+import { sendAppointmentMessages } from "../booking/messages";
+import { appointmentFromRequest } from "../booking/service";
 import { now } from "../clock";
 import { db, type Tx } from "../db/client";
 import {
@@ -18,9 +19,7 @@ import {
   type RequestSlot,
 } from "../db/schema";
 import { DomainError, validationError, type FieldIssue } from "../errors";
-import { queueMessage } from "../messaging/outbound";
 import { notifyCustomer } from "../notify/service";
-import { createShortLink } from "../notify/short-links";
 import { scheduleReminderRun } from "../reminders/schedule";
 import { getSettings } from "../settings/service";
 
@@ -268,22 +267,6 @@ export async function assignRequest(actor: Actor, id: string, employeeId: string
   });
 }
 
-/** Calendar view of an appointment for messages: "24.10.2026", "10:00". */
-function appointmentVars(at: Date) {
-  const p = warsawParts(at);
-  return {
-    data: `${String(p.day).padStart(2, "0")}.${String(p.month).padStart(2, "0")}.${p.year}`,
-    godzina: `${String(p.hour).padStart(2, "0")}:${String(p.minute).padStart(2, "0")}`,
-  };
-}
-
-const ON_WEEKDAY = ["", "W poniedziałek", "We wtorek", "W środę", "W czwartek", "W piątek", "W sobotę", "W niedzielę"];
-
-/** "W poniedziałek 26.10" for a reminder sent more than a day ahead. */
-function dayPhrase(day: string) {
-  return `${ON_WEEKDAY[weekdayOf(day)]} ${day.slice(8, 10)}.${day.slice(5, 7)}`;
-}
-
 /**
  * Confirm a date for an appointment request (spec §8): the customer gets the
  * date with an "Add to calendar" link, the reminders it covers are booked,
@@ -294,12 +277,25 @@ export async function confirmAppointment(actor: Actor, id: string, input: { day:
   if (!DATE.test(input.day) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(input.time)) throw validationError([{ field: "appointmentAt", code: "invalid_date" }]);
   const at = warsawTime(input.day, input.time);
   if (at < now()) throw validationError([{ field: "appointmentAt", code: "invalid_date" }]);
-  const quiet = await getSettings("quietHours");
   await db.transaction(async (tx) => {
     const before = await lockRequest(tx, id);
     if (before.type !== "appointment" || !before.vehicleId) throw new DomainError("invalid_state");
     const [vehicle] = await tx.select().from(vehicles).where(eq(vehicles.id, before.vehicleId)).limit(1);
-    const [customer] = await tx.select().from(users).where(eq(users.id, before.customerId)).limit(1);
+    // With online booking on, the date also takes a bay in the Terminarz.
+    await appointmentFromRequest(
+      tx,
+      actor,
+      {
+        id,
+        customerId: before.customerId,
+        vehicleId: before.vehicleId,
+        what: before.payload.what ?? "",
+        note: before.payload.note ?? null,
+        reminderIds: before.payload.reminderIds ?? [],
+        recommendationId: before.payload.recommendationId ?? null,
+      },
+      input,
+    );
     await tx
       .update(customerRequests)
       .set({ appointmentAt: at, confirmedBy: actor.user.id, status: "closed", outcome: "booked", closedAt: now(), closedBy: actor.user.id })
@@ -311,49 +307,14 @@ export async function confirmAppointment(actor: Actor, id: string, input: { day:
     if (before.payload.recommendationId) {
       await tx.update(recommendations).set({ status: "scheduled" }).where(eq(recommendations.id, before.payload.recommendationId));
     }
-    const path = `/terminy?wizyta=${id}`;
-    const vars = { ...appointmentVars(at), pojazd: vehicle ? vehicleLabel(vehicle) : "" };
-    await notifyCustomer(tx, {
+    await sendAppointmentMessages(tx, {
       customerId: before.customerId,
-      templateKey: "appointment_confirmed",
-      vars,
-      path,
-      scope: { type: "garage" },
-      choice: "auto",
+      vehicleId: before.vehicleId,
+      day: input.day,
+      time: input.time,
+      path: `/terminy?wizyta=${id}`,
       senderId: actor.user.id,
     });
-    // A new date replaces the day-before reminder of an earlier one.
-    await tx
-      .update(outboundMessages)
-      .set({ status: "cancelled", error: "rescheduled" })
-      .where(
-        and(
-          eq(outboundMessages.userId, before.customerId),
-          inArray(outboundMessages.templateKey, ["appointment_reminder", "appointment_reminder_ahead"]),
-          eq(outboundMessages.url, path),
-          eq(outboundMessages.status, "queued"),
-        ),
-      );
-    // The day before at 10:00; when that day has no sending (Sunday, a
-    // holiday), the last day before it that has, naming the day instead of "Jutro".
-    const send = sendTimeBefore(input.day, "10:00", quiet);
-    if (customer?.phone && send && send.at > now()) {
-      const { url: link } = await createShortLink(tx, { customerId: before.customerId, target: "/terminy", scope: { type: "garage" }, createdBy: actor.user.id });
-      await queueMessage(
-        {
-          userId: before.customerId,
-          channel: "sms",
-          to: customer.phone,
-          templateKey: send.daysBefore === 1 ? "appointment_reminder" : "appointment_reminder_ahead",
-          vars: { ...vars, dzień: dayPhrase(input.day), link },
-          senderType: "system",
-          sendAfter: send.at,
-          url: path,
-          inInbox: true,
-        },
-        tx,
-      );
-    }
     await recordAudit(tx, auditContext(actor), { entity: "request", entityId: id, action: "confirm", after: { appointmentAt: at.toISOString() } });
     if (vehicle) await scheduleReminderRun(tx, vehicle.id);
   });

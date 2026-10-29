@@ -41,7 +41,12 @@ export function StaffNav({ canCreateCustomers }: { canCreateCustomers: boolean }
   const left = ITEMS.slice(0, 2);
   const right = ITEMS.slice(2);
   const item = ({ href, key, Icon }: (typeof ITEMS)[number]) => {
-    const active = pathname === href || pathname.startsWith(`${href}/`) || (href === "/wiecej" && pathname.startsWith("/admin"));
+    const active =
+      pathname === href ||
+      pathname.startsWith(`${href}/`) ||
+      (href === "/wiecej" && pathname.startsWith("/admin")) ||
+      // The Terminarz is a tab of "W warsztacie".
+      (href === "/warsztat" && pathname.startsWith("/terminarz"));
     return (
       <Link
         key={href}

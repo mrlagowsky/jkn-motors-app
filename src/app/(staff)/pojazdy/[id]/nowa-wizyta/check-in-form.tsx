@@ -15,6 +15,7 @@ export function CheckInForm({
   backfill,
   defaultUnit,
   meId,
+  booking,
 }: {
   vehicleId: string;
   staff: { id: string; firstName: string; lastName: string }[];
@@ -22,6 +23,8 @@ export function CheckInForm({
   backfill: boolean;
   defaultUnit: "km" | "mi";
   meId: string;
+  /** Arriving for a booking (phase 3): marked as arrived, its "what" pre-filled. */
+  booking?: { id: string; what: string; when: string } | null;
 }) {
   const t = useTranslations("checkIn");
   const tl = useTranslations("labels");
@@ -33,6 +36,12 @@ export function CheckInForm({
       {state.error && <Notice tone="danger">{state.error}</Notice>}
       <input type="hidden" name="vehicleId" value={vehicleId} />
       {backfill && <input type="hidden" name="backfill" value="1" />}
+      {booking && !backfill && (
+        <>
+          <input type="hidden" name="appointmentId" value={booking.id} />
+          <Notice tone="info">{t("fromBooking", { when: booking.when })}</Notice>
+        </>
+      )}
       {backfill && (
         <>
           <Notice tone="info">{t("backfillLead")}</Notice>
@@ -47,7 +56,7 @@ export function CheckInForm({
           <option value="mi">{tl("mi")}</option>
         </Select>
       </div>
-      <TextArea id="customerRequest" name="customerRequest" label={t("customerRequest")} hint={t("customerRequestHint")} rows={3} />
+      <TextArea id="customerRequest" name="customerRequest" label={t("customerRequest")} hint={t("customerRequestHint")} rows={3} defaultValue={booking && !backfill ? booking.what : undefined} />
       {!backfill && (
         <>
           <Field id="eta" name="eta" type="date" label={t("eta")} error={f.eta} />

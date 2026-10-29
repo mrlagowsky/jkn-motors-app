@@ -40,7 +40,7 @@ export async function QuoteCards({ view, part }: { view: View; part: "open" | "h
               <span className="font-semibold">{l.name}</span>
               <span className="shrink-0 tabular-nums">{formatMoney(l.gross)}</span>
             </p>
-            <p className="text-[15px] text-muted">{[tl(`kinds.${l.kind}`), l.component].filter(Boolean).join(" · ")}</p>
+            <p className="text-[15px] text-muted">{[tl(`kindsPlanned.${l.kind}`), l.component].filter(Boolean).join(" · ")}</p>
             {l.description && <p className="text-[15px]">{l.description}</p>}
             {l.net != null && <p className="text-[13px] text-muted">{formatMoney(l.net)} {tl("net")} · {tl("vat")} {l.vatRate}%</p>}
           </li>
@@ -91,7 +91,7 @@ export async function QuoteCards({ view, part }: { view: View; part: "open" | "h
             {past.map((q) => (
               <li key={q.id} className="py-3">
                 <p className="flex justify-between gap-3">
-                  <span className="font-semibold">{q.type === "initial" ? t("c_title") : t("c_additionalTitle")}</span>
+                  <span className="font-semibold">{q.type === "initial" ? t("c_historyInitial") : t("c_historyAdditional")}</span>
                   <span className="shrink-0 tabular-nums">{formatMoney(q.gross)}</span>
                 </p>
                 <p className={q.status === "accepted" ? "text-success" : "text-muted"}>

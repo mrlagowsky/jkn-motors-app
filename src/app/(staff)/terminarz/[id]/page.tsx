@@ -1,0 +1,165 @@
+import type { Metadata, Route } from "next";
+import Link from "next/link";
+import { getTranslations } from "next-intl/server";
+import { notFound } from "next/navigation";
+import { ActionForm } from "@/components/ui/action-form";
+import { buttonClass } from "@/components/ui/button-styles";
+import { Field, Select } from "@/components/ui/field";
+import { Card, Collapsible, Notice, Page, ScreenHeader } from "@/components/ui/layout";
+import { DAY_PARTS } from "@/lib/booking";
+import { warsawDay } from "@/lib/calendar";
+import { formatDateTime, formatDayLong } from "@/lib/format";
+import { formatPhone } from "@/lib/identity";
+import { requireStaff } from "@/server/auth/next";
+import { appointmentForStaff, dropOffTime } from "@/server/booking/service";
+import { now } from "@/server/clock";
+import { isDomainError } from "@/server/errors";
+import { moveBayAction, noShowAction, staffCancelAction, staffRescheduleAction } from "../actions";
+
+export async function generateMetadata(): Promise<Metadata> {
+  const t = await getTranslations("booking");
+  return { title: t("detailTitle") };
+}
+
+/** One booking (US-S01): who, when, which bay; check the car in, move it, mark a no-show or cancel. */
+export default async function BookingPage({ params }: PageProps<"/terminarz/[id]">) {
+  const actor = await requireStaff();
+  const { id } = await params;
+  let row;
+  try {
+    row = await appointmentForStaff(actor, id);
+  } catch (err) {
+    if (isDomainError(err) && err.code === "not_found") notFound();
+    throw err;
+  }
+  const t = await getTranslations("booking");
+  const a = row.appointment;
+  const when = (day: string, part: "morning" | "afternoon") => `${formatDayLong(day)}, ${t(part).toLowerCase()} · ${dropOffTime(row.config, part)}`;
+  const scheduled = a.status === "scheduled";
+  const bayOptions = (
+    <>
+      {row.bays.map((b) => (
+        <option key={b.id} value={b.id}>{b.name}</option>
+      ))}
+      <option value="none">{t("noBay")}</option>
+    </>
+  );
+
+  return (
+    <Page narrow>
+      <ScreenHeader eyebrow={`${t(`status_${a.status}`)} · ${t(`source_${a.source}`)}`} title={`${row.make} ${row.model}`} />
+      <div className="space-y-6">
+        <Card>
+          <dl className="space-y-3">
+            <div>
+              <dt className="label text-muted">{t("when")}</dt>
+              <dd className="text-lg font-semibold">{when(a.day, a.part)}</dd>
+              {(a.endDay !== a.day || a.endPart !== a.part) && (
+                <dd className="text-muted">{t("untilLine", { when: `${formatDayLong(a.endDay)}, ${t(a.endPart).toLowerCase()}` })}</dd>
+              )}
+            </div>
+            <div>
+              <dt className="label text-muted">{t("bay")}</dt>
+              <dd>{row.bayName ?? t("noBay")}</dd>
+            </div>
+            <div>
+              <dt className="label text-muted">{t("customer")}</dt>
+              <dd>
+                <Link href={`/klienci/${a.customerId}` as Route} className="font-semibold underline underline-offset-4">{`${row.customerFirst} ${row.customerLast}`.trim()}</Link>
+                {row.customerPhone && (
+                  <>
+                    {" · "}
+                    <a href={`tel:${row.customerPhone}`} className="underline underline-offset-4">{formatPhone(row.customerPhone)}</a>
+                  </>
+                )}
+              </dd>
+            </div>
+            <div>
+              <dt className="label text-muted">{t("car")}</dt>
+              <dd>
+                <Link href={`/pojazdy/${a.vehicleId}` as Route} className="underline underline-offset-4">{`${row.make} ${row.model}`}{row.plate ? ` · ${row.plate}` : ""}</Link>
+              </dd>
+            </div>
+            <div>
+              <dt className="label text-muted">{t("what")}</dt>
+              <dd className="whitespace-pre-line">{a.what}</dd>
+            </div>
+            {a.note && (
+              <div>
+                <dt className="label text-muted">{t("note")}</dt>
+                <dd className="whitespace-pre-line">{a.note}</dd>
+              </div>
+            )}
+            {a.status === "cancelled" && (
+              <div>
+                <dt className="label text-muted">{t("cancelledAt")}</dt>
+                <dd>{formatDateTime(a.cancelledAt)}{a.cancelReason ? ` · ${a.cancelReason}` : ""}</dd>
+              </div>
+            )}
+          </dl>
+          <div className="mt-4 flex flex-wrap gap-2">
+            {scheduled && <Link href={`/pojazdy/${a.vehicleId}/nowa-wizyta?rezerwacja=${a.id}` as Route} className={buttonClass("primary")}>{t("checkInNow")}</Link>}
+            {a.visitId && <Link href={`/wizyty/${a.visitId}` as Route} className={buttonClass("primary")}>{t("openVisit")}</Link>}
+            <Link href={`/terminarz?dzien=${a.day}` as Route} className={buttonClass("secondary")}>{t("backToDay")}</Link>
+          </div>
+        </Card>
+
+        {!row.config.enabled && scheduled && <Notice tone="info">{t("disabled")}</Notice>}
+
+        {scheduled && row.config.enabled && (
+          <Card>
+            <Collapsible open={false} label={t("rescheduleTitle")}>
+              <ActionForm action={staffRescheduleAction} submitLabel={t("rescheduleSubmit")}>
+                <input type="hidden" name="id" value={a.id} />
+                <div className="grid grid-cols-[1fr_auto] gap-2">
+                  <Field id="day" name="day" type="date" min={warsawDay(now())} label={t("day")} defaultValue={a.day} />
+                  <Select id="part" name="part" label={t("part")} defaultValue={a.part}>
+                    {DAY_PARTS.map((p) => (
+                      <option key={p} value={p}>{t(p)}</option>
+                    ))}
+                  </Select>
+                </div>
+                <Select id="bay" name="bay" label={t("bayChoice")} defaultValue="auto">
+                  <option value="auto">{t("bayAuto")}</option>
+                  {bayOptions}
+                </Select>
+                <p className="text-[15px] text-muted">{t("rescheduleHint")}</p>
+              </ActionForm>
+            </Collapsible>
+          </Card>
+        )}
+
+        {(scheduled || a.status === "checked_in") && (
+          <Card>
+            <Collapsible open={false} label={t("moveTitle")}>
+              <ActionForm action={moveBayAction} submitLabel={t("moveSubmit")}>
+                <input type="hidden" name="id" value={a.id} />
+                <Select id="move-bay" name="bay" label={t("bay")} defaultValue={a.bayId ?? "none"}>
+                  {bayOptions}
+                </Select>
+              </ActionForm>
+            </Collapsible>
+          </Card>
+        )}
+
+        {scheduled && (
+          <Card>
+            <div className="space-y-4">
+              {a.day <= warsawDay(now()) && (
+                <ActionForm action={noShowAction} submitLabel={t("noShow")} confirm={t("noShowConfirm")}>
+                  <input type="hidden" name="id" value={a.id} />
+                </ActionForm>
+              )}
+              <Collapsible open={false} label={t("cancelTitle")}>
+                <ActionForm action={staffCancelAction} submitLabel={t("cancelSubmit")} variant="danger" confirm={t("cancelConfirm")}>
+                  <input type="hidden" name="id" value={a.id} />
+                  <Field id="reason" name="reason" label={t("cancelReason")} />
+                </ActionForm>
+              </Collapsible>
+            </div>
+          </Card>
+        )}
+      </div>
+    </Page>
+  );
+}

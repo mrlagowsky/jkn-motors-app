@@ -4,16 +4,17 @@ import { getTranslations } from "next-intl/server";
 import { Eyebrow } from "@/components/brand/speed-lines";
 import { ActionForm } from "@/components/ui/action-form";
 import { buttonClass } from "@/components/ui/button-styles";
-import { Card, EmptyState, Page, ScreenHeader } from "@/components/ui/layout";
+import { Card, EmptyState, Notice, Page, ScreenHeader } from "@/components/ui/layout";
 import { warsawDay } from "@/lib/calendar";
-import { formatDateTime, formatKm } from "@/lib/format";
+import { formatDayLong, formatDateTime, formatKm } from "@/lib/format";
 import { requireCustomer } from "@/server/auth/next";
+import { appointmentRequestIds, bookingConfig, customerAppointments, dropOffTime } from "@/server/booking/service";
 import { now } from "@/server/clock";
 import { eventsForCustomer } from "@/server/events/service";
 import { openRemindersForVehicles } from "@/server/reminders/service";
 import { requestsOfCustomer } from "@/server/requests/service";
 import { customerGarage } from "@/server/visits/queries";
-import { doneElsewhereAction, snoozeReminderAction } from "../engagement-actions";
+import { cancelBookingAction, doneElsewhereAction, snoozeReminderAction } from "../engagement-actions";
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getTranslations("customer.appointments");
@@ -32,23 +33,29 @@ export default async function AppointmentsPage({ searchParams }: PageProps<"/ter
   const sp = await searchParams;
   const only = typeof sp.auto === "string" ? sp.auto : null;
   const highlight = typeof sp.wizyta === "string" ? sp.wizyta : null;
+  const justBooked = typeof sp.rezerwacja === "string" ? sp.rezerwacja : null;
   const t = await getTranslations("customer.appointments");
   const tc = await getTranslations("car");
   const te = await getTranslations("events");
   const cars = await customerGarage(actor);
   const shownCars = only && cars.some((c) => c.id === only) ? cars.filter((c) => c.id === only) : cars;
-  const [reminders, requests, invitations] = await Promise.all([
+  const [reminders, requests, invitations, bookings, withBooking, booking] = await Promise.all([
     openRemindersForVehicles(shownCars.map((c) => c.id)),
     requestsOfCustomer(actor),
     eventsForCustomer(actor.user.id),
+    customerAppointments(actor),
+    appointmentRequestIds(actor.user.id),
+    bookingConfig(),
   ]);
+  const shownBookings = only ? bookings.filter((b) => b.appointment.vehicleId === only) : bookings;
   const today = warsawDay(now());
   const carName = (id: string | null) => {
     const c = cars.find((x) => x.id === id);
     return c ? c.nickname || `${c.make} ${c.model}` : "";
   };
+  // Dates confirmed on a request; those that took a bay are listed with the bookings.
   const confirmed = requests
-    .filter((r) => r.type === "appointment" && r.appointmentAt && r.appointmentAt > now())
+    .filter((r) => r.type === "appointment" && r.appointmentAt && r.appointmentAt > now() && !withBooking.has(r.id))
     .sort((a, b) => a.appointmentAt!.getTime() - b.appointmentAt!.getTime());
   const waiting = requests.filter((r) => r.type === "appointment" && r.status !== "closed");
 
@@ -67,10 +74,34 @@ export default async function AppointmentsPage({ searchParams }: PageProps<"/ter
       )}
 
       <div className="space-y-6">
-        {confirmed.length > 0 && (
+        {justBooked && bookings.some((b) => b.appointment.id === justBooked) && <Notice tone="success">{t("bookedNow")}</Notice>}
+        {(confirmed.length > 0 || shownBookings.length > 0) && (
           <section>
             <Eyebrow className="mb-3">{t("booked")}</Eyebrow>
             <ul className="space-y-3">
+              {shownBookings.map(({ appointment: a, canChange }) => (
+                <Card as="li" key={a.id} className={justBooked === a.id || (a.requestId && highlight === a.requestId) ? "border-red/70" : ""}>
+                  <p className="display text-2xl">{formatDayLong(a.day)}</p>
+                  <p className="text-lg">{t("dropOff", { part: t(a.part === "morning" ? "partMorning" : "partAfternoon"), time: dropOffTime(booking, a.part) })}</p>
+                  <p className="mt-1">{carName(a.vehicleId)} · {a.what}</p>
+                  {a.endDay !== a.day && <p className="text-[15px] text-muted">{t("staysUntil", { date: formatDayLong(a.endDay) })}</p>}
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <a href={`/terminy/ics/${a.id}`} className={buttonClass("secondary")}>{t("addToCalendar")}</a>
+                    {canChange && <Link href={`/terminy/zmien/${a.id}` as Route} className={buttonClass("secondary")}>{t("change")}</Link>}
+                    {canChange && (
+                      <ActionForm action={cancelBookingAction} submitLabel={t("cancel")} variant="ghost" block={false} confirm={t("cancelConfirm")} className="contents">
+                        <input type="hidden" name="id" value={a.id} />
+                      </ActionForm>
+                    )}
+                  </div>
+                  {!canChange && (
+                    <p className="mt-3 text-[15px] text-muted">
+                      {t("tooLate")}{" "}
+                      <Link href={`/wiadomosci?auto=${a.vehicleId}` as Route} className="font-semibold text-ink underline underline-offset-4">{t("writeToUs")}</Link>
+                    </p>
+                  )}
+                </Card>
+              ))}
               {confirmed.map((r) => (
                 <Card as="li" key={r.id} className={highlight === r.id ? "border-red/70" : ""}>
                   <p className="display text-2xl">{formatDateTime(r.appointmentAt!)}</p>

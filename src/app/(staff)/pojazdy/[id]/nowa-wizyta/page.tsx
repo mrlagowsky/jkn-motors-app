@@ -2,7 +2,11 @@ import type { Metadata } from "next";
 import { getTranslations } from "next-intl/server";
 import { notFound } from "next/navigation";
 import { Page, ScreenHeader } from "@/components/ui/layout";
+import { formatDayLong } from "@/lib/format";
+import { warsawDay } from "@/lib/calendar";
 import { requireStaff } from "@/server/auth/next";
+import { bookingConfig, dropOffTime, nextAppointmentForVehicle } from "@/server/booking/service";
+import { now } from "@/server/clock";
 import { isDomainError } from "@/server/errors";
 import { getSettings } from "@/server/settings/service";
 import { getVehicleForStaff } from "@/server/vehicles/service";
@@ -17,7 +21,7 @@ export async function generateMetadata(): Promise<Metadata> {
 export default async function NewVisitPage({ params, searchParams }: PageProps<"/pojazdy/[id]/nowa-wizyta">) {
   const actor = await requireStaff();
   const { id } = await params;
-  const { wpis } = await searchParams;
+  const { wpis, rezerwacja } = await searchParams;
   let data;
   try {
     data = await getVehicleForStaff(actor, id);
@@ -27,7 +31,10 @@ export default async function NewVisitPage({ params, searchParams }: PageProps<"
   }
   const t = await getTranslations("checkIn");
   const backfill = wpis === "historyczny";
-  const [staff, checklists] = await Promise.all([staffDirectory(), getSettings("checklists")]);
+  const [staff, checklists, next, booking] = await Promise.all([staffDirectory(), getSettings("checklists"), nextAppointmentForVehicle(id), bookingConfig()]);
+  // The car's booking: the one opened from the Terminarz, or today's.
+  const appointment = next && (next.id === rezerwacja || next.day <= warsawDay(now())) ? next : null;
+  const tb = await getTranslations("customer.appointments");
   return (
     <Page>
       <ScreenHeader eyebrow={`${data.vehicle.make} ${data.vehicle.model}${data.vehicle.plate ? ` · ${data.vehicle.plate}` : ""}`} title={backfill ? t("backfillTitle") : t("title")} />
@@ -38,6 +45,15 @@ export default async function NewVisitPage({ params, searchParams }: PageProps<"
         backfill={backfill}
         defaultUnit={data.vehicle.origin === "usa" ? "mi" : "km"}
         meId={actor.user.id}
+        booking={
+          appointment
+            ? {
+                id: appointment.id,
+                what: appointment.what,
+                when: `${formatDayLong(appointment.day)}, ${tb("dropOff", { part: tb(appointment.part === "morning" ? "partMorning" : "partAfternoon"), time: dropOffTime(booking, appointment.part) })}`,
+              }
+            : null
+        }
       />
     </Page>
   );

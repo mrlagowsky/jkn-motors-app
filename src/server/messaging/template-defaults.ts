@@ -79,6 +79,14 @@ export const TEMPLATE_DEFAULTS: TemplateDefault[] = [
     labelPl: "Przypomnienie przed wizytą (kilka dni wcześniej)",
     bodyPl: "{dzień} o {godzina} przyjmujemy {pojazd}. Chcesz zmienić termin? Zrobisz to w aplikacji: {link}",
   },
+  // Booking (phase 3): staff cancelled a booked date.
+  {
+    key: "appointment_cancelled",
+    channel: "sms",
+    kind: "operational",
+    labelPl: "Wizyta odwołana przez warsztat",
+    bodyPl: "JKN Motors: musimy odwołać wizytę {data} ({pojazd}).[[ {powód}.]] Przepraszamy — wybierz nowy termin w aplikacji: {link}",
+  },
   // Status changes. Which statuses notify is an admin setting (default:
   // checked_in, waiting_parts, ready). Push opens the app directly, so push
   // bodies carry no link; SMS always ends with one (spec §6).
@@ -336,6 +344,22 @@ TEMPLATE_DEFAULTS.push(
     labelPl: "Termin potwierdzony (push)",
     subject: "Termin potwierdzony",
     bodyPl: "{data}, godz. {godzina} — czekamy na {pojazd}.",
+  },
+  {
+    key: "appointment_cancelled",
+    channel: "email",
+    kind: "operational",
+    labelPl: "Wizyta odwołana przez warsztat (e-mail)",
+    subject: "Odwołana wizyta {data}",
+    bodyPl: "Cześć {imię},\n\nmusimy odwołać wizytę {data} ({pojazd}).[[ {powód}.]] Przepraszamy za kłopot.\n\nWybierz nowy termin: {link}",
+  },
+  {
+    key: "appointment_cancelled",
+    channel: "push",
+    kind: "operational",
+    labelPl: "Wizyta odwołana przez warsztat (push)",
+    subject: "Odwołana wizyta",
+    bodyPl: "Wizyta {data} ({pojazd}) odwołana.[[ {powód}.]] Wybierz nowy termin.",
   },
   {
     key: "question_answered",

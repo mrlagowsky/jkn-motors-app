@@ -23,6 +23,8 @@ export async function CustomerVisitView({ view, signInNext }: { view: View; /** 
   const { visit, items, totals, changes, media, updates, team } = view;
   const reached = changes.map((c) => c.to);
   const active = !["delivered", "cancelled"].includes(visit.status);
+  // Until the car is finished, the list is the scope of work rather than work done.
+  const workOngoing = active && visit.status !== "ready" && !visit.isBackfill;
   // A waiting initial quote already lists the proposed items with their prices.
   const inQuote = view.quotes.some((q) => q.status === "sent" && q.type === "initial");
   return (
@@ -94,7 +96,7 @@ export async function CustomerVisitView({ view, signInNext }: { view: View; /** 
       )}
 
       {!inQuote && <Card>
-        <Eyebrow className="mb-3">{visit.workProposed ? t("itemsProposed") : t("items")}</Eyebrow>
+        <Eyebrow className="mb-3">{visit.workProposed ? t("itemsProposed") : workOngoing ? t("itemsInProgress") : t("items")}</Eyebrow>
         {items.length === 0 ? (
           <p className="text-muted">{t("itemsEmpty")}</p>
         ) : (
@@ -106,11 +108,18 @@ export async function CustomerVisitView({ view, signInNext }: { view: View; /** 
                   {i.gross != null && <span className="shrink-0">{formatMoney(i.gross)}</span>}
                 </p>
                 <p className="text-[15px] text-muted">
-                  {[tl(`kinds.${i.kind}`), i.component, i.performedBy ? t("doneBy", { name: i.performedBy }) : null].filter(Boolean).join(" · ")}
+                  {[
+                    // Done work in the past tense; work still to do as what it will be.
+                    i.performedBy || !workOngoing ? tl(`kinds.${i.kind}`) : tl(`kindsPlanned.${i.kind}`),
+                    i.component,
+                    i.performedBy ? t("doneBy", { name: i.performedBy }) : null,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
                 </p>
                 {i.description && <p className="text-[15px]">{i.description}</p>}
                 {i.parts.length > 0 && <p className="text-[15px] text-muted">{t("parts", { list: i.parts.map((p) => `${p.qty}× ${p.name}${p.brand ? ` ${p.brand}` : ""}`).join(", ") })}</p>}
-                {i.torqueConfirmed && <p className="text-[13px] text-success">{t("torque")}</p>}
+                {i.torqueConfirmed && (i.performedBy || !workOngoing) && <p className="text-[13px] text-success">{t("torque")}</p>}
                 {i.net != null && <p className="text-[13px] text-muted">{formatMoney(i.net)} {tl("net")} · {tl("vat")} {i.vatRate}%</p>}
               </li>
             ))}

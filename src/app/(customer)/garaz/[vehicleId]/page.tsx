@@ -8,7 +8,7 @@ import { Gallery } from "@/components/media/gallery";
 import { ActionForm } from "@/components/ui/action-form";
 import { buttonClass } from "@/components/ui/button-styles";
 import { CountUp } from "@/components/ui/count-up";
-import { Field } from "@/components/ui/field";
+import { Field, Select } from "@/components/ui/field";
 import { ChevronRightIcon } from "@/components/ui/icons";
 import { Card, EmptyState, Page } from "@/components/ui/layout";
 import { formatDate, formatKm, formatMoney } from "@/lib/format";
@@ -86,16 +86,30 @@ export default async function CarPage({ params, searchParams }: PageProps<"/gara
           <Eyebrow className="mb-3">{t("mileage")}</Eyebrow>
           <p className="display mb-4 text-3xl">
             {mileage ? (
-              <>
-                <CountUp value={mileage.valueKm} /> {tl("km")}
-              </>
+              // A US car's odometer reads miles: show what the customer sees on the dash.
+              mileage.unit === "mi" ? (
+                <>
+                  <CountUp value={mileage.value} /> {tl("mi")}
+                  <span className="mt-1 block text-[15px] font-normal normal-case tracking-normal text-muted">{formatKm(mileage.valueKm)}</span>
+                </>
+              ) : (
+                <>
+                  <CountUp value={mileage.valueKm} /> {tl("km")}
+                </>
+              )
             ) : (
               "—"
             )}
           </p>
           <ActionForm action={updateMileageAction} submitLabel={t("updateMileage")}>
             <input type="hidden" name="vehicleId" value={vehicle.id} />
-            <Field id="mileage" name="mileage" inputMode="numeric" label={`${t("mileage")} (${tl("km")})`} />
+            <div className="grid grid-cols-[1fr_auto] gap-2">
+              <Field id="mileage" name="mileage" inputMode="numeric" label={t("mileage")} />
+              <Select id="unit" name="unit" label={t("unit")} defaultValue={vehicle.origin === "usa" ? "mi" : "km"}>
+                <option value="km">{tl("km")}</option>
+                <option value="mi">{tl("mi")}</option>
+              </Select>
+            </div>
           </ActionForm>
         </Card>
 

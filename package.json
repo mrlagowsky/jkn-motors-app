@@ -24,7 +24,10 @@
     "db:seed:demo": "tsx --env-file-if-exists=.env scripts/seed.ts --demo",
     "db:demo:remove": "tsx --env-file-if-exists=.env scripts/seed.ts --remove-demo",
     "admin:create": "tsx --env-file-if-exists=.env scripts/create-admin.ts",
-    "dev:totp": "tsx --env-file-if-exists=.env scripts/dev-totp.ts"
+    "dev:totp": "tsx --env-file-if-exists=.env scripts/dev-totp.ts",
+    "demo:setup": "npm run db:migrate && npm run db:seed:demo",
+    "demo:code": "tsx --env-file-if-exists=.env scripts/demo-code.ts",
+    "demo:start": "concurrently -k -n web,worker -c red,gray \"next start\" \"npm run worker\""
   },
   "dependencies": {
     "@date-fns/tz": "^1.5.0",

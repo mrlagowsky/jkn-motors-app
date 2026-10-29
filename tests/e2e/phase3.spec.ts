@@ -95,3 +95,53 @@ test("Quotes: sent from the visit, accepted in the app (R1 recorded, repair star
   await expect(page.getByText("Zrobię przy następnej wizycie")).toBeVisible();
   await expect(page.getByRole("link", { name: "Otwórz wycenę" })).toHaveAttribute("href", `/wizyty/${visit.id}?tab=pozycje#wycena`);
 });
+
+test("Booking: the customer picks a free drop-off and moves it; staff find it in the Terminarz and check the car in from it", async ({ page, browser }) => {
+  const h = await helpers();
+  const { db } = await import("@/server/db/client");
+  const { settings } = await import("@/server/db/schema/catalog");
+  const { appointments } = await import("@/server/db/schema/booking");
+  const { eq } = await import("drizzle-orm");
+  await db.insert(settings).values({ key: "booking", value: { days: [1, 2, 3, 4, 5], morningAt: "08:00", afternoonAt: "13:00" } });
+  const kuba = await h.createStaff({ email: "kuba@e2e.test", role: "admin", firstName: "Kuba" });
+  const ewa = await h.createCustomerRow({ phone: "+48600100400", email: "ewa@e2e.test", firstName: "Ewa" });
+  const { createVehicle } = await import("@/server/vehicles/service");
+  const { vehicle } = await createVehicle(h.actorFor(kuba), ewa.id, { make: "BMW", model: "M3", origin: "eu", plate: "WX 346EW" });
+
+  // Ewa books the first free drop-off for a mechanical job.
+  const customer = await newPhone(browser);
+  await customerSignIn(customer.page, "600 100 400");
+  await customer.page.goto("/umow");
+  await expect(customer.page.getByText("Kiedy przywieziesz auto?")).toBeVisible();
+  const first = await customer.page.locator("input[name=slot]:not([disabled])").first().getAttribute("value");
+  await customer.page.locator("label", { has: customer.page.locator(`input[value="${first}"]`) }).click();
+  await customer.page.getByLabel("Co mamy zrobić?").fill("Wymiana oleju");
+  await customer.page.getByRole("button", { name: "Rezerwuję" }).click();
+  await expect(customer.page).toHaveURL(/\/terminy\?rezerwacja=/);
+  await expect(customer.page.getByText("Zarezerwowane. Potwierdzenie wysłaliśmy — do zobaczenia!")).toBeVisible();
+
+  // She moves it to the next free half-day.
+  await customer.page.getByRole("link", { name: "Zmień termin" }).click();
+  const moveTo = await customer.page.locator("input[name=slot]:not([disabled])").nth(1).getAttribute("value");
+  await customer.page.locator("label", { has: customer.page.locator(`input[value="${moveTo}"]`) }).click();
+  await customer.page.getByRole("button", { name: "Zmień na ten termin" }).click();
+  await expect(customer.page).toHaveURL(/\/terminy\?rezerwacja=/);
+  const [booked] = await db.select().from(appointments).where(eq(appointments.vehicleId, vehicle.id));
+  expect(`${booked.day}:${booked.part === "morning" ? 0 : 1}`).toBe(moveTo);
+  await customer.ctx.close();
+
+  // Kuba finds it in the Terminarz and checks the car in from the booking.
+  await staffSignIn(page, "kuba@e2e.test", kuba.id);
+  await page.goto(`/terminarz?dzien=${booked.day}`);
+  await page.getByRole("link", { name: /BMW M3/ }).first().click();
+  await expect(page).toHaveURL(new RegExp(`/terminarz/${booked.id}$`));
+  await page.getByRole("link", { name: "Przyjmij auto" }).click();
+  await expect(page.getByText(/Przyjęcie z rezerwacji/)).toBeVisible();
+  await expect(page.getByLabel("Prośba klienta (jego słowami)")).toHaveValue("Wymiana oleju");
+  await page.getByLabel("Przebieg przy przyjęciu").fill("154000");
+  await page.getByRole("button", { name: "Przyjmij auto" }).click();
+  await expect(page).toHaveURL(/\/wizyty\/[0-9a-f-]{36}$/);
+  const [after] = await db.select().from(appointments).where(eq(appointments.id, booked.id));
+  expect(after.status).toBe("checked_in");
+  expect(after.visitId).not.toBeNull();
+});

@@ -13,10 +13,11 @@ import { ChevronRightIcon } from "@/components/ui/icons";
 import { Card, EmptyState, Page } from "@/components/ui/layout";
 import { StatusChip, staffStatusLabel } from "@/components/ui/status";
 import { Tabs } from "@/components/ui/tabs";
-import { formatDate, formatKm, formatMoney } from "@/lib/format";
+import { formatDate, formatDayLong, formatKm, formatMoney } from "@/lib/format";
 import { formatPhone } from "@/lib/identity";
 import { requireStaff } from "@/server/auth/next";
 import { hasCapability } from "@/server/authz/capabilities";
+import { bookingConfig, dropOffTime, nextAppointmentForVehicle } from "@/server/booking/service";
 import { isDomainError } from "@/server/errors";
 import { coverUrlFor, mediaForVehicle } from "@/server/media/service";
 import { openRemindersForVehicle } from "@/server/reminders/service";
@@ -65,7 +66,8 @@ export default async function VehiclePage({ params, searchParams }: PageProps<"/
   const covers = await coverUrlFor([vehicle.coverPhotoId]);
   const coverUrl = vehicle.coverPhotoId ? covers.get(vehicle.coverPhotoId) : null;
   const canCosts = hasCapability(actor.user, "costs.view");
-  const media = await getSettings("media");
+  const [media, booking, nextBooking] = await Promise.all([getSettings("media"), bookingConfig(), nextAppointmentForVehicle(id)]);
+  const tb = await getTranslations("booking");
 
   return (
     <Page>
@@ -112,6 +114,16 @@ export default async function VehiclePage({ params, searchParams }: PageProps<"/
           <ChevronRightIcon />
         </Link>
       )}
+      {nextBooking && !activeVisit && (
+        <Link href={`/terminarz/${nextBooking.id}` as Route} className="mb-5 flex min-h-touch items-center justify-between gap-3 rounded-card border border-line bg-bg2 px-4 py-3 hover:border-muted">
+          <span>
+            <span className="label block text-muted">{tb("nextBooking")}</span>
+            <span className="font-bold">{`${formatDayLong(nextBooking.day)}, ${tb(nextBooking.part).toLowerCase()} · ${dropOffTime(booking, nextBooking.part)}`}</span>
+            <span className="block text-[15px] text-muted">{nextBooking.what}</span>
+          </span>
+          <ChevronRightIcon />
+        </Link>
+      )}
       <div className="mb-8 grid grid-cols-2 gap-3 sm:grid-cols-3">
         {activeVisit?.status === "ready" ? (
           // Work finished: the next step is handing the car over; after that it can be checked in again.
@@ -120,6 +132,9 @@ export default async function VehiclePage({ params, searchParams }: PageProps<"/
           <Link href={`/wizyty/${activeVisit.id}?tab=aktualnosci` as Route} className={`${buttonClass("primary")} col-span-2 sm:col-span-1`}>{t("addUpdate")}</Link>
         ) : (
           <Link href={`/pojazdy/${vehicle.id}/nowa-wizyta` as Route} className={`${buttonClass("primary")} col-span-2 sm:col-span-1`}>{t("newVisit")}</Link>
+        )}
+        {booking.enabled && vehicle.status !== "archived" && (
+          <Link href={`/pojazdy/${vehicle.id}/rezerwacja` as Route} className={buttonClass("secondary")}>{tb("newTitle")}</Link>
         )}
         <Link href={`/pojazdy/${vehicle.id}/przypomnienie` as Route} className={buttonClass("secondary")}>{t("addReminder")}</Link>
         <Link href={`/pojazdy/${vehicle.id}/rekomendacja` as Route} className={buttonClass("secondary")}>{t("addRecommendation")}</Link>

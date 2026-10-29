@@ -47,6 +47,7 @@ export async function checkInAction(_prev: FormState, form: FormData): Promise<F
       assignedEmployeeIds: form.getAll("assigned").filter((v): v is string => typeof v === "string"),
       intakeChecked: form.getAll("intake").filter((v): v is string => typeof v === "string"),
       backfill: backfill ? { date: str(form, "backfillDate"), externalWorkshopName: str(form, "externalWorkshop") || null } : null,
+      appointmentId: str(form, "appointmentId") || null,
     });
     visitId = visit.id;
   } catch (err) {
