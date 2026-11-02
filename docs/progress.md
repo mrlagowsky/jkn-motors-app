@@ -118,9 +118,17 @@ The owner chose the first Release 2 items: **online quote approval** (package US
 ### Owner request (29.10.2026)
 - **W warsztacie** now answers "what is here and what is coming": cars being worked on, cars waiting on the premises with the reason, and all planned arrivals with the job, bay and time — sorted by arrival date, earliest or latest first, with missed arrivals flagged (A-67). Covered by an end-to-end scenario and integration tests.
 
+### Owner feedback (02.11.2026)
+- **Umów wizytę by services:** the customer ticks what the car needs (serwis / przegląd mechaniczny, oględziny przedzakupowe, wulkanizacja, klimatyzacja, naprawa powypadkowa, konwersja auta z USA, zabezpieczenie antykorozyjne, modyfikacje / tuning — several at once), the day and the hour the car comes, or "Jeszcze nie wiem — w godzinach 8:00–18:00", which can be set later in "Zmień termin". The category tabs, renovation and "zostaje u nas do…" are gone from the customer's screens; lengths and the bodywork bay are per service in Ustawienia (A-60, A-68). The request form, staff bookings, the Terminarz, the board, check-in prefill, calendar files and the reminder SMS follow the same model; old bookings were migrated (8:00 / 13:00).
+- **R4:** the final quality check needs an experienced person (new capability "Kontrola jakości", default for employees, not for assistants), who may check their own work (A-69). Demo: an assistant account whose work Krzysztof checks.
+- **"Prace zakończone"** = ready for pickup, not handed over; the status card now says so (A-70).
+- **Archiwum** (W warsztacie → Archiwum): handed-over cars by date with search and month headings (A-71); the demo has each car's earlier visits.
+- Also: the Zespół form lists every capability from one shared list (it used to drop unknown ones on save); hours read "8:00" everywhere; days too soon for the notice aren't shown as "brak miejsc".
+- **Tests:** 136 unit/integration tests, 14 Playwright scenarios.
+
 ### Assumptions made this phase
-See `docs/assumptions.md` A-56 … A-67.
+See `docs/assumptions.md` A-56 … A-71.
 
 ### Missing / next
-- Owner: booking weekdays and drop-off times (Q38) — online booking is off until set; job lengths and rules (Q39, Q40); walk-ins and capacity (Q41); quote validity and texts (Q42, Q43).
+- Owner: booking weekdays (Q38) — online booking is off until set; lengths per service and the bodywork bay (Q39); rules (Q40); walk-ins and capacity (Q41); quote validity and texts (Q42, Q43); who counts as experienced for R4 (Q44).
 - Remaining Release 2 items: threaded messaging, service book PDF, ratings and Google reviews, ownership transfer, plate blurring, CSV import, win-back automation.

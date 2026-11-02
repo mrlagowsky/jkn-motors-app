@@ -6,10 +6,11 @@ import { ChevronRightIcon } from "@/components/ui/icons";
 import { EmptyState, Notice, Page, ScreenHeader } from "@/components/ui/layout";
 import { StatusChip } from "@/components/ui/status";
 import { Tabs } from "@/components/ui/tabs";
+import { describeJob } from "@/lib/booking";
 import { addDaysToDay, daysBetween, warsawDay } from "@/lib/calendar";
-import { formatDateTime, formatDayLong, formatDayShort, formatTime } from "@/lib/format";
+import { formatDateTime, formatDayLong, formatDayShort, formatHour } from "@/lib/format";
 import { requireStaff } from "@/server/auth/next";
-import { bookingConfig, dropOffTime, plannedArrivals, requestsWithoutDate, type PlannedArrival } from "@/server/booking/service";
+import { bookingConfig, plannedArrivals, requestsWithoutDate, type PlannedArrival } from "@/server/booking/service";
 import { now } from "@/server/clock";
 import { openQuoteVisitIds } from "@/server/quotes/service";
 import { staffDirectory, workshopBoard } from "@/server/visits/queries";
@@ -39,9 +40,11 @@ export default async function WorkshopPage({ searchParams }: PageProps<"/warszta
   const latestFirst = kolejnosc === "najpozniej";
   const t = await getTranslations("staff.workshop");
   const tw = await getTranslations("workshopBoard");
+  const ta = await getTranslations("archive");
   const tl = await getTranslations("labels");
   const tq = await getTranslations("quotes");
   const tb = await getTranslations("booking");
+  const ts = await getTranslations("bookingServices");
   const [rows, open, planned, waitingRequests, staff, booking] = await Promise.all([
     workshopBoard(actor, { mine }),
     openQuoteVisitIds(),
@@ -117,7 +120,9 @@ export default async function WorkshopPage({ searchParams }: PageProps<"/warszta
   };
 
   const arrivalRow = (p: PlannedArrival) => {
-    const time = p.part ? dropOffTime(booking, p.part) : formatTime(p.at);
+    // No hour yet: the car comes some time during opening hours ("8–18").
+    const time = p.time ? formatHour(p.time) : `${Number(booking.openFrom.slice(0, 2))}–${Number(booking.openTo.slice(0, 2))}`;
+    const job = [describeJob(p.services, p.what, (k) => ts(k)), p.category].filter(Boolean).join(" · ");
     return (
       <li key={`${p.kind}-${p.id}`}>
         <Link
@@ -125,7 +130,7 @@ export default async function WorkshopPage({ searchParams }: PageProps<"/warszta
           className="flex min-h-touch items-center gap-3 py-3 hover:text-red2"
         >
           <span className="flex w-[4.5rem] shrink-0 flex-col items-center rounded-[10px] border border-line px-1 py-2 text-center">
-            <span className="text-[12px] leading-tight text-muted">{p.part ? tb(p.part) : tw("hour")}</span>
+            <span className="text-[12px] leading-tight text-muted">{p.time ? tw("hour") : tw("hourAny")}</span>
             <span className="font-bold tabular-nums">{time}</span>
           </span>
           <span className="min-w-0 flex-1 space-y-0.5">
@@ -134,7 +139,7 @@ export default async function WorkshopPage({ searchParams }: PageProps<"/warszta
               {p.vip && <span className="rounded border border-red px-1 text-[11px] text-red2">{tl("vip")}</span>}
             </span>
             <span className="block text-[15px] text-muted">{[p.plate, `${p.customerFirst} ${p.customerLast}`.trim()].filter(Boolean).join(" · ")}</span>
-            {p.what && <span className="block text-[15px]">{[p.what, p.category].filter(Boolean).join(" · ")}</span>}
+            {job && <span className="block text-[15px]">{job}</span>}
             <span className="block text-[13px] text-muted">
               {[
                 p.missed ? formatDayShort(p.day) : null,
@@ -162,6 +167,7 @@ export default async function WorkshopPage({ searchParams }: PageProps<"/warszta
         items={[
           { key: "auta", label: tb("tabCars"), href: "/warsztat", count: onSiteCount },
           { key: "terminarz", label: tb("title"), href: "/terminarz" },
+          { key: "archiwum", label: ta("title"), href: "/warsztat/archiwum" },
         ]}
       />
 

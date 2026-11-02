@@ -20,7 +20,7 @@ export type DomainErrorCode =
   | "rule_r2_extra_approval"
   | "rule_r3_diagnosis_video"
   | "rule_r4_quality_check"
-  | "rule_r4_same_person"
+  | "rule_r4_not_qualified"
   | "rule_r5_torque"
   | "rule_r6_parts_shown"
   | "rule_r7_protection"

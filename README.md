@@ -60,7 +60,7 @@ Demo accounts (after `db:seed:demo`), all on the reserved `.test` domain:
 
 | Who | Sign in |
 |---|---|
-| Kuba (admin), Bartek, Krzysztof | `/zespol/logowanie`, e-mail `kuba@demo.jkn.test` etc., password = `DEMO_STAFF_PASSWORD` from `.env`, 2FA code from `npm run demo:code -- kuba@demo.jkn.test` |
+| Kuba (admin), Bartek, Krzysztof, Asystent | `/zespol/logowanie`, e-mail `kuba@demo.jkn.test` etc., password = `DEMO_STAFF_PASSWORD` from `.env`, 2FA code from `npm run demo:code -- kuba@demo.jkn.test` |
 | Customers Marcin, Ola, Tomasz, Ewa | `/logowanie`, `marcin@demo.jkn.test` or `600 000 101` (…104); the code from `npm run demo:code -- 600000101` or the dev outbox |
 
 The demo seed also builds a small workshop (cars, visits, a waiting quote, a car ready to hand over, bookings) — see [`docs/DEMO.md`](docs/DEMO.md) for what is where.

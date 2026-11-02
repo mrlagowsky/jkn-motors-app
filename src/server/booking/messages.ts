@@ -47,14 +47,19 @@ export async function cancelAppointmentReminders(tx: Tx, customerId: string, pat
     );
 }
 
+/**
+ * `time` null: the customer comes some time during opening hours — the
+ * messages say "godz. 08:00–18:00".
+ */
 export async function sendAppointmentMessages(
   tx: Tx,
-  opts: { customerId: string; vehicleId: string; day: string; time: string; path: string; senderId: string | null },
+  opts: { customerId: string; vehicleId: string; day: string; time: string | null; path: string; senderId: string | null },
 ) {
-  const at = warsawTime(opts.day, opts.time);
+  const { openFrom, openTo } = await getSettings("booking", tx);
+  const at = warsawTime(opts.day, opts.time ?? openFrom);
   const [vehicle] = await tx.select().from(vehicles).where(eq(vehicles.id, opts.vehicleId)).limit(1);
   const [customer] = await tx.select({ phone: users.phone }).from(users).where(eq(users.id, opts.customerId)).limit(1);
-  const vars = { ...appointmentVars(at), pojazd: vehicle ? vehicleLabel(vehicle) : "" };
+  const vars = { data: appointmentVars(at).data, godzina: opts.time ?? `${openFrom}–${openTo}`, pojazd: vehicle ? vehicleLabel(vehicle) : "" };
   await notifyCustomer(tx, {
     customerId: opts.customerId,
     templateKey: "appointment_confirmed",

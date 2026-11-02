@@ -1,18 +1,27 @@
 import { and, asc, desc, eq, gte, inArray, lte, ne, sql } from "drizzle-orm";
 import {
   availability,
+  BOOKING_SERVICES,
   bayIsFree,
   DAY_PARTS,
   dayLoad,
+  dropOffHours,
   freeBay,
+  isBookingService,
   isOpenDay,
+  needKey,
+  partForTime,
+  requirementsFor,
   span,
+  TIME_RE,
   type BayType,
   type CapacityBay,
   type DayPart,
   type HalfDay,
+  type Need,
 } from "@/lib/booking";
-import { addDaysToDay, warsawDay, warsawTime } from "@/lib/calendar";
+import { addDaysToDay, warsawClock, warsawDay, warsawTime } from "@/lib/calendar";
+import { formatHour } from "@/lib/format";
 import { vehicleLabel } from "@/lib/vehicle";
 import { recordAudit } from "../audit/log";
 import { assertAdmin, assertStaff, auditContext, type Actor } from "../authz/actor";
@@ -40,15 +49,15 @@ import { appointmentVars, cancelAppointmentReminders, sendAppointmentMessages } 
 /**
  * Online booking against bay capacity (phase 3, package US-C03, US-S01/S08).
  *
- * Customers pick a free half-day ("rano" / "po południu") for a service
- * category; the booking takes the first free bay of the right type for as many
- * half-days as the category needs. Staff book, move, cancel and mark no-shows
- * from the Terminarz, and may book without a bay. Until the admin sets the
- * booking days and drop-off times ([BRAK]), customers send a request instead.
+ * Customers choose what they need (several services, owner 02.11.2026), a day
+ * and the hour they bring the car — or "jeszcze nie wiem — w godzinach
+ * otwarcia". Capacity is counted in half-days: the booking takes the first
+ * free bay of the right type for as long as the longest chosen service needs
+ * (settings; customers never see it). Staff book, move, cancel and mark
+ * no-shows from the Terminarz, and may book without a bay. Until the admin
+ * sets the booking days ([BRAK]), customers send a request instead.
  */
 
-export const BOOKING_CATEGORIES = ["mechanika", "renowacje", "modyfikacje", "usa"] as const;
-export type BookingCategory = (typeof BOOKING_CATEGORIES)[number];
 export type Appointment = typeof appointments.$inferSelect;
 
 /** Bookings that hold their bay. */
@@ -58,14 +67,15 @@ const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 export async function bookingConfig(conn: DbOrTx = db) {
   const s = await getSettings("booking", conn);
-  return { ...s, enabled: s.days.length > 0 && !!s.morningAt && !!s.afternoonAt };
+  return { ...s, enabled: s.days.length > 0 };
 }
 type Config = Awaited<ReturnType<typeof bookingConfig>>;
+type Hours = Pick<Config, "openFrom" | "openTo">;
 
-export const dropOffTime = (c: Pick<Config, "morningAt" | "afternoonAt">, part: DayPart) => (part === "morning" ? c.morningAt : c.afternoonAt) ?? "08:00";
-const startOf = (c: Config, a: HalfDay) => warsawTime(a.day, dropOffTime(c, a.part));
-const bayTypeFor = (c: Config, category: BookingCategory): BayType => (c.bodywork[category] ? "bodywork" : "mechanical");
-const isCategory = (v: string | null | undefined): v is BookingCategory => BOOKING_CATEGORIES.includes(v as BookingCategory);
+/** When the car is due: its hour, or opening time when the customer doesn't know yet. */
+const startOf = (c: Hours, a: { day: string; arrivalTime: string | null }) => warsawTime(a.day, a.arrivalTime ?? c.openFrom);
+/** "09:00", or the opening hours when no hour was given: "08:00–18:00". */
+export const arrivalLabel = (c: Hours, time: string | null) => (time ? formatHour(time) : `${formatHour(c.openFrom)}–${formatHour(c.openTo)}`);
 
 /** Where messages about a booking point; a booking made from a request keeps the request's link. */
 export const appointmentPath = (a: { id: string; requestId: string | null }) => (a.requestId ? `/terminy?wizyta=${a.requestId}` : `/terminy?rezerwacja=${a.id}`);
@@ -91,59 +101,88 @@ async function capacity(conn: DbOrTx, fromDay: string, toDay: string, excludeId?
   return { bays: bayRows as CapacityBay[], bookings, closures };
 }
 
-/** The starts a customer may pick: open days, after the notice period, within the horizon. */
-function customerStarts(c: Config) {
-  const today = warsawDay(now());
-  const earliest = now().getTime() + c.minNoticeHours * 3_600_000;
-  const out: HalfDay[] = [];
-  for (let d = today; d <= addDaysToDay(today, c.horizonDays); d = addDaysToDay(d, 1)) {
-    if (!isOpenDay(d, c.days)) continue;
-    for (const part of DAY_PARTS) if (startOf(c, { day: d, part }).getTime() >= earliest) out.push({ day: d, part });
-  }
-  return out;
-}
+/** What a day offers for one need: drop-off hours, and whether "jeszcze nie wiem" is possible. */
+export type DayOffer = { flexible: boolean; hours: string[] };
 
 /**
- * The customer's picker: the open days in the horizon and, per category, the
- * starts with a free bay. `excludeId`: the booking being moved does not block itself.
+ * The customer's picker: the open days in the horizon and, for every
+ * combination of bay type and length the services can add up to, which hours
+ * of each day still have a free bay. An hour before `splitAt` needs the
+ * morning, a later one the afternoon; "jeszcze nie wiem" needs the morning.
+ * `excludeId`: the booking being moved does not block itself.
  */
-export async function bookingOptions(opts: { excludeId?: string } = {}) {
+export async function bookingOptions(opts: { excludeId?: string; need?: Need } = {}) {
   const c = await bookingConfig();
   if (!c.enabled) return { enabled: false as const };
-  const starts = customerStarts(c);
-  const from = warsawDay(now());
+  const today = warsawDay(now());
+  const earliest = now().getTime() + c.minNoticeHours * 3_600_000;
+  const hours = dropOffHours(c.openFrom, c.openTo);
+  // Days too soon for the notice aren't listed (they aren't full).
+  const lastHour = hours.at(-1) ?? c.openFrom;
+  const days: string[] = [];
+  for (let d = today; d <= addDaysToDay(today, c.horizonDays); d = addDaysToDay(d, 1)) {
+    if (isOpenDay(d, c.days) && warsawTime(d, lastHour).getTime() >= earliest) days.push(d);
+  }
+  const starts = days.flatMap((day) => DAY_PARTS.map((part) => ({ day, part })));
   // Long jobs starting near the horizon run past it.
-  const cap = await capacity(db, from, addDaysToDay(from, c.horizonDays + 120), opts.excludeId);
-  const free = Object.fromEntries(
-    BOOKING_CATEGORIES.map((cat) => {
-      const map = availability({ starts, halfDays: c.halfDays[cat], weekdays: c.days, type: bayTypeFor(c, cat), ...cap });
-      return [cat, [...map].filter(([, bay]) => bay).map(([key]) => key)];
-    }),
-  ) as Record<BookingCategory, string[]>;
+  const cap = await capacity(db, today, addDaysToDay(today, c.horizonDays + 120), opts.excludeId);
+  const lengths = [...new Set(BOOKING_SERVICES.map((s) => c.halfDays[s]))];
+  const needs: Need[] = (["mechanical", "bodywork"] as const).flatMap((type) => lengths.map((halfDays) => ({ type, halfDays })));
+  // A booking being moved may hold a length staff set by hand.
+  if (opts.need && !needs.some((n) => needKey(n) === needKey(opts.need!))) needs.push(opts.need);
+  const offers: Record<string, Record<string, DayOffer>> = {};
+  for (const need of needs) {
+    const free = availability({ starts, halfDays: need.halfDays, weekdays: c.days, type: need.type, ...cap });
+    const byDay: Record<string, DayOffer> = {};
+    for (const day of days) {
+      const morning = !!free.get(`${day}:0`);
+      const afternoon = !!free.get(`${day}:1`);
+      const offer = {
+        flexible: morning && warsawTime(day, c.openFrom).getTime() >= earliest,
+        hours: hours.filter((h) => (h < c.splitAt ? morning : afternoon) && warsawTime(day, h).getTime() >= earliest),
+      };
+      if (offer.flexible || offer.hours.length) byDay[day] = offer;
+    }
+    offers[needKey(need)] = byDay;
+  }
   return {
     enabled: true as const,
-    days: [...new Set(starts.map((s) => s.day))],
-    times: { morning: c.morningAt!, afternoon: c.afternoonAt! },
-    halfDays: c.halfDays,
-    free,
+    days,
+    hours,
+    openFrom: c.openFrom,
+    openTo: c.openTo,
+    rules: { halfDays: c.halfDays, bodywork: c.bodywork },
+    offers,
   };
 }
 
-function validSlot(slot: HalfDay | null | undefined): slot is HalfDay {
-  return !!slot && DATE.test(slot.day) && DAY_PARTS.includes(slot.part);
+/** The chosen day and hour ("" or null: no hour yet). */
+export type ArrivalInput = { day: string; time: string | null };
+
+function validArrival(c: Hours, a: ArrivalInput | null | undefined): FieldIssue[] {
+  if (!a || !DATE.test(a.day)) return [{ field: "day", code: "slot_pick" }];
+  if (a.time && (!TIME_RE.test(a.time) || a.time < c.openFrom || a.time >= c.openTo)) return [{ field: "time", code: "invalid_time" }];
+  return [];
 }
 
-/** Customers: an offered start. Staff: any open day from today on. */
-function assertSlotAllowed(c: Config, slot: HalfDay, staff: boolean) {
-  if (!isOpenDay(slot.day, c.days)) throw new DomainError("slot_unavailable");
+/** Customers: an offered day and hour. Staff: any open day from today on. */
+function assertArrivalAllowed(c: Config, a: ArrivalInput, staff: boolean) {
+  if (!isOpenDay(a.day, c.days)) throw new DomainError("slot_unavailable");
   if (staff) {
-    if (slot.day < warsawDay(now())) throw validationError([{ field: "day", code: "invalid_date" }]);
+    if (a.day < warsawDay(now())) throw validationError([{ field: "day", code: "invalid_date" }]);
     return;
   }
-  const t = startOf(c, slot).getTime();
-  if (t < now().getTime() + c.minNoticeHours * 3_600_000 || slot.day > addDaysToDay(warsawDay(now()), c.horizonDays)) {
+  const t = startOf(c, { day: a.day, arrivalTime: a.time }).getTime();
+  if (t < now().getTime() + c.minNoticeHours * 3_600_000 || a.day > addDaysToDay(warsawDay(now()), c.horizonDays)) {
     throw new DomainError("slot_unavailable");
   }
+}
+
+/** The capacity need of a booking: from its services; older bookings keep the type of their bay. */
+async function needOf(tx: Tx, c: Config, a: Appointment): Promise<Need> {
+  if (a.services.length) return { halfDays: a.halfDays, type: requirementsFor(a.services, c).type };
+  const [bay] = a.bayId ? await tx.select({ type: bays.type }).from(bays).where(eq(bays.id, a.bayId)).limit(1) : [];
+  return { halfDays: a.halfDays, type: bay?.type ?? "mechanical" };
 }
 
 /**
@@ -172,15 +211,26 @@ const lockBooking = (tx: Tx) => tx.execute(sql`select pg_advisory_xact_lock(hash
 
 export type BookingInput = {
   vehicleId: string;
-  categoryId: string;
-  what: string;
+  /** BOOKING_SERVICES keys, one or more. */
+  services: string[];
+  /** In the customer's own words (optional when services say it all). */
+  what?: string | null;
   note?: string | null;
-  slot: HalfDay | null;
+  arrival: ArrivalInput | null;
   reminderId?: string | null;
   recommendationId?: string | null;
   /** Staff only: "auto", a bay id or "none". */
   bay?: string | null;
+  /** Staff only: how many half-days it holds the bay, instead of the services' length. */
+  halfDays?: number | null;
 };
+
+/** At least one service, or (staff) a description; unknown keys dropped. */
+function validServices(services: string[], what: string, staff: boolean): { services: string[]; issues: FieldIssue[] } {
+  const chosen = [...new Set(services.filter(isBookingService))];
+  const ok = chosen.length > 0 || (staff && !!what);
+  return { services: chosen, issues: ok ? [] : [{ field: "services", code: "services_required" }] };
+}
 
 /** "Umów wizytę" with a free date (US-C03), or a booking made by staff (US-S01). */
 export async function bookAppointment(actor: Actor, input: BookingInput) {
@@ -188,24 +238,26 @@ export async function bookAppointment(actor: Actor, input: BookingInput) {
   if (staff) assertStaff(actor);
   const c = await bookingConfig();
   if (!c.enabled) throw new DomainError("booking_disabled");
-  const issues: FieldIssue[] = [];
-  const what = input.what.trim().slice(0, 500);
-  if (!what) issues.push({ field: "what", code: "required" });
-  if (!isCategory(input.categoryId)) issues.push({ field: "categoryId", code: "required" });
-  if (!validSlot(input.slot)) issues.push({ field: "slot", code: "slot_pick" });
+  const what = input.what?.trim().slice(0, 500) ?? "";
+  const { services, issues } = validServices(input.services, what, staff);
+  issues.push(...validArrival(c, input.arrival));
+  const override = staff && input.halfDays != null ? input.halfDays : null;
+  if (override != null && (!Number.isInteger(override) || override < 1 || override > 60)) issues.push({ field: "halfDays", code: "invalid" });
   if (issues.length) throw validationError(issues);
-  const category = input.categoryId as BookingCategory;
-  const slot = input.slot!;
-  assertSlotAllowed(c, slot, staff);
+  const arrival = { day: input.arrival!.day, time: input.arrival!.time || null };
+  assertArrivalAllowed(c, arrival, staff);
   if (!UUID.test(input.vehicleId)) throw new DomainError("not_found");
+  const need = requirementsFor(services, c);
+  const halfDays = override ?? need.halfDays;
+  const part = partForTime(arrival.time, c.splitAt);
 
   return db.transaction(async (tx) => {
     await lockBooking(tx);
     const [vehicle] = await tx.select().from(vehicles).where(eq(vehicles.id, input.vehicleId)).limit(1);
     // A customer books only their own cars; anyone else's is "not found".
     if (!vehicle || vehicle.status === "archived" || (!staff && vehicle.currentOwnerId !== actor.user.id)) throw new DomainError("not_found");
-    const slots = span(slot, c.halfDays[category], c.days);
-    const bayId = await pickBay(tx, { staff, choice: input.bay, type: bayTypeFor(c, category), slots });
+    const slots = span({ day: arrival.day, part }, halfDays, c.days);
+    const bayId = await pickBay(tx, { staff, choice: input.bay, type: need.type, slots });
 
     const reminderIds: string[] = [];
     if (input.reminderId && UUID.test(input.reminderId)) {
@@ -229,12 +281,13 @@ export async function bookAppointment(actor: Actor, input: BookingInput) {
         customerId: vehicle.currentOwnerId,
         vehicleId: vehicle.id,
         bayId,
-        day: slot.day,
-        part: slot.part,
+        day: arrival.day,
+        part,
+        arrivalTime: arrival.time,
         endDay: last.day,
         endPart: last.part,
-        halfDays: c.halfDays[category],
-        categoryId: category,
+        halfDays,
+        services,
         what,
         note: input.note?.trim().slice(0, 1000) || null,
         source: staff ? "staff" : "online",
@@ -248,7 +301,7 @@ export async function bookAppointment(actor: Actor, input: BookingInput) {
       customerId: row.customerId,
       vehicleId: row.vehicleId,
       day: row.day,
-      time: dropOffTime(c, row.part),
+      time: row.arrivalTime,
       path: appointmentPath(row),
       senderId: staff ? actor.user.id : null,
     });
@@ -256,7 +309,7 @@ export async function bookAppointment(actor: Actor, input: BookingInput) {
       entity: "appointment",
       entityId: row.id,
       action: "create",
-      after: { vehicleId: row.vehicleId, day: row.day, part: row.part, endDay: row.endDay, endPart: row.endPart, bayId, category, source: row.source },
+      after: { vehicleId: row.vehicleId, day: row.day, arrivalTime: row.arrivalTime, endDay: row.endDay, endPart: row.endPart, bayId, services, halfDays, source: row.source },
     });
     return row;
   });
@@ -269,15 +322,25 @@ export async function bookAppointment(actor: Actor, input: BookingInput) {
 export async function appointmentFromRequest(
   tx: Tx,
   actor: Actor,
-  request: { id: string; customerId: string; vehicleId: string; what: string; note: string | null; reminderIds: string[]; recommendationId: string | null },
+  request: {
+    id: string;
+    customerId: string;
+    vehicleId: string;
+    services: string[];
+    what: string;
+    note: string | null;
+    reminderIds: string[];
+    recommendationId: string | null;
+  },
   at: { day: string; time: string },
 ) {
   const c = await bookingConfig(tx);
   if (!c.enabled) return null;
   await lockBooking(tx);
-  const part: DayPart = at.time >= (c.afternoonAt ?? "12:00") ? "afternoon" : "morning";
-  const halfDays = c.halfDays.mechanika;
-  const slots = isOpenDay(at.day, c.days) ? span({ day: at.day, part }, halfDays, c.days) : [{ day: at.day, part }];
+  const part = partForTime(at.time, c.splitAt);
+  const services = request.services.filter(isBookingService);
+  const need = requirementsFor(services, c);
+  const slots = isOpenDay(at.day, c.days) ? span({ day: at.day, part }, need.halfDays, c.days) : [{ day: at.day, part }];
   const cap = await capacity(tx, slots[0].day, slots[slots.length - 1].day);
   const last = slots[slots.length - 1];
   const [row] = await tx
@@ -285,15 +348,16 @@ export async function appointmentFromRequest(
     .values({
       customerId: request.customerId,
       vehicleId: request.vehicleId,
-      // No free lift: the car is still expected, without a bay.
-      bayId: freeBay(cap.bays, "mechanical", slots, cap.bookings, cap.closures),
+      // No free bay: the car is still expected, without one.
+      bayId: freeBay(cap.bays, need.type, slots, cap.bookings, cap.closures),
       day: at.day,
       part,
+      arrivalTime: at.time,
       endDay: last.day,
       endPart: last.part,
       halfDays: slots.length,
-      categoryId: "mechanika",
-      what: request.what || "Wizyta",
+      services,
+      what: request.what,
       note: request.note,
       source: "request",
       requestId: request.id,
@@ -341,37 +405,39 @@ async function lockAppointment(tx: Tx, actor: Actor, id: string) {
 }
 
 /** Customers change or cancel up to `changeUntilHours` before the drop-off; later, they call. */
-export function canCustomerChange(c: Pick<Config, "changeUntilHours" | "morningAt" | "afternoonAt">, a: { day: string; part: DayPart; status: string }) {
-  return a.status === "scheduled" && warsawTime(a.day, dropOffTime(c, a.part)).getTime() - now().getTime() >= c.changeUntilHours * 3_600_000;
+export function canCustomerChange(c: Pick<Config, "changeUntilHours" | "openFrom" | "openTo">, a: { day: string; arrivalTime: string | null; status: string }) {
+  return a.status === "scheduled" && startOf(c, a).getTime() - now().getTime() >= c.changeUntilHours * 3_600_000;
 }
 
-/** Another date (and for staff, another bay). */
-export async function rescheduleAppointment(actor: Actor, id: string, input: { slot: HalfDay | null; bay?: string | null }) {
+/** Another day or hour (and for staff, another bay). */
+export async function rescheduleAppointment(actor: Actor, id: string, input: { arrival: ArrivalInput | null; bay?: string | null }) {
   const staff = actor.user.role !== "customer";
   const c = await bookingConfig();
   if (!c.enabled) throw new DomainError("booking_disabled");
-  if (!validSlot(input.slot)) throw validationError([{ field: "slot", code: "slot_pick" }]);
-  const slot = input.slot;
+  const issues = validArrival(c, input.arrival);
+  if (issues.length) throw validationError(issues);
+  const arrival = { day: input.arrival!.day, time: input.arrival!.time || null };
+  const part = partForTime(arrival.time, c.splitAt);
   return db.transaction(async (tx) => {
     const a = await lockAppointment(tx, actor, id);
     if (a.status !== "scheduled") throw new DomainError("invalid_state");
     if (!staff && !canCustomerChange(c, a)) throw new DomainError("too_late_to_change");
-    assertSlotAllowed(c, slot, staff);
+    assertArrivalAllowed(c, arrival, staff);
     await lockBooking(tx);
-    const category: BookingCategory = isCategory(a.categoryId) ? a.categoryId : "mechanika";
-    const slots = span(slot, a.halfDays, c.days);
-    const bayId = await pickBay(tx, { staff, choice: input.bay, type: bayTypeFor(c, category), slots, excludeId: a.id });
+    const need = await needOf(tx, c, a);
+    const slots = span({ day: arrival.day, part }, need.halfDays, c.days);
+    const bayId = await pickBay(tx, { staff, choice: input.bay, type: need.type, slots, excludeId: a.id });
     const last = slots[slots.length - 1];
     const [row] = await tx
       .update(appointments)
-      .set({ day: slot.day, part: slot.part, endDay: last.day, endPart: last.part, bayId })
+      .set({ day: arrival.day, part, arrivalTime: arrival.time, endDay: last.day, endPart: last.part, bayId })
       .where(eq(appointments.id, a.id))
       .returning();
     await sendAppointmentMessages(tx, {
       customerId: row.customerId,
       vehicleId: row.vehicleId,
       day: row.day,
-      time: dropOffTime(c, row.part),
+      time: row.arrivalTime,
       path: appointmentPath(row),
       senderId: staff ? actor.user.id : null,
     });
@@ -379,8 +445,8 @@ export async function rescheduleAppointment(actor: Actor, id: string, input: { s
       entity: "appointment",
       entityId: a.id,
       action: "reschedule",
-      before: { day: a.day, part: a.part, bayId: a.bayId },
-      after: { day: row.day, part: row.part, bayId: row.bayId },
+      before: { day: a.day, arrivalTime: a.arrivalTime, bayId: a.bayId },
+      after: { day: row.day, arrivalTime: row.arrivalTime, bayId: row.bayId },
     });
     return row;
   });
@@ -395,7 +461,7 @@ export async function moveToBay(actor: Actor, id: string, bay: string) {
     if (a.status !== "scheduled" && a.status !== "checked_in") throw new DomainError("invalid_state");
     await lockBooking(tx);
     const slots = c.enabled ? span({ day: a.day, part: a.part }, a.halfDays, c.days) : [{ day: a.day, part: a.part }];
-    const bayId = await pickBay(tx, { staff: true, choice: bay, type: "mechanical", slots, excludeId: a.id });
+    const bayId = await pickBay(tx, { staff: true, choice: bay, type: (await needOf(tx, c, a)).type, slots, excludeId: a.id });
     await tx.update(appointments).set({ bayId }).where(eq(appointments.id, a.id));
     await recordAudit(tx, auditContext(actor), { entity: "appointment", entityId: a.id, action: "move_bay", before: { bayId: a.bayId }, after: { bayId } });
   });
@@ -678,8 +744,10 @@ export type PlannedArrival = {
   /** When the car is due: the drop-off time of a booking, the confirmed time of a request. */
   at: Date;
   day: string;
-  part: DayPart | null;
+  /** "HH:MM", or null when the customer will come some time during opening hours. */
+  time: string | null;
   endDay: string | null;
+  services: string[];
   vehicleId: string;
   make: string;
   model: string;
@@ -758,8 +826,9 @@ export async function plannedArrivals(actor: Actor): Promise<PlannedArrival[]> {
     id: a.id,
     at: startOf(c, a),
     day: a.day,
-    part: a.part,
+    time: a.arrivalTime,
     endDay: a.endDay !== a.day ? a.endDay : null,
+    services: a.services,
     vehicleId: a.vehicleId,
     make: r.make,
     model: r.model,
@@ -782,8 +851,9 @@ export async function plannedArrivals(actor: Actor): Promise<PlannedArrival[]> {
       id: r.id,
       at: r.appointmentAt,
       day: warsawDay(r.appointmentAt),
-      part: null,
+      time: warsawClock(r.appointmentAt),
       endDay: null,
+      services: r.payload.services ?? [],
       vehicleId: r.vehicleId,
       make: v.make,
       model: v.model,

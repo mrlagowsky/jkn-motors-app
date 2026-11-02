@@ -13,6 +13,56 @@ export const DAY_PARTS: readonly DayPart[] = ["morning", "afternoon"];
 export type HalfDay = { day: string; part: DayPart };
 
 export type BayType = "mechanical" | "bodywork";
+
+/**
+ * What a customer can book (owner, 02.11.2026), several at once. Labels:
+ * messages "bookingServices.<key>". How long each holds a bay and whether it
+ * needs the bodywork bay are settings, never shown to the customer.
+ */
+export const BOOKING_SERVICES = ["serwis", "ogledziny", "wulkanizacja", "klimatyzacja", "powypadkowa", "usa", "antykorozja", "tuning"] as const;
+export type BookingService = (typeof BOOKING_SERVICES)[number];
+export const isBookingService = (v: string): v is BookingService => (BOOKING_SERVICES as readonly string[]).includes(v);
+
+export type ServiceRules = { halfDays: Record<BookingService, number>; bodywork: Record<BookingService, boolean> };
+export type Need = { halfDays: number; type: BayType };
+
+/** The longest of the chosen services; the bodywork bay when any of them needs it. Nothing chosen: a service. */
+export function requirementsFor(services: readonly string[], rules: ServiceRules): Need {
+  const chosen = services.filter(isBookingService);
+  if (chosen.length === 0) return { halfDays: rules.halfDays.serwis, type: "mechanical" };
+  return {
+    halfDays: Math.max(...chosen.map((s) => rules.halfDays[s])),
+    type: chosen.some((s) => rules.bodywork[s]) ? "bodywork" : "mechanical",
+  };
+}
+
+/** Key of one capacity need, e.g. "mechanical:2". */
+export const needKey = (n: Need) => `${n.type}:${n.halfDays}`;
+
+export const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+/**
+ * The half-day a drop-off falls in. Without a time ("jeszcze nie wiem —
+ * w godzinach 8–18") the car may come at opening, so it holds the bay from the morning.
+ */
+export function partForTime(time: string | null, splitAt: string): DayPart {
+  return time && time >= splitAt ? "afternoon" : "morning";
+}
+
+/** Full hours a car can be dropped off: from opening until an hour before closing (8:00 … 17:00 for 8–18). */
+export function dropOffHours(from: string, to: string): string[] {
+  const [fh, fm] = from.split(":").map(Number);
+  const [th, tm] = to.split(":").map(Number);
+  const out: string[] = [];
+  // A full hour fits while it starts before closing (18:30 closing still takes 18:00).
+  for (let h = fm > 0 ? fh + 1 : fh; h < th || (h === th && tm > 0); h++) out.push(`${String(h).padStart(2, "0")}:00`);
+  return out;
+}
+
+/** What the car comes for: the chosen services, then the customer's own words. */
+export function describeJob(services: readonly string[], what: string | null | undefined, label: (s: BookingService) => string) {
+  return [services.filter(isBookingService).map(label).join(", "), what?.trim()].filter(Boolean).join(" — ");
+}
 export type CapacityBay = { id: string; type: BayType };
 /** A booking holds its bay from (day, part) to (endDay, endPart), inclusive. */
 export type CapacityBooking = { id?: string; bayId: string | null; day: string; part: DayPart; endDay: string; endPart: DayPart };

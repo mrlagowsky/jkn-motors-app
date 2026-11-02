@@ -98,12 +98,13 @@ test("Scenario 2: visit rules R1–R7 from check-in to handover", async ({ page,
   await expect(page).toHaveURL(/tab=pozycje/);
   await expect(page.getByText("Wymiana wycieraczek")).toBeVisible();
 
-  // R4: the mechanic cannot pass his own quality check.
+  // R4: the final quality check is for an experienced person (quality.check) — Bartek lacks it here.
   await page.goto(visitUrl);
   await moveTo(page, "Kontrola jakości");
   await expect(page.locator("main header")).toContainText("Kontrola jakości");
   await page.goto(`${visitUrl}?tab=kontrola`);
-  await expect(page.getByText(/Masz wpisane prace przy tym aucie/)).toBeVisible();
+  await expect(page.getByText(/Końcową kontrolę jakości robi osoba doświadczona/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Zatwierdź kontrolę" })).toHaveCount(0);
 
   // Kuba finishes the work through the quality check, then hands the car over (R6).
   const boss = await newPhone(browser);

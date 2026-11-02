@@ -5,10 +5,11 @@ import { Eyebrow } from "@/components/brand/speed-lines";
 import { ActionForm } from "@/components/ui/action-form";
 import { buttonClass } from "@/components/ui/button-styles";
 import { Card, EmptyState, Notice, Page, ScreenHeader } from "@/components/ui/layout";
+import { describeJob } from "@/lib/booking";
 import { warsawDay } from "@/lib/calendar";
-import { formatDayLong, formatDateTime, formatKm } from "@/lib/format";
+import { formatDayLong, formatDateTime, formatHour, formatKm } from "@/lib/format";
 import { requireCustomer } from "@/server/auth/next";
-import { appointmentRequestIds, bookingConfig, customerAppointments, dropOffTime } from "@/server/booking/service";
+import { appointmentRequestIds, arrivalLabel, bookingConfig, customerAppointments } from "@/server/booking/service";
 import { now } from "@/server/clock";
 import { eventsForCustomer } from "@/server/events/service";
 import { openRemindersForVehicles } from "@/server/reminders/service";
@@ -37,6 +38,7 @@ export default async function AppointmentsPage({ searchParams }: PageProps<"/ter
   const t = await getTranslations("customer.appointments");
   const tc = await getTranslations("car");
   const te = await getTranslations("events");
+  const ts = await getTranslations("bookingServices");
   const cars = await customerGarage(actor);
   const shownCars = only && cars.some((c) => c.id === only) ? cars.filter((c) => c.id === only) : cars;
   const [reminders, requests, invitations, bookings, withBooking, booking] = await Promise.all([
@@ -82,9 +84,9 @@ export default async function AppointmentsPage({ searchParams }: PageProps<"/ter
               {shownBookings.map(({ appointment: a, canChange }) => (
                 <Card as="li" key={a.id} className={justBooked === a.id || (a.requestId && highlight === a.requestId) ? "border-red/70" : ""}>
                   <p className="display text-2xl">{formatDayLong(a.day)}</p>
-                  <p className="text-lg">{t("dropOff", { part: t(a.part === "morning" ? "partMorning" : "partAfternoon"), time: dropOffTime(booking, a.part) })}</p>
-                  <p className="mt-1">{carName(a.vehicleId)} · {a.what}</p>
-                  {a.endDay !== a.day && <p className="text-[15px] text-muted">{t("staysUntil", { date: formatDayLong(a.endDay) })}</p>}
+                  <p className="text-lg">{a.arrivalTime ? t("atHour", { time: formatHour(a.arrivalTime) }) : t("anyHour", { hours: arrivalLabel(booking, null) })}</p>
+                  <p className="mt-1">{[carName(a.vehicleId), describeJob(a.services, a.what, (k) => ts(k))].filter(Boolean).join(" · ")}</p>
+                  {!a.arrivalTime && canChange && <p className="text-[15px] text-muted">{t("setHourLater")}</p>}
                   <div className="mt-3 flex flex-wrap gap-2">
                     <a href={`/terminy/ics/${a.id}`} className={buttonClass("secondary")}>{t("addToCalendar")}</a>
                     {canChange && <Link href={`/terminy/zmien/${a.id}` as Route} className={buttonClass("secondary")}>{t("change")}</Link>}
@@ -105,7 +107,7 @@ export default async function AppointmentsPage({ searchParams }: PageProps<"/ter
               {confirmed.map((r) => (
                 <Card as="li" key={r.id} className={highlight === r.id ? "border-red/70" : ""}>
                   <p className="display text-2xl">{formatDateTime(r.appointmentAt!)}</p>
-                  <p className="mt-1">{carName(r.vehicleId)}{r.payload.what ? ` · ${r.payload.what}` : ""}</p>
+                  <p className="mt-1">{[carName(r.vehicleId), describeJob(r.payload.services ?? [], r.payload.what, (k) => ts(k))].filter(Boolean).join(" · ")}</p>
                   <a href={`/terminy/ics/${r.id}`} className={`${buttonClass("secondary")} mt-3`}>{t("addToCalendar")}</a>
                 </Card>
               ))}
@@ -119,7 +121,7 @@ export default async function AppointmentsPage({ searchParams }: PageProps<"/ter
             <ul className="divide-y divide-line border-y border-line">
               {waiting.map((r) => (
                 <li key={r.id} className="py-3">
-                  <p className="font-semibold">{r.payload.what}</p>
+                  <p className="font-semibold">{describeJob(r.payload.services ?? [], r.payload.what, (k) => ts(k))}</p>
                   <p className="text-[15px] text-muted">{carName(r.vehicleId)} · {t("waitingHint")}</p>
                 </li>
               ))}

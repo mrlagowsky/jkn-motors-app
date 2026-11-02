@@ -14,7 +14,7 @@ import { join } from "node:path";
 import { and, eq, inArray, like, sql } from "drizzle-orm";
 import { hashPassword } from "@/server/auth/password";
 import { newTotpSecret } from "@/server/auth/totp";
-import { DEFAULT_EMPLOYEE_CAPABILITIES, CAPABILITIES } from "@/server/authz/capabilities";
+import { DEFAULT_EMPLOYEE_CAPABILITIES, CAPABILITIES, NO_COSTS_CAPABILITIES } from "@/server/authz/capabilities";
 import { closeDb, db } from "@/server/db/client";
 import { consents, customerProfiles, messageTemplates, outboundMessages, serviceActions, serviceCategories, users, vehicles } from "@/server/db/schema";
 import { LEGACY_BODIES, placeholdersOf, TEMPLATE_DEFAULTS } from "@/server/messaging/template-defaults";
@@ -100,6 +100,8 @@ async function seedDemo() {
       const slug = m.name!.toLowerCase().normalize("NFD").replace(/[^a-z]/g, "");
       return { firstName: m.name!, role: isAdmin ? ("admin" as const) : ("employee" as const), caps: isAdmin ? [] : caps, email: `${slug}@${DEMO_DOMAIN}` };
     });
+  // One of the two mechanic's assistants (team.json, no names yet): no costs, no final quality check (R4).
+  staff.push({ firstName: "Asystent", role: "employee" as const, caps: NO_COSTS_CAPABILITIES, email: `asystent@${DEMO_DOMAIN}` });
   for (const s of staff) {
     const { sealed } = newTotpSecret();
     await db

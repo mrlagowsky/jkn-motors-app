@@ -36,6 +36,17 @@ export function formatDayShort(day: string): string {
   return `${weekdayFmt.format(new Date(`${day}T12:00:00Z`))} ${day.slice(8, 10)}.${day.slice(5, 7)}`;
 }
 
+const monthFmt = new Intl.DateTimeFormat("pl-PL", { timeZone: TZ, month: "long", year: "numeric" });
+
+/** An instant → "Listopad 2026" (in Warsaw). */
+export function formatMonthYear(d: Date): string {
+  const s = monthFmt.format(d);
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+/** A clock time "08:00" → "8:00". */
+export const formatHour = (h: string) => h.replace(/^0(?=\d:)/, "");
+
 /** A calendar day "2026-11-02" → "poniedziałek, 2 listopada". */
 export function formatDayLong(day: string): string {
   return longDayFmt.format(new Date(`${day}T12:00:00Z`));

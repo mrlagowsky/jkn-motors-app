@@ -68,7 +68,8 @@ export const TEMPLATE_DEFAULTS: TemplateDefault[] = [
     channel: "sms",
     kind: "operational",
     labelPl: "Przypomnienie dzień przed wizytą",
-    bodyPl: "Jutro o {godzina} przyjmujemy {pojazd}. Chcesz zmienić termin? Zrobisz to w aplikacji: {link}",
+    // {godzina}: "09:00", or "08:00–18:00" when the customer comes during opening hours.
+    bodyPl: "Jutro, godz. {godzina}, przyjmujemy {pojazd}. Chcesz zmienić termin? Zrobisz to w aplikacji: {link}",
   },
   // Same reminder when the day before has no sending (Sunday, a holiday) and
   // it goes out earlier [PROPOZYCJA]; {dzień} = "W poniedziałek 26.10".
@@ -77,7 +78,7 @@ export const TEMPLATE_DEFAULTS: TemplateDefault[] = [
     channel: "sms",
     kind: "operational",
     labelPl: "Przypomnienie przed wizytą (kilka dni wcześniej)",
-    bodyPl: "{dzień} o {godzina} przyjmujemy {pojazd}. Chcesz zmienić termin? Zrobisz to w aplikacji: {link}",
+    bodyPl: "{dzień}, godz. {godzina}, przyjmujemy {pojazd}. Chcesz zmienić termin? Zrobisz to w aplikacji: {link}",
   },
   // Booking (phase 3): staff cancelled a booked date.
   {
@@ -496,7 +497,11 @@ export const LEGACY_BODIES: Record<string, string[]> = {
   ],
   "progress_update:push": ["Nowe zdjęcia z prac przy {pojazd}. Zobacz: {link}"],
   "appointment_confirmed:sms": ["Czekamy na Ciebie {data}, godz. {godzina}, Kasztanowa 34, Dybów-Kolonia (tuż przy S8). Auto: {pojazd}."],
-  "appointment_reminder:sms": ["Jutro o {godzina} przyjmujemy {pojazd}. Chcesz zmienić termin? Zrobisz to w aplikacji."],
+  "appointment_reminder:sms": [
+    "Jutro o {godzina} przyjmujemy {pojazd}. Chcesz zmienić termin? Zrobisz to w aplikacji.",
+    "Jutro o {godzina} przyjmujemy {pojazd}. Chcesz zmienić termin? Zrobisz to w aplikacji: {link}",
+  ],
+  "appointment_reminder_ahead:sms": ["{dzień} o {godzina} przyjmujemy {pojazd}. Chcesz zmienić termin? Zrobisz to w aplikacji: {link}"],
   "event_reminder:sms": ["JKN Motors: jutro {wydarzenie}, {data_wydarzenia}. Do zobaczenia! {link}"],
   "event_reminder:email": ["Cześć {imię},\n\nprzypominamy: jutro {wydarzenie}, {data_wydarzenia}. Do zobaczenia!\n\nSzczegóły: {link}"],
   // Same body; the title lost its "Jutro:".

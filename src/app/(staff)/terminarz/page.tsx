@@ -7,11 +7,11 @@ import { Field, Select } from "@/components/ui/field";
 import { ChevronRightIcon } from "@/components/ui/icons";
 import { Card, Collapsible, EmptyState, Notice, Page, ScreenHeader } from "@/components/ui/layout";
 import { Tabs } from "@/components/ui/tabs";
-import { DAY_PARTS, holds, type DayPart } from "@/lib/booking";
+import { DAY_PARTS, describeJob, holds, type DayPart } from "@/lib/booking";
 import { addDaysToDay, warsawDay, weekdayOf } from "@/lib/calendar";
-import { formatDayLong, formatDayShort } from "@/lib/format";
+import { formatDayLong, formatDayShort, formatHour } from "@/lib/format";
 import { requireStaff } from "@/server/auth/next";
-import { dayBoard, dropOffTime, weekStrip } from "@/server/booking/service";
+import { dayBoard, weekStrip } from "@/server/booking/service";
 import { now } from "@/server/clock";
 import { staffCounts } from "@/server/visits/queries";
 import { addClosureAction, removeClosureAction } from "./actions";
@@ -38,10 +38,13 @@ export default async function SchedulePage({ searchParams }: PageProps<"/termina
   const monday = addDaysToDay(day, 1 - weekdayOf(day));
   const t = await getTranslations("booking");
   const tw = await getTranslations("staff.workshop");
+  const ts = await getTranslations("bookingServices");
+  const ta = await getTranslations("archive");
   const [board, week, counts] = await Promise.all([dayBoard(actor, day), weekStrip(actor, monday), staffCounts(actor)]);
   const isAdmin = actor.user.role === "admin";
   const href = (d: string) => `/terminarz?dzien=${d}` as Route;
-  const partLabel = (p: DayPart) => `${t(p)} · ${dropOffTime(board.config, p)}`;
+  const { openFrom, splitAt, openTo } = board.config;
+  const partLabel = (p: DayPart) => `${t(p)} · ${p === "morning" ? `${formatHour(openFrom)}–${formatHour(splitAt)}` : `${formatHour(splitAt)}–${formatHour(openTo)}`}`;
 
   const bookingCard = (r: Row, part: DayPart) => {
     const a = r.appointment;
@@ -60,12 +63,13 @@ export default async function SchedulePage({ searchParams }: PageProps<"/termina
             {r.plate ? <span className="font-normal text-muted"> · {r.plate}</span> : null}
           </span>
           <span className="block truncate text-[13px] text-muted">
-            {[`${r.customerFirst} ${r.customerLast}`.trim(), a.what].join(" · ")}
+            {[`${r.customerFirst} ${r.customerLast}`.trim(), describeJob(a.services, a.what, (k) => ts(k))].filter(Boolean).join(" · ")}
           </span>
           <span className="block text-[13px]">
             {[
+              startsHere ? (a.arrivalTime ? t("atHour", { time: formatHour(a.arrivalTime) }) : t("anyHourShort")) : null,
               a.status !== "scheduled" ? t(`status_${a.status}`) : null,
-              !startsHere ? t("continues", { day: formatDayShort(a.day) }) : null,
+              !startsHere ? (a.day === day ? t("continuesMorning") : t("continues", { day: formatDayShort(a.day) })) : null,
               a.endDay !== day ? t("until", { day: formatDayShort(a.endDay) }) : null,
             ]
               .filter(Boolean)
@@ -87,6 +91,7 @@ export default async function SchedulePage({ searchParams }: PageProps<"/termina
         items={[
           { key: "auta", label: t("tabCars"), href: "/warsztat", count: counts.inWorkshop },
           { key: "terminarz", label: t("title"), href: "/terminarz" },
+          { key: "archiwum", label: ta("title"), href: "/warsztat/archiwum" },
         ]}
       />
       {!board.config.enabled && (

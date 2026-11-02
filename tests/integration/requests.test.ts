@@ -51,12 +51,19 @@ const messagesOf = (userId: string, templateKey: string) =>
 describe("appointment requests (spec §8)", () => {
   it("only for the customer's own car and reminder; confirming books the reminder, sends the date and a reminder before the visit", async () => {
     const { admin, ewa, bogdan, porsche, bmw, reminder } = await world();
-    const slots = [{ date: "2027-02-08", part: "morning" as const }];
+    // A day without an hour: "jeszcze nie wiem — w godzinach otwarcia".
+    const slots = [{ date: "2027-02-08", time: null }];
 
     // Another customer's car, or their reminder on one's own car: not found.
     await expect(createAppointmentRequest(actorFor(bogdan), { vehicleId: porsche.id, what: "Opony", slots })).rejects.toMatchObject({ code: "not_found" });
     await expect(createAppointmentRequest(actorFor(bogdan), { vehicleId: bmw.id, what: "Opony", reminderId: reminder.id, slots })).rejects.toMatchObject({ code: "not_found" });
-    await expect(createAppointmentRequest(actorFor(ewa), { vehicleId: porsche.id, what: "Opony", slots: [{ date: "2027-02-01", part: "morning" }] })).rejects.toMatchObject({ code: "validation" });
+    await expect(createAppointmentRequest(actorFor(ewa), { vehicleId: porsche.id, what: "Opony", slots: [{ date: "2027-02-01", time: "09:00" }] })).rejects.toMatchObject({ code: "validation" });
+    // Nothing said about what for: neither a service nor a description.
+    await expect(createAppointmentRequest(actorFor(ewa), { vehicleId: porsche.id, services: [], what: "  ", slots })).rejects.toMatchObject({
+      details: { issues: [{ field: "services", code: "services_required" }] },
+    });
+    const byService = await createAppointmentRequest(actorFor(ewa), { vehicleId: porsche.id, services: ["wulkanizacja", "nonsense"], slots: [{ date: "2027-02-09", time: "14:00" }] });
+    expect(byService.payload).toMatchObject({ services: ["wulkanizacja"], what: null, slots: [{ date: "2027-02-09", time: "14:00" }] });
 
     const request = await createAppointmentRequest(actorFor(ewa), { vehicleId: porsche.id, what: "Wymiana opon na letnie", reminderId: reminder.id, slots });
     expect(request).toMatchObject({ type: "appointment", source: "reminder", status: "new" });
@@ -71,14 +78,14 @@ describe("appointment requests (spec §8)", () => {
     expect((await messagesOf(ewa.id, "appointment_confirmed")).length).toBeGreaterThan(0);
     const [dayBefore] = await messagesOf(ewa.id, "appointment_reminder");
     expect(dayBefore.sendAfter?.toISOString()).toBe(warsawTime("2027-02-09", "10:00").toISOString());
-    expect(dayBefore.bodyRendered).toMatch(/^Jutro o 09:00 przyjmujemy Porsche 911\. .* http/);
+    expect(dayBefore.bodyRendered).toMatch(/^Jutro, godz\. 09:00, przyjmujemy Porsche 911\. .* http/);
 
     // Moved to Monday 15 Feb: the old reminder is withdrawn; Sunday has no sending, so Saturday names the day.
     await confirmAppointment(admin, request.id, { day: "2027-02-15", time: "09:00" });
     expect((await db.select().from(outboundMessages).where(eq(outboundMessages.id, dayBefore.id)))[0].status).toBe("cancelled");
     const [ahead] = await messagesOf(ewa.id, "appointment_reminder_ahead");
     expect(ahead.sendAfter?.toISOString()).toBe(warsawTime("2027-02-13", "10:00").toISOString());
-    expect(ahead.bodyRendered).toMatch(/^W poniedziałek 15\.02 o 09:00 przyjmujemy Porsche 911\./);
+    expect(ahead.bodyRendered).toMatch(/^W poniedziałek 15\.02, godz\. 09:00, przyjmujemy Porsche 911\./);
   });
 });
 

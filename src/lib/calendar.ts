@@ -41,6 +41,12 @@ export function warsawDay(d: Date): string {
   return `${p.year}-${String(p.month).padStart(2, "0")}-${String(p.day).padStart(2, "0")}`;
 }
 
+/** "HH:MM" of an instant, in Warsaw. */
+export function warsawClock(d: Date): string {
+  const p = warsawParts(d);
+  return `${String(p.hour).padStart(2, "0")}:${String(p.minute).padStart(2, "0")}`;
+}
+
 /** The instant at a Warsaw wall-clock time (handles summer/winter time). */
 export function warsawTime(day: string, hhmm = "00:00"): Date {
   const [y, m, d] = day.split("-").map(Number);

@@ -4,126 +4,148 @@ import { useTranslations } from "next-intl";
 import { useContext, useMemo, useState } from "react";
 import { FieldError } from "@/components/ui/field";
 import { FieldErrorsContext } from "@/components/ui/server-form";
-import { formatDayLong, formatDayShort } from "@/lib/format";
+import { needKey, requirementsFor, type BookingService, type ServiceRules } from "@/lib/booking";
+import { formatDayLong, formatDayShort, formatHour } from "@/lib/format";
 
-/** How many days the list shows before "Pokaż kolejne dni". */
-const FIRST_DAYS = 10;
+/** How many days the list shows before "Pokaż kolejne dni" (three working weeks). */
+const FIRST_DAYS = 15;
+
+type DayOffer = { flexible: boolean; hours: string[] };
 
 /**
- * Online booking (US-C03): the service category, then a free drop-off —
- * morning or afternoon of an open day. What is free depends on the category
- * (its bay type and length), so the list follows the chosen one. Posts
- * `categoryId` and `slot` ("YYYY-MM-DD:0" morning, ":1" afternoon).
+ * Online booking (US-C03, owner's changes 02.11.2026): what the car needs
+ * (several services at once), the day, and the hour it comes — or "jeszcze
+ * nie wiem, w godzinach otwarcia". What is free depends on the services (bay
+ * type and length, never shown), so the days follow the choice. Posts
+ * `services`, `day` and `time` ("" = no hour yet).
  */
 export function SlotPicker({
-  categories,
-  defaultCategory,
+  services,
+  rules,
+  offers,
   days,
-  times,
-  free,
-  halfDays,
+  hours,
+  openFrom,
+  openTo,
+  defaultServices = [],
+  fixedNeed,
   current,
 }: {
-  /** Omitted: the category is fixed (moving a booking). */
-  categories?: { id: string; name: string }[];
-  defaultCategory: string;
+  /** Omitted when moving a booking: its services stay. */
+  services?: { key: BookingService; label: string }[];
+  rules: ServiceRules;
+  offers: Record<string, Record<string, DayOffer>>;
   days: string[];
-  times: { morning: string; afternoon: string };
-  free: Record<string, string[]>;
-  halfDays: Record<string, number>;
+  hours: string[];
+  openFrom: string;
+  openTo: string;
+  defaultServices?: string[];
+  /** Moving a booking: the capacity need of its services. */
+  fixedNeed?: string;
   /** The booking being moved, marked in the list. */
-  current?: string | null;
+  current?: { day: string; time: string | null } | null;
 }) {
   const t = useTranslations("customer.book");
   const errors = useContext(FieldErrorsContext);
-  const [category, setCategory] = useState(defaultCategory);
-  const [slot, setSlot] = useState<string | null>(null);
+  const [chosen, setChosen] = useState<string[]>(defaultServices);
+  const [day, setDay] = useState<string | null>(null);
+  const [time, setTime] = useState<string | null>(null);
   const [all, setAll] = useState(false);
-  const freeSet = useMemo(() => new Set(free[category] ?? []), [free, category]);
-  // A choice that isn't free for another category is dropped.
-  const chosen = slot && freeSet.has(slot) ? slot : null;
+  const key = fixedNeed ?? needKey(requirementsFor(chosen, rules));
+  const byDay = useMemo(() => offers[key] ?? {}, [offers, key]);
+  // A day or hour that isn't free for the new choice of services is dropped.
+  const offer = day ? byDay[day] : undefined;
+  const pickedDay = offer ? day : null;
+  const pickedTime =
+    offer && time !== null && (time === "" ? offer.flexible : offer.hours.includes(time)) ? time : offer ? (offer.flexible ? "" : (offer.hours[0] ?? "")) : "";
   const shown = all ? days : days.slice(0, FIRST_DAYS);
-  const length = (n: number) => (n === 1 ? t("lengthHalf") : n % 2 === 0 ? t("lengthDays", { n: n / 2 }) : t("lengthDaysAndHalf", { n: (n - 1) / 2 }));
+  const toggle = (k: string, on: boolean) => setChosen((c) => (on ? [...new Set([...c, k])] : c.filter((x) => x !== k)));
 
   return (
     <>
-      {categories ? (
-        <fieldset>
-          <legend className="label mb-2 text-muted">{t("category")}</legend>
+      {services ? (
+        <fieldset aria-describedby={errors.services ? "services-error" : undefined}>
+          <legend className="label mb-1 text-muted">{t("services")}</legend>
+          <p className="mb-2 text-[15px] text-muted">{t("servicesHint")}</p>
           <div className="grid gap-2 sm:grid-cols-2">
-            {categories.map((c) => (
-              <label
-                key={c.id}
-                className={`flex min-h-touch cursor-pointer items-center gap-3 rounded-card border px-4 py-3 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-red ${
-                  category === c.id ? "border-red bg-red/10" : "border-line hover:border-muted"
-                }`}
-              >
-                <input type="radio" name="categoryId" value={c.id} checked={category === c.id} onChange={() => setCategory(c.id)} className="h-5 w-5 shrink-0 accent-[var(--red)]" />
-                <span>
-                  <span className="block font-semibold">{c.name}</span>
-                  <span className="block text-[13px] text-muted">{t("lengthLine", { length: length(halfDays[c.id] ?? 2) })}</span>
-                </span>
-              </label>
-            ))}
-          </div>
-        </fieldset>
-      ) : (
-        <input type="hidden" name="categoryId" value={category} />
-      )}
-
-      <fieldset aria-describedby={errors.slot ? "slot-error" : undefined}>
-        <legend className="label mb-1 text-muted">{t("pickSlot")}</legend>
-        <p className="mb-3 text-[15px] text-muted">{t("pickSlotHint", { morning: times.morning, afternoon: times.afternoon })}</p>
-        {freeSet.size === 0 ? (
-          <p className="rounded-card border border-line p-4">{t("noSlots")}</p>
-        ) : (
-          <ul className="divide-y divide-line border-y border-line">
-            {shown.map((day) => {
-              const parts = [
-                { key: `${day}:0`, time: times.morning, part: "morning" as const },
-                { key: `${day}:1`, time: times.afternoon, part: "afternoon" as const },
-              ];
-              const anyFree = parts.some((p) => freeSet.has(p.key));
+            {services.map((s) => {
+              const on = chosen.includes(s.key);
               return (
-                <li key={day} className="flex items-center justify-between gap-3 py-2">
-                  <span className={`font-semibold ${anyFree ? "" : "text-muted"}`}>
-                    {formatDayShort(day)}
-                    {!anyFree && <span className="block text-[13px] font-normal">{t("dayFull")}</span>}
-                  </span>
-                  <span className="flex gap-2">
-                    {parts.map((p) => {
-                      const ok = freeSet.has(p.key);
-                      const on = chosen === p.key;
-                      return (
-                        <label
-                          key={p.key}
-                          className={`inline-flex min-h-touch min-w-[5.5rem] items-center justify-center rounded-full border px-3 text-[15px] font-semibold transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-red ${
-                            !ok
-                              ? "cursor-not-allowed border-line text-muted/60 line-through"
-                              : on
-                                ? "border-red bg-red text-on-red"
-                                : "cursor-pointer border-line hover:border-muted"
-                          } ${current === p.key ? "outline-2 outline-offset-2 outline-dashed outline-muted" : ""}`}
-                        >
-                          <input type="radio" name="slot" value={p.key} disabled={!ok} checked={on} onChange={() => setSlot(p.key)} className="sr-only" />
-                          <span className="sr-only">{formatDayLong(day)}, {t(p.part).toLowerCase()}, </span>
-                          {p.time}
-                        </label>
-                      );
-                    })}
-                  </span>
-                </li>
+                <label
+                  key={s.key}
+                  className={`flex min-h-touch cursor-pointer items-center gap-3 rounded-card border px-4 py-3 font-semibold transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-red ${
+                    on ? "border-red bg-red/10" : "border-line hover:border-muted"
+                  }`}
+                >
+                  <input type="checkbox" name="services" value={s.key} checked={on} onChange={(e) => toggle(s.key, e.target.checked)} className="h-5 w-5 shrink-0 accent-[var(--red)]" />
+                  {s.label}
+                </label>
               );
             })}
-          </ul>
+          </div>
+          <FieldError id="services-error">{errors.services}</FieldError>
+        </fieldset>
+      ) : null}
+
+      <fieldset aria-describedby={errors.day ? "day-error" : undefined}>
+        <legend className="label mb-1 text-muted">{t("pickDay")}</legend>
+        {Object.keys(byDay).length === 0 ? (
+          <p className="rounded-card border border-line p-4">{t("noSlots")}</p>
+        ) : (
+          <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
+            {shown.map((d) => {
+              const ok = !!byDay[d];
+              const on = pickedDay === d;
+              return (
+                <label
+                  key={d}
+                  className={`flex min-h-touch flex-col items-center justify-center rounded-[10px] border px-1 py-2 text-center transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-red ${
+                    !ok
+                      ? "cursor-not-allowed border-line text-muted/60"
+                      : on
+                        ? "border-red bg-red text-on-red"
+                        : "cursor-pointer border-line hover:border-muted"
+                  } ${current?.day === d ? "outline-2 outline-offset-2 outline-dashed outline-muted" : ""}`}
+                >
+                  <input type="radio" name="day" value={d} disabled={!ok} checked={on} onChange={() => setDay(d)} className="sr-only" />
+                  <span className="sr-only">{formatDayLong(d)}</span>
+                  <span aria-hidden="true" className="text-[13px] leading-tight">{formatDayShort(d).split(" ")[0]}</span>
+                  <span aria-hidden="true" className={`font-bold leading-tight ${ok ? "" : "line-through"}`}>{formatDayShort(d).split(" ")[1]}</span>
+                  {!ok && <span className="text-[11px] leading-tight">{t("dayFull")}</span>}
+                </label>
+              );
+            })}
+          </div>
         )}
         {!all && days.length > FIRST_DAYS && (
           <button type="button" onClick={() => setAll(true)} className="mt-3 min-h-touch text-[15px] font-semibold underline underline-offset-4">
             {t("moreDays")}
           </button>
         )}
-        <FieldError id="slot-error">{errors.slot}</FieldError>
+        <FieldError id="day-error">{errors.day}</FieldError>
       </fieldset>
+
+      {offer && pickedDay && (
+        <div>
+          <label htmlFor="time" className="label mb-2 block text-muted">{t("pickTime", { day: formatDayLong(pickedDay) })}</label>
+          <select
+            id="time"
+            name="time"
+            value={pickedTime}
+            onChange={(e) => setTime(e.target.value)}
+            aria-invalid={errors.time ? true : undefined}
+            aria-describedby={errors.time ? "time-error" : "time-hint"}
+            className="block min-h-touch w-full rounded-[10px] border border-line bg-bg2 px-4 text-[17px] text-ink focus:border-muted focus:outline-none"
+          >
+            <option value="" disabled={!offer.flexible}>{t("timeFlexible", { from: formatHour(openFrom), to: formatHour(openTo) })}</option>
+            {hours.map((h) => (
+              <option key={h} value={h} disabled={!offer.hours.includes(h)}>{formatHour(h)}</option>
+            ))}
+          </select>
+          <p id="time-hint" className="mt-2 text-[15px] text-muted">{pickedTime === "" ? t("timeFlexibleHint") : t("timeHint")}</p>
+          <FieldError id="time-error">{errors.time}</FieldError>
+        </div>
+      )}
     </>
   );
 }

@@ -1,33 +1,11 @@
 /**
  * Per-employee capabilities (build spec §2). Admins implicitly hold all of them.
  * Customers hold none: their access is scoped by ownership instead.
+ * The keys and presets live in src/lib/capabilities.ts (shared with the team form).
  */
-export const CAPABILITIES = [
-  "customers.create",
-  "customers.vip",
-  "costs.view",
-  "costs.edit",
-  "sms.send",
-  "records.close",
-  "records.edit_closed",
-] as const;
+import { CAPABILITIES, type Capability } from "@/lib/capabilities";
 
-export type Capability = (typeof CAPABILITIES)[number];
-
-/** [PROPOZYCJA] default set for a new employee. */
-export const DEFAULT_EMPLOYEE_CAPABILITIES: Capability[] = [
-  "customers.create",
-  "customers.vip",
-  "costs.view",
-  "costs.edit",
-  "sms.send",
-  "records.close",
-];
-
-/** [PROPOZYCJA] assistants and the video operator: default set, costs hidden. */
-export const NO_COSTS_CAPABILITIES: Capability[] = DEFAULT_EMPLOYEE_CAPABILITIES.filter(
-  (c) => c !== "costs.view" && c !== "costs.edit",
-);
+export { CAPABILITIES, DEFAULT_EMPLOYEE_CAPABILITIES, NO_COSTS_CAPABILITIES, type Capability } from "@/lib/capabilities";
 
 export function isCapability(value: string): value is Capability {
   return (CAPABILITIES as readonly string[]).includes(value);

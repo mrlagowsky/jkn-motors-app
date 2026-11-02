@@ -2,10 +2,11 @@ import type { Metadata } from "next";
 import { getTranslations } from "next-intl/server";
 import { notFound } from "next/navigation";
 import { Page, ScreenHeader } from "@/components/ui/layout";
-import { formatDayLong } from "@/lib/format";
+import { describeJob } from "@/lib/booking";
+import { formatDayLong, formatHour } from "@/lib/format";
 import { warsawDay } from "@/lib/calendar";
 import { requireStaff } from "@/server/auth/next";
-import { bookingConfig, dropOffTime, nextAppointmentForVehicle } from "@/server/booking/service";
+import { arrivalLabel, bookingConfig, nextAppointmentForVehicle } from "@/server/booking/service";
 import { now } from "@/server/clock";
 import { isDomainError } from "@/server/errors";
 import { getSettings } from "@/server/settings/service";
@@ -35,6 +36,7 @@ export default async function NewVisitPage({ params, searchParams }: PageProps<"
   // The car's booking: the one opened from the Terminarz, or today's.
   const appointment = next && (next.id === rezerwacja || next.day <= warsawDay(now())) ? next : null;
   const tb = await getTranslations("customer.appointments");
+  const ts = await getTranslations("bookingServices");
   return (
     <Page>
       <ScreenHeader eyebrow={`${data.vehicle.make} ${data.vehicle.model}${data.vehicle.plate ? ` · ${data.vehicle.plate}` : ""}`} title={backfill ? t("backfillTitle") : t("title")} />
@@ -49,8 +51,8 @@ export default async function NewVisitPage({ params, searchParams }: PageProps<"
           appointment
             ? {
                 id: appointment.id,
-                what: appointment.what,
-                when: `${formatDayLong(appointment.day)}, ${tb("dropOff", { part: tb(appointment.part === "morning" ? "partMorning" : "partAfternoon"), time: dropOffTime(booking, appointment.part) })}`,
+                what: describeJob(appointment.services, appointment.what, (k) => ts(k)),
+                when: `${formatDayLong(appointment.day)}, ${appointment.arrivalTime ? tb("atHour", { time: formatHour(appointment.arrivalTime) }) : tb("anyHour", { hours: arrivalLabel(booking, null) })}`,
               }
             : null
         }

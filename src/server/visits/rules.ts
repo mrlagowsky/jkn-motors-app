@@ -102,11 +102,12 @@ export function transitionBlocker(f: TransitionFacts): DomainErrorCode | null {
 }
 
 /**
- * R4: the quality check is done by a different employee than the ones who
- * performed the items. Returns the blocking rule or null.
+ * R4 (owner, 02.11.2026): the final quality check is done by an experienced
+ * person — an employee with "quality.check" or an admin — who may also check
+ * their own work. An assistant's work is always checked by someone experienced.
  */
-export function qualityCheckBlocker(input: { checkerId: string; performerIds: string[] }): DomainErrorCode | null {
-  return input.performerIds.includes(input.checkerId) ? "rule_r4_same_person" : null;
+export function qualityCheckBlocker(input: { canCheck: boolean }): DomainErrorCode | null {
+  return input.canCheck ? null : "rule_r4_not_qualified";
 }
 
 /** R2: items added after the scope was approved need their own approval. */

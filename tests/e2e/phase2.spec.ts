@@ -58,7 +58,7 @@ test("Scenario 4: a reminder without consent reaches the call list; the customer
   await customerSignIn(customer.page, "600 800 900");
   await customer.page.goto("/terminy");
   await customer.page.locator("li").filter({ hasText: "Wymiana opon na zimowe" }).getByRole("link", { name: "Umów" }).click();
-  await expect(customer.page.getByLabel("Co mamy zrobić?")).toHaveValue("Wymiana opon na zimowe");
+  await expect(customer.page.getByLabel("Opisz krótko, co się dzieje (opcjonalnie)")).toHaveValue("Wymiana opon na zimowe");
   const day = await workingDayAfter(3);
   await customer.page.getByLabel("Dzień 1").fill(day);
   await customer.page.getByRole("button", { name: "Wyślij prośbę" }).click();
@@ -67,7 +67,7 @@ test("Scenario 4: a reminder without consent reaches the call list; the customer
   // Kuba confirms 9:00 on that day.
   await page.goto("/do-kontaktu?tab=prosby");
   await page.getByRole("link", { name: /Prośba o termin/ }).click();
-  await expect(page.getByText(`${ddmm(day)} rano`)).toBeVisible();
+  await expect(page.getByText(`${ddmm(day)} godzina jeszcze nieznana`)).toBeVisible();
   await page.getByLabel("Dzień", { exact: true }).fill(day);
   await page.getByLabel("Godzina").fill("09:00");
   await page.getByRole("button", { name: "Potwierdź i powiadom klienta" }).click();

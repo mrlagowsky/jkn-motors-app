@@ -42,10 +42,15 @@ export const appointments = pgTable(
     part: dayPart().notNull(),
     endDay: date({ mode: "string" }).notNull(),
     endPart: dayPart().notNull(),
-    /** Length in half-days, from the service category (settings). */
+    /** Length in half-days, from the chosen services (settings), or set by staff. */
     halfDays: integer().notNull(),
-    /** Service category from docs/spec/data/services.json. */
+    /** Legacy: the service category of bookings made before 02.11.2026 (now `services`). */
     categoryId: text(),
+    /** What the customer books (src/lib/booking.ts BOOKING_SERVICES), several at once. */
+    services: text().array().notNull().default(sql`'{}'::text[]`),
+    /** "HH:MM" the car is brought in; null = "jeszcze nie wiem — w godzinach otwarcia". */
+    arrivalTime: text(),
+    /** The customer's own words (may be empty when services say it all). */
     what: text().notNull(),
     note: text(),
     status: appointmentStatus().notNull().default("scheduled"),

@@ -74,7 +74,7 @@ export default async function VisitPage({ params, searchParams }: PageProps<"/wi
   const tm = await getTranslations("media");
   const tvp = await getTranslations("vehiclePage");
   const tvf = await getTranslations("vehicleForm");
-  const { visit, vehicle, customer, profile, items, totals, canSeeCosts, changes, media, updates, recommendations, names, performerIds } = data;
+  const { visit, vehicle, customer, profile, items, totals, canSeeCosts, changes, media, updates, recommendations, names } = data;
   const [checklists, mediaSettings, staff, quick] = await Promise.all([
     getSettings("checklists"),
     getSettings("media"),
@@ -175,6 +175,8 @@ export default async function VisitPage({ params, searchParams }: PageProps<"/wi
                   <Notice tone="info">{tq("statusWaiting", { date: formatDateTime(openInitial.sentAt), until: openInitial.validUntil.split("-").reverse().join(".") })}</Notice>
                 </div>
               )}
+              {/* "Prace zakończone" = finished and checked, not handed over yet (owner's question, 02.11). */}
+              {visit.status === "ready" && <p className="mb-4 text-[15px] text-muted">{t("readyMeaning")}</p>}
               <StatusChanger visitId={visit.id} targets={targets} next={next} />
             </Card>
           )}
@@ -517,8 +519,8 @@ export default async function VisitPage({ params, searchParams }: PageProps<"/wi
             )}
             {visit.status !== "quality_check" ? (
               <p className="text-muted">{t("qcNotYet")}</p>
-            ) : performerIds.includes(actor.user.id) ? (
-              <Notice tone="warning">{t("qcSelf")}</Notice>
+            ) : !hasCapability(actor.user, "quality.check") ? (
+              <Notice tone="warning">{t("qcNotQualified")}</Notice>
             ) : (
               <ActionForm action={qualityCheckAction} submitLabel={t("qcSubmit")} variant="primary">
                 <input type="hidden" name="id" value={visit.id} />

@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { warsawDay } from "@/lib/calendar";
 import { sumTotals } from "@/lib/money";
 import { assertStaff, type Actor } from "../authz/actor";
@@ -81,7 +81,6 @@ export async function getVisitForStaff(actor: Actor, visitId: string) {
     updates,
     recommendations: recs,
     names,
-    performerIds: [...new Set(approved.map((i) => i.performedBy).filter((x): x is string => !!x))],
   };
 }
 
@@ -118,6 +117,75 @@ export async function workshopBoard(actor: Actor, opts: { mine?: boolean } = {})
     .where(and(eq(serviceItems.performedBy, actor.user.id), inArray(serviceItems.visitId, rows.map((r) => r.id).concat("00000000-0000-0000-0000-000000000000"))));
   const mineIds = new Set(mine.map((m) => m.visitId));
   return rows.filter((r) => r.assignedEmployeeIds.includes(actor.user.id) || mineIds.has(r.id));
+}
+
+/**
+ * Archiwum (owner, 02.11.2026): the cars handed over, one after another by
+ * the date of handover — newest or oldest first — with what was done. Past
+ * records from paper cards are included; work done at other workshops isn't.
+ * Search by car, plate, customer or visit number (Polish letters optional).
+ */
+export async function deliveredArchive(actor: Actor, opts: { q?: string | null; oldestFirst?: boolean; page?: number; pageSize?: number } = {}) {
+  assertStaff(actor);
+  const pageSize = opts.pageSize ?? 30;
+  const page = Math.max(1, Math.floor(opts.page ?? 1));
+  const q = opts.q?.trim().slice(0, 80) ?? "";
+  const where = and(
+    eq(visits.status, "delivered"),
+    isNull(visits.externalWorkshopName),
+    q
+      ? sql`unaccent(concat_ws(' ', ${vehicles.make}, ${vehicles.model}, ${vehicles.plate}, replace(coalesce(${vehicles.plate}, ''), ' ', ''), ${users.firstName}, ${users.lastName}, ${visits.number})) ilike unaccent(${`%${q.replace(/[%_\\]/g, (c) => `\\${c}`)}%`})`
+      : undefined,
+  );
+  const base = db
+    .select({
+      id: visits.id,
+      number: visits.number,
+      deliveredAt: visits.deliveredAt,
+      checkedInAt: visits.checkedInAt,
+      mileageOutKm: visits.mileageOutKm,
+      isBackfill: visits.isBackfill,
+      vehicleId: vehicles.id,
+      make: vehicles.make,
+      model: vehicles.model,
+      plate: vehicles.plate,
+      customerId: users.id,
+      customerFirst: users.firstName,
+      customerLast: users.lastName,
+    })
+    .from(visits)
+    .innerJoin(vehicles, eq(vehicles.id, visits.vehicleId))
+    .innerJoin(users, eq(users.id, visits.customerId))
+    .where(where);
+  const [rows, [{ total }]] = await Promise.all([
+    base
+      .orderBy(opts.oldestFirst ? asc(visits.deliveredAt) : desc(visits.deliveredAt), opts.oldestFirst ? asc(visits.number) : desc(visits.number))
+      .limit(pageSize)
+      .offset((page - 1) * pageSize),
+    db
+      .select({ total: sql<number>`count(*)::int` })
+      .from(visits)
+      .innerJoin(vehicles, eq(vehicles.id, visits.vehicleId))
+      .innerJoin(users, eq(users.id, visits.customerId))
+      .where(where),
+  ]);
+  const items = rows.length
+    ? await db
+        .select()
+        .from(serviceItems)
+        .where(and(inArray(serviceItems.visitId, rows.map((r) => r.id)), eq(serviceItems.approvalStatus, "approved")))
+        .orderBy(asc(serviceItems.sortOrder))
+    : [];
+  const canSeeCosts = hasCapability(actor.user, "costs.view");
+  return {
+    rows: rows.map((r) => {
+      const its = items.filter((i) => i.visitId === r.id);
+      return { ...r, itemNames: its.map((i) => i.name), gross: canSeeCosts ? sumTotals(its).gross : null };
+    }),
+    total,
+    page,
+    pages: Math.max(1, Math.ceil(total / pageSize)),
+  };
 }
 
 export async function vehicleHistoryForStaff(actor: Actor, vehicleId: string) {

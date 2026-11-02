@@ -7,19 +7,8 @@ import { SubmitButton } from "@/components/ui/button";
 import { Checkbox, Field } from "@/components/ui/field";
 import { Notice } from "@/components/ui/layout";
 import { ServerForm, useServerForm } from "@/components/ui/server-form";
+import { CAPABILITIES, DEFAULT_EMPLOYEE_CAPABILITIES, NO_COSTS_CAPABILITIES } from "@/lib/capabilities";
 import type { FormState } from "@/server/actions";
-
-const CAPABILITIES = [
-  "customers.create",
-  "customers.vip",
-  "costs.view",
-  "costs.edit",
-  "sms.send",
-  "records.close",
-  "records.edit_closed",
-] as const;
-const DEFAULT_SET = ["customers.create", "customers.vip", "costs.view", "costs.edit", "sms.send", "records.close"];
-const NO_COSTS_SET = ["customers.create", "customers.vip", "sms.send", "records.close"];
 
 export type EmployeeFormValues = {
   id?: string;
@@ -114,10 +103,10 @@ export function EmployeeForm({
         ) : (
           <>
             <div className="flex flex-wrap gap-2 py-2">
-              <button type="button" className="rounded-full border border-line px-4 py-2 text-[15px]" onClick={() => setCaps(DEFAULT_SET)}>
+              <button type="button" className="rounded-full border border-line px-4 py-2 text-[15px]" onClick={() => setCaps(DEFAULT_EMPLOYEE_CAPABILITIES)}>
                 {t("presetDefault")}
               </button>
-              <button type="button" className="rounded-full border border-line px-4 py-2 text-[15px]" onClick={() => setCaps(NO_COSTS_SET)}>
+              <button type="button" className="rounded-full border border-line px-4 py-2 text-[15px]" onClick={() => setCaps(NO_COSTS_CAPABILITIES)}>
                 {t("presetNoCosts")}
               </button>
             </div>

@@ -1,4 +1,5 @@
 import { and, eq, inArray } from "drizzle-orm";
+import { isBookingService, TIME_RE } from "@/lib/booking";
 import { addDaysToDay, warsawDay, warsawTime } from "@/lib/calendar";
 import { recordAudit } from "../audit/log";
 import { assertStaff, auditContext, type Actor } from "../authz/actor";
@@ -73,25 +74,29 @@ async function ownRecommendation(tx: Tx, customerId: string, recommendationId: s
 
 export type AppointmentInput = {
   vehicleId: string;
-  what: string;
+  /** BOOKING_SERVICES keys; a request needs services or a description. */
+  services?: string[];
+  what?: string | null;
   reminderId?: string | null;
   recommendationId?: string | null;
   campaignId?: string | null;
-  slots: RequestSlot[];
+  /** Up to 3 days, each with an hour or none ("jeszcze nie wiem"). */
+  slots: { date: string; time?: string | null }[];
   note?: string | null;
 };
 
-/** "Umów wizytę" (spec §8): car, what for, up to 3 preferred days (morning/afternoon), note. */
+/** "Umów wizytę" (spec §8): car, what for, up to 3 preferred days with an hour or none, note. */
 export async function createAppointmentRequest(actor: Actor, input: AppointmentInput) {
   assertCustomer(actor);
   const today = warsawDay(now());
   const issues: FieldIssue[] = [];
-  const what = input.what.trim();
-  if (!what) issues.push({ field: "what", code: "required" });
-  const slots = input.slots.filter((s) => s.date);
+  const what = input.what?.trim() ?? "";
+  const services = [...new Set((input.services ?? []).filter(isBookingService))];
+  if (!what && services.length === 0) issues.push({ field: "services", code: "services_required" });
+  const slots: RequestSlot[] = input.slots.filter((s) => s.date).map((s) => ({ date: s.date, time: s.time || null }));
   // Errors attach to the first day field of the form.
   if (slots.length === 0) issues.push({ field: "slot0", code: "slot_required" });
-  if (slots.length > 3 || slots.some((s) => !DATE.test(s.date) || s.date < today || !["morning", "afternoon"].includes(s.part))) {
+  if (slots.length > 3 || slots.some((s) => !DATE.test(s.date) || s.date < today || (s.time != null && !TIME_RE.test(s.time)))) {
     issues.push({ field: "slot0", code: "invalid_date" });
   }
   if (issues.length) throw validationError(issues);
@@ -119,7 +124,7 @@ export async function createAppointmentRequest(actor: Actor, input: AppointmentI
       campaignId = c?.id ?? null;
     }
     const source = campaignId ? "campaign" : reminderIds.length ? "reminder" : recommendationId ? "recommendation" : "app";
-    const payload: RequestPayload = { what, reminderIds, recommendationId, slots, note: input.note?.trim() || null };
+    const payload: RequestPayload = { what: what || null, services, reminderIds, recommendationId, slots, note: input.note?.trim() || null };
     const [row] = await tx
       .insert(customerRequests)
       .values({
@@ -289,6 +294,7 @@ export async function confirmAppointment(actor: Actor, id: string, input: { day:
         id,
         customerId: before.customerId,
         vehicleId: before.vehicleId,
+        services: before.payload.services ?? [],
         what: before.payload.what ?? "",
         note: before.payload.note ?? null,
         reminderIds: before.payload.reminderIds ?? [],

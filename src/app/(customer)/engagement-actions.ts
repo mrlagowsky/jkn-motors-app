@@ -3,7 +3,6 @@
 import { getTranslations } from "next-intl/server";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { parseSlotKey } from "@/lib/booking";
 import { auditContext } from "@/server/authz/actor";
 import { dynamicRoute, requireCustomer } from "@/server/auth/next";
 import { bookAppointment, cancelAppointment, rescheduleAppointment } from "@/server/booking/service";
@@ -23,13 +22,18 @@ import {
 } from "@/server/requests/service";
 import { bool, formError, str, type FormState } from "@/server/actions";
 
-/** "Umów wizytę" (spec §8). */
+const all = (form: FormData, key: string) => form.getAll(key).filter((v): v is string => typeof v === "string");
+/** The day and hour fields of the booking picker ("" hour: "jeszcze nie wiem"). */
+const arrivalOf = (form: FormData) => (str(form, "day") ? { day: str(form, "day"), time: str(form, "time") || null } : null);
+
+/** "Umów wizytę" as a request (spec §8): services and/or words, up to 3 days with an hour or none. */
 export async function bookAction(_prev: FormState, form: FormData): Promise<FormState> {
   const actor = await requireCustomer();
   try {
-    const slots = [0, 1, 2].map((i) => ({ date: str(form, `slot${i}`), part: (str(form, `part${i}`) === "afternoon" ? "afternoon" : "morning") as "morning" | "afternoon" }));
+    const slots = [0, 1, 2].map((i) => ({ date: str(form, `slot${i}`), time: str(form, `time${i}`) || null }));
     await createAppointmentRequest(actor, {
       vehicleId: str(form, "vehicleId"),
+      services: all(form, "services"),
       what: str(form, "what"),
       reminderId: str(form, "reminderId") || null,
       recommendationId: str(form, "recommendationId") || null,
@@ -43,17 +47,17 @@ export async function bookAction(_prev: FormState, form: FormData): Promise<Form
   redirect("/umow/wyslano");
 }
 
-/** "Rezerwuję": a free date for the chosen category (US-C03). */
+/** "Rezerwuję": the chosen services on a free day and hour (US-C03). */
 export async function bookOnlineAction(_prev: FormState, form: FormData): Promise<FormState> {
   const actor = await requireCustomer();
   let id: string;
   try {
     const row = await bookAppointment(actor, {
       vehicleId: str(form, "vehicleId"),
-      categoryId: str(form, "categoryId"),
+      services: all(form, "services"),
       what: str(form, "what"),
       note: str(form, "note") || null,
-      slot: parseSlotKey(str(form, "slot")),
+      arrival: arrivalOf(form),
       reminderId: str(form, "reminderId") || null,
       recommendationId: str(form, "recommendationId") || null,
     });
@@ -68,7 +72,7 @@ export async function rescheduleOnlineAction(_prev: FormState, form: FormData): 
   const actor = await requireCustomer();
   const id = str(form, "id");
   try {
-    await rescheduleAppointment(actor, id, { slot: parseSlotKey(str(form, "slot")) });
+    await rescheduleAppointment(actor, id, { arrival: arrivalOf(form) });
   } catch (err) {
     return formError(err);
   }

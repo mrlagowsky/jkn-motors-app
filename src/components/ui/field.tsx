@@ -29,6 +29,12 @@ export function FieldError({ id, children }: { id: string; children?: ReactNode 
   );
 }
 
+/** The surrounding form's error for a group of inputs (e.g. checkboxes with one name). */
+export function GroupError({ name }: { name: string }) {
+  const error = useFieldError(name, undefined);
+  return <FieldError id={`${name}-error`}>{error}</FieldError>;
+}
+
 export function FieldHint({ id, children }: { id: string; children?: ReactNode }) {
   if (!children) return null;
   return (

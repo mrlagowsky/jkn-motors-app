@@ -116,14 +116,15 @@ describe("visit and rules (build spec §15 scenario 2)", () => {
     const itemReminders = await db.select().from(reminders).where(eq(reminders.sourceType, "item"));
     expect(itemReminders).toHaveLength(2);
 
-    // ready only via quality check (R4) by someone who didn't do the work.
+    // ready only via the final quality check (R4), by an experienced person (owner, 02.11.2026).
     await changeStatus(A, visit.id, "quality_check");
     await expect(changeStatus(A, visit.id, "ready")).rejects.toMatchObject({ code: "transition_not_allowed" });
-    await expect(recordQualityCheck(A, visit.id, { checked: QUALITY })).rejects.toMatchObject({ code: "rule_r4_same_person" });
+    await expect(recordQualityCheck(actorFor(s.assistant), visit.id, { checked: QUALITY })).rejects.toMatchObject({ code: "rule_r4_not_qualified" });
     // Incomplete checklist sends it back to the hall.
     expect(await recordQualityCheck(B, visit.id, { checked: QUALITY.slice(0, 3), comment: "Wyciek" })).toEqual({ passed: false });
     await changeStatus(A, visit.id, "quality_check");
-    expect(await recordQualityCheck(B, visit.id, { checked: QUALITY })).toEqual({ passed: true });
+    // The experienced mechanic may check his own work.
+    expect(await recordQualityCheck(A, visit.id, { checked: QUALITY })).toEqual({ passed: true });
     const ready = await db.select().from(outboundMessages).where(eq(outboundMessages.templateKey, "visit_ready"));
     expect(ready.length).toBeGreaterThan(0);
 
@@ -155,15 +156,15 @@ describe("visit and rules (build spec §15 scenario 2)", () => {
     expect(edit.before).toBeTruthy();
   });
 
-  it("an admin can override the quality check with a logged reason; records.close is required for ready", async () => {
+  it("an admin can override the quality check with a logged reason; an assistant can't do the check", async () => {
     const s = await setup();
     const A = actorFor(s.mechanic);
     const visit = await checkIn(A, s.vehicleId, { mileage: { value: 61000, unit: "km" }, intakeChecked: INTAKE });
     await recordScopeApproval(A, visit.id, { method: "in_person" });
     await changeStatus(A, visit.id, "in_progress");
     await changeStatus(A, visit.id, "quality_check");
-    // The assistant has no records.close.
-    await expect(recordQualityCheck(actorFor(s.assistant), visit.id, { checked: QUALITY })).rejects.toMatchObject({ code: "forbidden" });
+    // The assistant isn't an experienced person (no "quality.check").
+    await expect(recordQualityCheck(actorFor(s.assistant), visit.id, { checked: QUALITY })).rejects.toMatchObject({ code: "rule_r4_not_qualified" });
     await expect(overrideQualityCheck(actorFor(s.admin), visit.id, "")).rejects.toMatchObject({ code: "reason_required" });
     await overrideQualityCheck(actorFor(s.admin), visit.id, "Kontrolujący na urlopie, sprawdziłem osobiście");
     const [v] = await db.select().from(visits).where(eq(visits.id, visit.id));

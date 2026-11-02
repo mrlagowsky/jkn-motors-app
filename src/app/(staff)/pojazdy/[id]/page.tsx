@@ -13,11 +13,12 @@ import { ChevronRightIcon } from "@/components/ui/icons";
 import { Card, EmptyState, Page } from "@/components/ui/layout";
 import { StatusChip, staffStatusLabel } from "@/components/ui/status";
 import { Tabs } from "@/components/ui/tabs";
-import { formatDate, formatDayLong, formatKm, formatMoney } from "@/lib/format";
+import { describeJob } from "@/lib/booking";
+import { formatDate, formatDayLong, formatHour, formatKm, formatMoney } from "@/lib/format";
 import { formatPhone } from "@/lib/identity";
 import { requireStaff } from "@/server/auth/next";
 import { hasCapability } from "@/server/authz/capabilities";
-import { bookingConfig, dropOffTime, nextAppointmentForVehicle } from "@/server/booking/service";
+import { arrivalLabel, bookingConfig, nextAppointmentForVehicle } from "@/server/booking/service";
 import { isDomainError } from "@/server/errors";
 import { coverUrlFor, mediaForVehicle } from "@/server/media/service";
 import { openRemindersForVehicle } from "@/server/reminders/service";
@@ -68,6 +69,7 @@ export default async function VehiclePage({ params, searchParams }: PageProps<"/
   const canCosts = hasCapability(actor.user, "costs.view");
   const [media, booking, nextBooking] = await Promise.all([getSettings("media"), bookingConfig(), nextAppointmentForVehicle(id)]);
   const tb = await getTranslations("booking");
+  const tsv = await getTranslations("bookingServices");
 
   return (
     <Page>
@@ -118,8 +120,8 @@ export default async function VehiclePage({ params, searchParams }: PageProps<"/
         <Link href={`/terminarz/${nextBooking.id}` as Route} className="mb-5 flex min-h-touch items-center justify-between gap-3 rounded-card border border-line bg-bg2 px-4 py-3 hover:border-muted">
           <span>
             <span className="label block text-muted">{tb("nextBooking")}</span>
-            <span className="font-bold">{`${formatDayLong(nextBooking.day)}, ${tb(nextBooking.part).toLowerCase()} · ${dropOffTime(booking, nextBooking.part)}`}</span>
-            <span className="block text-[15px] text-muted">{nextBooking.what}</span>
+            <span className="font-bold">{`${formatDayLong(nextBooking.day)}, ${nextBooking.arrivalTime ? tb("atHour", { time: formatHour(nextBooking.arrivalTime) }) : tb("anyHourLong", { hours: arrivalLabel(booking, null) })}`}</span>
+            <span className="block text-[15px] text-muted">{describeJob(nextBooking.services, nextBooking.what, (k) => tsv(k))}</span>
           </span>
           <ChevronRightIcon />
         </Link>

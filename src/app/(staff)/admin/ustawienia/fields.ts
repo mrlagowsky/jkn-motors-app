@@ -1,3 +1,5 @@
+import { BOOKING_SERVICES } from "@/lib/booking";
+
 /**
  * How each settings section is edited. Labels live in messages/pl.json under
  * "settingsFields.<section>.<path with dots as underscores>".
@@ -65,19 +67,14 @@ export const SECTION_FIELDS: Record<SectionKey, FieldDef[]> = {
   ],
   booking: [
     { path: "days", type: "weekdays", nullable: true },
-    { path: "morningAt", type: "time", nullable: true },
-    { path: "afternoonAt", type: "time", nullable: true },
+    { path: "openFrom", type: "time" },
+    { path: "openTo", type: "time" },
+    { path: "splitAt", type: "time" },
     { path: "horizonDays", type: "int" },
     { path: "minNoticeHours", type: "int" },
     { path: "changeUntilHours", type: "int" },
-    { path: "halfDays.mechanika", type: "int" },
-    { path: "halfDays.renowacje", type: "int" },
-    { path: "halfDays.modyfikacje", type: "int" },
-    { path: "halfDays.usa", type: "int" },
-    { path: "bodywork.mechanika", type: "bool" },
-    { path: "bodywork.renowacje", type: "bool" },
-    { path: "bodywork.modyfikacje", type: "bool" },
-    { path: "bodywork.usa", type: "bool" },
+    ...BOOKING_SERVICES.map((s) => ({ path: `halfDays.${s}`, type: "int" as const })),
+    ...BOOKING_SERVICES.map((s) => ({ path: `bodywork.${s}`, type: "bool" as const })),
   ],
   pricing: [
     { path: "labourRateNetGrosze", type: "money", nullable: true },

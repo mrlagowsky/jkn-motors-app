@@ -7,8 +7,9 @@ import { buttonClass } from "@/components/ui/button-styles";
 import { Field, Select, TextArea } from "@/components/ui/field";
 import { Card, Notice, Page, ScreenHeader } from "@/components/ui/layout";
 import { addDaysToDay, warsawDay } from "@/lib/calendar";
-import { formatDateTime } from "@/lib/format";
+import { formatDateTime, formatHour } from "@/lib/format";
 import { formatPhone } from "@/lib/identity";
+import { describeJob } from "@/lib/booking";
 import { vehicleLabel } from "@/lib/vehicle";
 import { requireStaff } from "@/server/auth/next";
 import { now } from "@/server/clock";
@@ -36,6 +37,7 @@ export default async function RequestPage({ params }: PageProps<"/do-kontaktu/pr
     throw err;
   }
   const t = await getTranslations("staff.toContact");
+  const ts = await getTranslations("bookingServices");
   const staff = await staffDirectory();
   const { request: r, customer, vehicle } = data;
   const closed = r.status === "closed";
@@ -59,6 +61,12 @@ export default async function RequestPage({ params }: PageProps<"/do-kontaktu/pr
                 <dd><Link href={`/pojazdy/${vehicle.id}` as Route} className="underline underline-offset-4">{vehicleLabel(vehicle)}{vehicle.plate ? ` · ${vehicle.plate}` : ""}</Link></dd>
               </div>
             )}
+            {r.payload.services?.length ? (
+              <div>
+                <dt className="label text-muted">{t("services")}</dt>
+                <dd>{describeJob(r.payload.services, null, (k) => ts(k))}</dd>
+              </div>
+            ) : null}
             {r.payload.what && (
               <div>
                 <dt className="label text-muted">{t("what")}</dt>
@@ -68,7 +76,11 @@ export default async function RequestPage({ params }: PageProps<"/do-kontaktu/pr
             {r.payload.slots?.length ? (
               <div>
                 <dt className="label text-muted">{t("slots")}</dt>
-                <dd>{r.payload.slots.map((s) => `${day(s.date)} ${t(`parts.${s.part}`)}`).join(" · ")}</dd>
+                <dd>
+                  {r.payload.slots
+                    .map((s) => `${day(s.date)} ${s.time ? t("slotAt", { time: formatHour(s.time) }) : s.part ? t(`parts.${s.part}`) : t("slotAnyTime")}`)
+                    .join(" · ")}
+                </dd>
               </div>
             ) : null}
             {r.payload.question && (
@@ -126,7 +138,7 @@ export default async function RequestPage({ params }: PageProps<"/do-kontaktu/pr
                   <input type="hidden" name="id" value={r.id} />
                   <div className="grid grid-cols-[1fr_auto] gap-2">
                     <Field id="day" name="day" type="date" label={t("day")} defaultValue={firstSlot} />
-                    <Field id="time" name="time" type="time" label={t("time")} defaultValue={r.payload.slots?.[0]?.part === "afternoon" ? "13:00" : "09:00"} />
+                    <Field id="time" name="time" type="time" label={t("time")} defaultValue={r.payload.slots?.[0]?.time ?? (r.payload.slots?.[0]?.part === "afternoon" ? "13:00" : "09:00")} />
                   </div>
                   <p className="text-[15px] text-muted">{t("confirmHint")}</p>
                 </ActionForm>

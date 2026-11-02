@@ -126,29 +126,40 @@ export const settingsSchemas = {
   }),
   /**
    * Online booking (phase 3). Capacity is counted in half-days per bay. The
-   * days the workshop takes cars and the drop-off times are [BRAK]: until
-   * they are set, customers send an appointment request instead.
+   * days the workshop takes cars are [BRAK]: until they are set, customers
+   * send an appointment request instead. Customers pick a drop-off hour, or
+   * "jeszcze nie wiem — w godzinach openFrom–openTo" (owner, 02.11.2026).
    */
   booking: z.object({
     days: z.array(z.number().int().min(1).max(7)),
-    morningAt: time.nullable(),
-    afternoonAt: time.nullable(),
+    openFrom: time,
+    openTo: time,
+    /** Morning and afternoon capacity split at this hour. */
+    splitAt: time,
     horizonDays: z.number().int().min(1).max(180),
     minNoticeHours: z.number().int().min(0),
     changeUntilHours: z.number().int().min(0),
-    /** Length of a booking per service category (docs/spec/data/services.json), in half-days. */
+    /** How long each bookable service holds a bay, in half-days (never shown to customers). */
     halfDays: z.object({
-      mechanika: z.number().int().min(1),
-      renowacje: z.number().int().min(1),
-      modyfikacje: z.number().int().min(1),
+      serwis: z.number().int().min(1),
+      ogledziny: z.number().int().min(1),
+      wulkanizacja: z.number().int().min(1),
+      klimatyzacja: z.number().int().min(1),
+      powypadkowa: z.number().int().min(1),
       usa: z.number().int().min(1),
+      antykorozja: z.number().int().min(1),
+      tuning: z.number().int().min(1),
     }),
-    /** Categories booked on the bodywork bay instead of a lift. */
+    /** Services done on the bodywork bay instead of a lift. */
     bodywork: z.object({
-      mechanika: z.boolean(),
-      renowacje: z.boolean(),
-      modyfikacje: z.boolean(),
+      serwis: z.boolean(),
+      ogledziny: z.boolean(),
+      wulkanizacja: z.boolean(),
+      klimatyzacja: z.boolean(),
+      powypadkowa: z.boolean(),
       usa: z.boolean(),
+      antykorozja: z.boolean(),
+      tuning: z.boolean(),
     }),
   }),
 };
@@ -232,14 +243,15 @@ export const settingsDefaults: AllSettings = {
   },
   quotes: { validityDays: 7 },
   booking: {
-    days: [], // [BRAK] — opening days
-    morningAt: null, // [BRAK] — drop-off times
-    afternoonAt: null,
+    days: [], // [BRAK] — the weekdays the workshop takes cars
+    openFrom: "08:00", // owner, 02.11.2026: "w godzinach 8–18"
+    openTo: "18:00",
+    splitAt: "13:00",
     horizonDays: 28,
     minNoticeHours: 24,
     changeUntilHours: 24,
-    halfDays: { mechanika: 2, renowacje: 10, modyfikacje: 4, usa: 2 },
-    bodywork: { mechanika: false, renowacje: true, modyfikacje: false, usa: false },
+    halfDays: { serwis: 2, ogledziny: 1, wulkanizacja: 1, klimatyzacja: 1, powypadkowa: 2, usa: 2, antykorozja: 4, tuning: 4 },
+    bodywork: { serwis: false, ogledziny: false, wulkanizacja: false, klimatyzacja: false, powypadkowa: true, usa: false, antykorozja: true, tuning: false },
   },
 };
 
@@ -260,6 +272,7 @@ export const settingsProposals: string[] = [
   "retention.*",
   "seasons.*",
   "quotes.*",
+  "booking.splitAt",
   "booking.horizonDays",
   "booking.minNoticeHours",
   "booking.changeUntilHours",

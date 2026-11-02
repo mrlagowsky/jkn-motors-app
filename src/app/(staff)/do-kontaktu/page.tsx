@@ -8,6 +8,7 @@ import { ChevronRightIcon } from "@/components/ui/icons";
 import { Card, EmptyState, Page, ScreenHeader } from "@/components/ui/layout";
 import { Tabs } from "@/components/ui/tabs";
 import { formatDate, formatDateTime, formatKm } from "@/lib/format";
+import { describeJob } from "@/lib/booking";
 import { formatPhone } from "@/lib/identity";
 import { requireStaff } from "@/server/auth/next";
 import { callList, openRequests, problems, type CallRow } from "@/server/requests/queries";
@@ -35,6 +36,7 @@ export default async function ToContactPage({ searchParams }: PageProps<"/do-kon
   const mine = sp.moje === "1";
   const t = await getTranslations("staff.toContact");
   const tl = await getTranslations("labels");
+  const ts = await getTranslations("bookingServices");
   const [calls, requests, issues, staff] = await Promise.all([callList(actor, { mine }), openRequests(actor, { mine }), problems(actor), staffDirectory()]);
   const nameOf = (id: string | null) => staff.find((s) => s.id === id)?.firstName ?? null;
   const tabQuery = tab !== "telefony" ? `tab=${tab}` : "";
@@ -85,7 +87,12 @@ export default async function ToContactPage({ searchParams }: PageProps<"/do-kon
                     </span>
                     <span className="block font-bold">{`${customer.firstName} ${customer.lastName}`.trim()}</span>
                     <span className="block truncate text-[15px] text-muted">
-                      {[vehicle?.make ? `${vehicle.make} ${vehicle.model}` : null, r.payload.what ?? r.payload.question ?? (r.type === "quote" ? r.payload.note : null)].filter(Boolean).join(" · ")}
+                      {[
+                        vehicle?.make ? `${vehicle.make} ${vehicle.model}` : null,
+                        describeJob(r.payload.services ?? [], r.payload.what, (k) => ts(k)) || r.payload.question || (r.type === "quote" ? r.payload.note : null),
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
                     </span>
                   </span>
                   <ChevronRightIcon className="shrink-0 text-muted" />

@@ -29,6 +29,9 @@ describe("capabilities (spec §2)", () => {
     expect(DEFAULT_EMPLOYEE_CAPABILITIES).not.toContain("records.edit_closed");
     expect(NO_COSTS_CAPABILITIES).not.toContain("costs.view");
     expect(NO_COSTS_CAPABILITIES).not.toContain("costs.edit");
+    // R4 (owner, 02.11.2026): mechanics do the final quality check, assistants don't.
+    expect(DEFAULT_EMPLOYEE_CAPABILITIES).toContain("quality.check");
+    expect(NO_COSTS_CAPABILITIES).not.toContain("quality.check");
   });
   it("costs.edit implies costs.view and unknown keys are dropped", () => {
     expect(normalizeCapabilities(["costs.edit", "nope"])).toEqual(["costs.view", "costs.edit"]);

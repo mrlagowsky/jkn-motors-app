@@ -5,10 +5,10 @@ import { notFound } from "next/navigation";
 import { SlotPicker } from "@/components/customer/slot-picker";
 import { ActionForm } from "@/components/ui/action-form";
 import { Notice, Page, ScreenHeader } from "@/components/ui/layout";
-import { slotKey } from "@/lib/booking";
-import { formatDayLong } from "@/lib/format";
+import { needKey, requirementsFor } from "@/lib/booking";
+import { formatDayLong, formatHour } from "@/lib/format";
 import { requireCustomer } from "@/server/auth/next";
-import { bookingConfig, bookingOptions, customerAppointment, dropOffTime } from "@/server/booking/service";
+import { arrivalLabel, bookingConfig, bookingOptions, customerAppointment } from "@/server/booking/service";
 import { isDomainError } from "@/server/errors";
 import { rescheduleOnlineAction } from "../../../engagement-actions";
 
@@ -17,7 +17,7 @@ export async function generateMetadata(): Promise<Metadata> {
   return { title: t("rescheduleTitle") };
 }
 
-/** "Zmień termin" (US-C03): the same kind of work, another free drop-off, up to the change deadline. */
+/** "Zmień termin" (US-C03): the same services, another free day or hour — or the hour now known — up to the change deadline. */
 export default async function ReschedulePage({ params }: PageProps<"/terminy/zmien/[id]">) {
   const actor = await requireCustomer();
   const { id } = await params;
@@ -31,8 +31,12 @@ export default async function ReschedulePage({ params }: PageProps<"/terminy/zmi
   const t = await getTranslations("customer.appointments");
   const tb = await getTranslations("customer.book");
   const a = row.appointment;
-  const [options, config] = await Promise.all([bookingOptions({ excludeId: a.id }), bookingConfig()]);
-  const when = `${formatDayLong(a.day)}, ${t("dropOff", { part: t(a.part === "morning" ? "partMorning" : "partAfternoon"), time: dropOffTime(config, a.part) })}`;
+  const config = await bookingConfig();
+  // Its own need: the services' bay type, and the length the booking already holds.
+  const need = { halfDays: a.halfDays, type: requirementsFor(a.services, config).type };
+  const options = await bookingOptions({ excludeId: a.id, need });
+  const hour = a.arrivalTime ? t("atHour", { time: formatHour(a.arrivalTime) }) : t("anyHour", { hours: arrivalLabel(config, null) });
+  const when = `${formatDayLong(a.day)}, ${hour}`;
 
   return (
     <Page narrow>
@@ -46,12 +50,14 @@ export default async function ReschedulePage({ params }: PageProps<"/terminy/zmi
         <ActionForm action={rescheduleOnlineAction} submitLabel={t("rescheduleSubmit")} variant="primary">
           <input type="hidden" name="id" value={a.id} />
           <SlotPicker
-            defaultCategory={a.categoryId ?? "mechanika"}
+            rules={options.rules}
+            offers={options.offers}
             days={options.days}
-            times={options.times}
-            free={options.free}
-            halfDays={options.halfDays}
-            current={slotKey({ day: a.day, part: a.part })}
+            hours={options.hours}
+            openFrom={options.openFrom}
+            openTo={options.openTo}
+            fixedNeed={needKey(need)}
+            current={{ day: a.day, time: a.arrivalTime }}
           />
         </ActionForm>
       )}

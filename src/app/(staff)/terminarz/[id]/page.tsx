@@ -6,12 +6,12 @@ import { ActionForm } from "@/components/ui/action-form";
 import { buttonClass } from "@/components/ui/button-styles";
 import { Field, Select } from "@/components/ui/field";
 import { Card, Collapsible, Notice, Page, ScreenHeader } from "@/components/ui/layout";
-import { DAY_PARTS } from "@/lib/booking";
+import { describeJob, dropOffHours } from "@/lib/booking";
 import { warsawDay } from "@/lib/calendar";
-import { formatDateTime, formatDayLong } from "@/lib/format";
+import { formatDateTime, formatDayLong, formatHour } from "@/lib/format";
 import { formatPhone } from "@/lib/identity";
 import { requireStaff } from "@/server/auth/next";
-import { appointmentForStaff, dropOffTime } from "@/server/booking/service";
+import { appointmentForStaff, arrivalLabel } from "@/server/booking/service";
 import { now } from "@/server/clock";
 import { isDomainError } from "@/server/errors";
 import { moveBayAction, noShowAction, staffCancelAction, staffRescheduleAction } from "../actions";
@@ -33,8 +33,10 @@ export default async function BookingPage({ params }: PageProps<"/terminarz/[id]
     throw err;
   }
   const t = await getTranslations("booking");
+  const ts = await getTranslations("bookingServices");
   const a = row.appointment;
-  const when = (day: string, part: "morning" | "afternoon") => `${formatDayLong(day)}, ${t(part).toLowerCase()} · ${dropOffTime(row.config, part)}`;
+  const when = `${formatDayLong(a.day)}, ${a.arrivalTime ? t("atHour", { time: formatHour(a.arrivalTime) }) : t("anyHourLong", { hours: arrivalLabel(row.config, null) })}`;
+  const job = describeJob(a.services, a.what, (k) => ts(k));
   const scheduled = a.status === "scheduled";
   const bayOptions = (
     <>
@@ -53,7 +55,7 @@ export default async function BookingPage({ params }: PageProps<"/terminarz/[id]
           <dl className="space-y-3">
             <div>
               <dt className="label text-muted">{t("when")}</dt>
-              <dd className="text-lg font-semibold">{when(a.day, a.part)}</dd>
+              <dd className="text-lg font-semibold">{when}</dd>
               {(a.endDay !== a.day || a.endPart !== a.part) && (
                 <dd className="text-muted">{t("untilLine", { when: `${formatDayLong(a.endDay)}, ${t(a.endPart).toLowerCase()}` })}</dd>
               )}
@@ -82,7 +84,7 @@ export default async function BookingPage({ params }: PageProps<"/terminarz/[id]
             </div>
             <div>
               <dt className="label text-muted">{t("what")}</dt>
-              <dd className="whitespace-pre-line">{a.what}</dd>
+              <dd className="whitespace-pre-line">{job || "—"}</dd>
             </div>
             {a.note && (
               <div>
@@ -113,9 +115,10 @@ export default async function BookingPage({ params }: PageProps<"/terminarz/[id]
                 <input type="hidden" name="id" value={a.id} />
                 <div className="grid grid-cols-[1fr_auto] gap-2">
                   <Field id="day" name="day" type="date" min={warsawDay(now())} label={t("day")} defaultValue={a.day} />
-                  <Select id="part" name="part" label={t("part")} defaultValue={a.part}>
-                    {DAY_PARTS.map((p) => (
-                      <option key={p} value={p}>{t(p)}</option>
+                  <Select id="time" name="time" label={t("hour")} defaultValue={a.arrivalTime ?? ""}>
+                    <option value="">{t("anyHour", { from: formatHour(row.config.openFrom), to: formatHour(row.config.openTo) })}</option>
+                    {dropOffHours(row.config.openFrom, row.config.openTo).map((h) => (
+                      <option key={h} value={h}>{formatHour(h)}</option>
                     ))}
                   </Select>
                 </div>

@@ -1,18 +1,16 @@
-import { asc, inArray } from "drizzle-orm";
 import type { Metadata, Route } from "next";
 import Link from "next/link";
 import { getTranslations } from "next-intl/server";
 import { notFound } from "next/navigation";
 import { ActionForm } from "@/components/ui/action-form";
-import { Field, Select, TextArea } from "@/components/ui/field";
+import { Checkbox, Field, GroupError, Select, TextArea } from "@/components/ui/field";
 import { Notice, Page, ScreenHeader } from "@/components/ui/layout";
-import { DAY_PARTS } from "@/lib/booking";
+import { BOOKING_SERVICES, dropOffHours } from "@/lib/booking";
 import { addDaysToDay, warsawDay } from "@/lib/calendar";
+import { formatHour } from "@/lib/format";
 import { requireStaff } from "@/server/auth/next";
-import { BOOKING_CATEGORIES, bookingConfig, dropOffTime, listBays } from "@/server/booking/service";
+import { bookingConfig, listBays } from "@/server/booking/service";
 import { now } from "@/server/clock";
-import { db } from "@/server/db/client";
-import { serviceCategories } from "@/server/db/schema";
 import { isDomainError } from "@/server/errors";
 import { getVehicleForStaff } from "@/server/vehicles/service";
 import { staffBookAction } from "../../../terminarz/actions";
@@ -22,7 +20,14 @@ export async function generateMetadata(): Promise<Metadata> {
   return { title: t("newTitle") };
 }
 
-/** Booking made by staff (US-S01): kind of work, day and half-day, a bay or none; the customer is told at once. */
+/** How long a booking may hold a bay when staff set it by hand, in half-days. */
+const LENGTHS = [1, 2, 3, 4, 6, 10, 20];
+
+/**
+ * Booking made by staff (US-S01): what the car needs, the day and hour (or
+ * none yet), a bay or none, and — for long jobs such as a renovation — how
+ * long it holds the bay. The customer is told at once.
+ */
 export default async function StaffBookingPage({ params }: PageProps<"/pojazdy/[id]/rezerwacja">) {
   const actor = await requireStaff();
   const { id } = await params;
@@ -34,11 +39,8 @@ export default async function StaffBookingPage({ params }: PageProps<"/pojazdy/[
     throw err;
   }
   const t = await getTranslations("booking");
-  const [config, bays, names] = await Promise.all([
-    bookingConfig(),
-    listBays(),
-    db.select({ id: serviceCategories.id, name: serviceCategories.name }).from(serviceCategories).where(inArray(serviceCategories.id, [...BOOKING_CATEGORIES])).orderBy(asc(serviceCategories.sortOrder)),
-  ]);
+  const ts = await getTranslations("bookingServices");
+  const [config, bays] = await Promise.all([bookingConfig(), listBays()]);
   const { vehicle, owner } = data;
   const tomorrow = addDaysToDay(warsawDay(now()), 1);
 
@@ -55,27 +57,40 @@ export default async function StaffBookingPage({ params }: PageProps<"/pojazdy/[
       ) : (
         <ActionForm action={staffBookAction} submitLabel={t("submit")} variant="primary">
           <input type="hidden" name="vehicleId" value={vehicle.id} />
-          <Select id="categoryId" name="categoryId" label={t("category")} defaultValue="mechanika">
-            {BOOKING_CATEGORIES.map((c) => (
-              <option key={c} value={c}>{names.find((n) => n.id === c)?.name ?? c}</option>
-            ))}
-          </Select>
-          <Field id="what" name="what" label={t("what")} />
+          <fieldset>
+            <legend className="label mb-1 text-muted">{t("services")}</legend>
+            <div className="grid sm:grid-cols-2">
+              {BOOKING_SERVICES.map((s) => (
+                <Checkbox key={s} id={`service-${s}`} name="services" value={s} label={ts(s)} />
+              ))}
+            </div>
+            <GroupError name="services" />
+          </fieldset>
+          <TextArea id="what" name="what" label={t("what")} rows={2} />
           <div className="grid grid-cols-[1fr_auto] gap-2">
             <Field id="day" name="day" type="date" min={warsawDay(now())} label={t("day")} defaultValue={tomorrow} />
-            <Select id="part" name="part" label={t("part")} defaultValue="morning">
-              {DAY_PARTS.map((p) => (
-                <option key={p} value={p}>{`${t(p)} · ${dropOffTime(config, p)}`}</option>
+            <Select id="time" name="time" label={t("hour")} defaultValue="">
+              <option value="">{t("anyHour", { from: formatHour(config.openFrom), to: formatHour(config.openTo) })}</option>
+              {dropOffHours(config.openFrom, config.openTo).map((h) => (
+                <option key={h} value={h}>{formatHour(h)}</option>
               ))}
             </Select>
           </div>
-          <Select id="bay" name="bay" label={t("bayChoice")} defaultValue="auto">
-            <option value="auto">{t("bayAuto")}</option>
-            {bays.filter((b) => b.active).map((b) => (
-              <option key={b.id} value={b.id}>{b.name}</option>
-            ))}
-            <option value="none">{t("noBay")}</option>
-          </Select>
+          <div className="grid gap-2 sm:grid-cols-2">
+            <Select id="bay" name="bay" label={t("bayChoice")} defaultValue="auto">
+              <option value="auto">{t("bayAuto")}</option>
+              {bays.filter((b) => b.active).map((b) => (
+                <option key={b.id} value={b.id}>{b.name}</option>
+              ))}
+              <option value="none">{t("noBay")}</option>
+            </Select>
+            <Select id="halfDays" name="halfDays" label={t("length")} defaultValue="">
+              <option value="">{t("lengthAuto")}</option>
+              {LENGTHS.map((n) => (
+                <option key={n} value={n}>{t("lengthHalfDays", { n })}</option>
+              ))}
+            </Select>
+          </div>
           <TextArea id="note" name="note" label={t("note")} rows={2} />
         </ActionForm>
       )}

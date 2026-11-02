@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNotNull, ne, sql } from "drizzle-orm";
+import { and, eq, inArray, ne, sql } from "drizzle-orm";
 import { STATUS_LABELS_PL } from "@/lib/statuses";
 import { toKm, vehicleLabel } from "@/lib/vehicle";
 import { recordAudit } from "../audit/log";
@@ -405,31 +405,21 @@ export async function changeStatus(
   });
 }
 
-/** Employees who performed the visit's items (R4 forbids them from checking it). */
-async function performerIds(tx: Tx, visitId: string) {
-  const rows = await tx
-    .selectDistinct({ id: serviceItems.performedBy })
-    .from(serviceItems)
-    .where(and(eq(serviceItems.visitId, visitId), isNotNull(serviceItems.performedBy), eq(serviceItems.approvalStatus, "approved")));
-  return rows.map((r) => r.id!).filter(Boolean);
-}
-
 /**
- * R4 quality check by a different employee: the admin-configured checklist
- * plus the checker. Passed → "ready" (needs records.close); otherwise back to
- * "in_progress".
+ * R4 final quality check by an experienced person ("quality.check", owner
+ * 02.11.2026): the admin-configured checklist plus the checker, who may have
+ * done the work too. Passed → "ready"; otherwise back to "in_progress".
  */
 export async function recordQualityCheck(actor: Actor, visitId: string, input: { checked: string[]; comment?: string | null }) {
   assertStaff(actor);
   return db.transaction(async (tx) => {
     const { visit, vehicle } = await lockVisit(tx, visitId);
     if (visit.status !== "quality_check") throw new DomainError("invalid_state");
-    const blocker = qualityCheckBlocker({ checkerId: actor.user.id, performerIds: await performerIds(tx, visitId) });
+    const blocker = qualityCheckBlocker({ canCheck: hasCapability(actor.user, "quality.check") });
     if (blocker) throw new DomainError(blocker);
     const { quality } = await getSettings("checklists", tx);
     const checked = input.checked.filter((c) => quality.includes(c));
     const passed = quality.every((q) => checked.includes(q));
-    if (passed) assertCapability(actor, "records.close");
     const qc = { checkedBy: actor.user.id, at: now().toISOString(), items: checked, passed, comment: input.comment?.trim() || null };
     const to: VisitStatus = passed ? "ready" : "in_progress";
     await tx.update(visits).set({ qualityCheck: qc, status: to }).where(eq(visits.id, visitId));

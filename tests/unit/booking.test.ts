@@ -1,5 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { availability, dayLoad, freeBay, isOpenDay, parseSlotKey, slotKey, span, type CapacityBay } from "@/lib/booking";
+import {
+  availability,
+  dayLoad,
+  describeJob,
+  dropOffHours,
+  freeBay,
+  isOpenDay,
+  needKey,
+  parseSlotKey,
+  partForTime,
+  requirementsFor,
+  slotKey,
+  span,
+  type CapacityBay,
+} from "@/lib/booking";
 
 // 1 Feb 2027 is a Monday; 3 May 2027 (Monday) is a public holiday.
 const MON_FRI = [1, 2, 3, 4, 5];
@@ -51,6 +65,34 @@ describe("booking capacity (phase 3, US-C03)", () => {
     expect(Object.fromEntries(body)).toEqual({ "2027-02-01:0": null, "2027-02-05:0": null, "2027-02-08:0": "b1" });
     const mech = availability({ starts, halfDays: 2, weekdays: MON_FRI, type: "mechanical", bays, bookings: renovation, closures: [] });
     expect([...mech.values()]).toEqual(["s1", "s1", "s1"]);
+  });
+
+  it("services: the longest one sets the length, any bodywork one sends the car to the bodywork bay", () => {
+    const rules = {
+      halfDays: { serwis: 2, ogledziny: 1, wulkanizacja: 1, klimatyzacja: 1, powypadkowa: 2, usa: 2, antykorozja: 4, tuning: 4 },
+      bodywork: { serwis: false, ogledziny: false, wulkanizacja: false, klimatyzacja: false, powypadkowa: true, usa: false, antykorozja: true, tuning: false },
+    };
+    expect(requirementsFor(["wulkanizacja"], rules)).toEqual({ halfDays: 1, type: "mechanical" });
+    expect(requirementsFor(["wulkanizacja", "tuning"], rules)).toEqual({ halfDays: 4, type: "mechanical" });
+    expect(requirementsFor(["serwis", "powypadkowa"], rules)).toEqual({ halfDays: 2, type: "bodywork" });
+    // Nothing (or nothing known) chosen: a service.
+    expect(requirementsFor(["renowacja"], rules)).toEqual({ halfDays: 2, type: "mechanical" });
+    expect(needKey({ halfDays: 4, type: "bodywork" })).toBe("bodywork:4");
+  });
+
+  it("drop-off hours: full hours from opening to an hour before closing; no hour holds the morning", () => {
+    expect(dropOffHours("08:00", "18:00")).toEqual(["08:00", "09:00", "10:00", "11:00", "12:00", "13:00", "14:00", "15:00", "16:00", "17:00"]);
+    expect(dropOffHours("07:30", "18:30")).toEqual(["08:00", "09:00", "10:00", "11:00", "12:00", "13:00", "14:00", "15:00", "16:00", "17:00", "18:00"]);
+    expect(partForTime(null, "13:00")).toBe("morning");
+    expect(partForTime("12:00", "13:00")).toBe("morning");
+    expect(partForTime("13:00", "13:00")).toBe("afternoon");
+  });
+
+  it("describes the job: services, then the customer's words", () => {
+    const label = (s: string) => ({ serwis: "Serwis", wulkanizacja: "Wulkanizacja" })[s] ?? s;
+    expect(describeJob(["serwis", "wulkanizacja"], " Stuki ", label)).toBe("Serwis, Wulkanizacja — Stuki");
+    expect(describeJob([], "Stuki", label)).toBe("Stuki");
+    expect(describeJob(["serwis"], null, label)).toBe("Serwis");
   });
 
   it("day load counts taken bay half-days", () => {

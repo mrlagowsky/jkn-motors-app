@@ -2,8 +2,8 @@
 
 import { getTranslations } from "next-intl/server";
 import { redirect } from "next/navigation";
-import type { DayPart } from "@/lib/booking";
 import { dynamicRoute, requireStaff } from "@/server/auth/next";
+import { intOrNull } from "@/server/form-input";
 import {
   addClosure,
   bookAppointment,
@@ -15,8 +15,8 @@ import {
 } from "@/server/booking/service";
 import { formError, str, type FormState } from "@/server/actions";
 
-const part = (v: string): DayPart => (v === "afternoon" ? "afternoon" : "morning");
-const slotOf = (form: FormData) => (str(form, "day") ? { day: str(form, "day"), part: part(str(form, "part")) } : null);
+/** The day and hour fields ("" hour: the customer comes some time during opening hours). */
+const arrivalOf = (form: FormData) => (str(form, "day") ? { day: str(form, "day"), time: str(form, "time") || null } : null);
 
 async function run(fn: () => Promise<unknown>, message?: string): Promise<FormState> {
   try {
@@ -34,11 +34,13 @@ export async function staffBookAction(_prev: FormState, form: FormData): Promise
   try {
     const row = await bookAppointment(actor, {
       vehicleId: str(form, "vehicleId"),
-      categoryId: str(form, "categoryId"),
+      services: form.getAll("services").filter((v): v is string => typeof v === "string"),
       what: str(form, "what"),
       note: str(form, "note") || null,
-      slot: slotOf(form),
+      arrival: arrivalOf(form),
       bay: str(form, "bay") || "auto",
+      // "": as long as the services take.
+      halfDays: intOrNull(str(form, "halfDays")),
     });
     id = row.id;
   } catch (err) {
@@ -50,7 +52,7 @@ export async function staffBookAction(_prev: FormState, form: FormData): Promise
 export async function staffRescheduleAction(_prev: FormState, form: FormData): Promise<FormState> {
   const actor = await requireStaff();
   const t = await getTranslations("booking");
-  return run(() => rescheduleAppointment(actor, str(form, "id"), { slot: slotOf(form), bay: str(form, "bay") || "auto" }), t("rescheduled"));
+  return run(() => rescheduleAppointment(actor, str(form, "id"), { arrival: arrivalOf(form), bay: str(form, "bay") || "auto" }), t("rescheduled"));
 }
 
 export async function moveBayAction(_prev: FormState, form: FormData): Promise<FormState> {

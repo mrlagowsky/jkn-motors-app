@@ -51,10 +51,17 @@ export const requestType = pgEnum("request_type", ["appointment", "question", "d
 export const requestStatus = pgEnum("request_status", ["new", "in_progress", "closed"]);
 export const requestSource = pgEnum("request_source", ["app", "reminder", "recommendation", "campaign", "staff"]);
 
-export type RequestSlot = { date: string; part: "morning" | "afternoon" };
+/**
+ * A preferred day: with an hour ("HH:MM"), or without one — "jeszcze nie wiem,
+ * w godzinach otwarcia" (`time: null`). Requests sent before 02.11.2026 have a
+ * morning/afternoon `part` instead.
+ */
+export type RequestSlot = { date: string; time?: string | null; part?: "morning" | "afternoon" };
 export type RequestPayload = {
   /** What for, in the customer's words or pre-filled from a reminder/recommendation. */
   what?: string | null;
+  /** The services chosen (src/lib/booking.ts BOOKING_SERVICES). */
+  services?: string[];
   reminderIds?: string[];
   recommendationId?: string | null;
   slots?: RequestSlot[];
