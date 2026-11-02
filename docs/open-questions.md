@@ -54,3 +54,4 @@ Every `[BRAK]` the build has hit, plus the questions from build spec §16 and pa
 | Q41 | Should cars already in the workshop without a booking (walk-ins, cars waiting for parts) reduce the online capacity? If yes, which statuses occupy a lift? | No — only bookings take bays (A-61) |
 | Q42 | Quotes: how long a quote stays valid, and the texts of the quote messages (SMS, e-mail, push) | 7 days; builder's drafts, editable in Szablony (A-56) |
 | Q43 | Text of the message when the workshop cancels a booked visit | Builder's draft `appointment_cancelled`, editable in Szablony (A-63) |
+| Q44 | R4: who in the team counts as an experienced person for the final quality check? | Every employee who could close visits got "Kontrola jakości"; the admin unticks it for assistants in Zespół (A-69) |

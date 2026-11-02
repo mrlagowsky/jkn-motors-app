@@ -11,15 +11,15 @@
 import { randomBytes } from "node:crypto";
 import { appendFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { and, eq, inArray, like, sql } from "drizzle-orm";
+import { inArray, like, sql } from "drizzle-orm";
 import { hashPassword } from "@/server/auth/password";
 import { newTotpSecret } from "@/server/auth/totp";
 import { DEFAULT_EMPLOYEE_CAPABILITIES, CAPABILITIES, NO_COSTS_CAPABILITIES } from "@/server/authz/capabilities";
 import { closeDb, db } from "@/server/db/client";
-import { consents, customerProfiles, messageTemplates, outboundMessages, serviceActions, serviceCategories, users, vehicles } from "@/server/db/schema";
-import { LEGACY_BODIES, placeholdersOf, TEMPLATE_DEFAULTS } from "@/server/messaging/template-defaults";
+import { consents, customerProfiles, outboundMessages, serviceActions, serviceCategories, users, vehicles } from "@/server/db/schema";
 import { CATALOG_SEED } from "@/server/seed/catalog";
 import { seedDemoWorkshop } from "@/server/seed/demo";
+import { seedTemplates } from "@/server/seed/templates";
 import { stopProducer } from "@/server/jobs/boss";
 
 const DATA_DIR = join(process.cwd(), "docs", "spec", "data");
@@ -52,32 +52,8 @@ async function seedReference() {
   }
   console.log(`✓ service actions: ${added} added, ${CATALOG_SEED.length - added} already present`);
 
-  let tAdded = 0;
-  let tUpgraded = 0;
-  for (const tpl of TEMPLATE_DEFAULTS) {
-    const values = {
-      key: tpl.key,
-      channel: tpl.channel,
-      kind: tpl.kind,
-      labelPl: tpl.labelPl,
-      subject: tpl.subject ?? null,
-      bodyPl: tpl.bodyPl,
-      placeholders: placeholdersOf(`${tpl.subject ?? ""} ${tpl.bodyPl}`),
-    };
-    const res = await db.insert(messageTemplates).values(values).onConflictDoNothing().returning({ id: messageTemplates.id });
-    tAdded += res.length;
-    // Upgrade built-in texts that no admin has edited.
-    const legacy = LEGACY_BODIES[`${tpl.key}:${tpl.channel}`];
-    if (res.length === 0 && legacy) {
-      const up = await db
-        .update(messageTemplates)
-        .set(values)
-        .where(and(eq(messageTemplates.key, tpl.key), eq(messageTemplates.channel, tpl.channel), inArray(messageTemplates.bodyPl, legacy)))
-        .returning({ id: messageTemplates.id });
-      tUpgraded += up.length;
-    }
-  }
-  console.log(`✓ message templates: ${tAdded} added, ${tUpgraded} upgraded, ${TEMPLATE_DEFAULTS.length - tAdded} already present`);
+  const t = await seedTemplates();
+  console.log(`✓ message templates: ${t.added} added, ${t.upgraded} upgraded, ${t.present} already present`);
 }
 
 function demoPassword(): string {

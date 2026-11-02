@@ -109,6 +109,7 @@ Open a **second** terminal in the project folder for the sign-in codes.
 | Kuba | `kuba@demo.jkn.test` | **admin** (owner) — everything, including Administracja |
 | Bartek | `bartek@demo.jkn.test` | employee with every permission (workshop manager) |
 | Krzysztof | `krzysztof@demo.jkn.test` | employee with the default permissions (experienced mechanic) |
+| Asystent | `asystent@demo.jkn.test` | assistant — no costs and no final quality check (an experienced person checks his work) |
 
 Password: `DEMO_STAFF_PASSWORD` from `.env`. The second step asks for a 2FA code (in real use it comes from an authenticator app):
 
@@ -148,6 +149,7 @@ npm run demo:code -- 600000101
 6. **Customer Ewa** → Terminy → her booking (no hour yet: "w godzinach 8:00–18:00") → **Zmień termin** to pick a day and an hour, or **Odwołaj**; **Umów wizytę** → tick what the car needs (several at once) → a free day → the hour, or "Jeszcze nie wiem — w godzinach 8:00–18:00".
 7. **Staff** → W warsztacie → **Terminarz** → Ewa's booking → **Przyjmij auto** (the visit starts from the booking).
 8. **Staff** → W warsztacie → **Archiwum**: every car handed over, newest or oldest first, by month; search for "Mustang" or a plate.
+9. **Staff** → Do kontaktu → Prośby: confirm Tomasz's date, answer Ola's question; Telefony: the call list.
 10. **Admin Kuba** → Więcej → Administracja: Ustawienia (business data, reminders, booking days, hours and how long each service holds a bay, quote validity), Stanowiska, Zespół (invite an employee, permissions such as "Kontrola jakości"), Katalog, Szablony wiadomości, Kampanie (create one, send a test), Raporty, Dziennik zmian.
 
 Other things to try: **+ → Nowy klient** (a new customer gets an invite — open it from the outbox to activate the account), **+ → Szybkie zdjęcie**, an SMS to a customer from the car page, a recommendation, a manual reminder, a backfilled past visit.
@@ -180,7 +182,12 @@ npm run build
 npm run demo:start
 ```
 
-`db:seed` adds new message templates and catalogue entries without touching edits made in the app. To get the newest demo data as well (new accounts, history), refresh it before `npm run build`:
+`db:seed` adds new message templates and catalogue entries and brings built-in texts nobody has edited up to date, without touching edits made in the app (not even a changed title). To get the newest demo data as well (new accounts, history), refresh it before `npm run build`:
+
+```bash
+npm run db:demo:remove
+npm run db:seed:demo
+```
 
 ## 11. Troubleshooting
 

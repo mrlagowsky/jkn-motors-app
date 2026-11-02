@@ -483,29 +483,32 @@ TEMPLATE_DEFAULTS.push(
   },
 );
 
+/** A built-in text as it shipped earlier: the subject (null for SMS) and the body. */
+export type LegacyText = { subject: string | null; body: string };
+
 /**
  * Earlier built-in texts, by "key:channel". The seed upgrades a stored
  * template to the current default only if it still holds one of these
- * (i.e. no admin has edited it).
+ * exactly — subject and body — i.e. no admin has edited it, not even the title.
  */
-export const LEGACY_BODIES: Record<string, string[]> = {
+export const LEGACY_TEXTS: Record<string, LegacyText[]> = {
   "visit_waiting_parts:push": [
-    "Do {pojazd} czekamy na: {części}. Przewidywana dostawa: {data}. Damy znać, gdy ruszymy dalej.",
+    { subject: "Czekamy na części", body: "Do {pojazd} czekamy na: {części}. Przewidywana dostawa: {data}. Damy znać, gdy ruszymy dalej." },
   ],
   "visit_ready:sms": [
-    "{pojazd} czeka na Ciebie. Pokażemy Ci wykonane prace i wymienione części. Godziny: {godziny}.",
+    { subject: null, body: "{pojazd} czeka na Ciebie. Pokażemy Ci wykonane prace i wymienione części. Godziny: {godziny}." },
   ],
-  "progress_update:push": ["Nowe zdjęcia z prac przy {pojazd}. Zobacz: {link}"],
-  "appointment_confirmed:sms": ["Czekamy na Ciebie {data}, godz. {godzina}, Kasztanowa 34, Dybów-Kolonia (tuż przy S8). Auto: {pojazd}."],
+  "progress_update:push": [{ subject: "Nowe zdjęcia z prac", body: "Nowe zdjęcia z prac przy {pojazd}. Zobacz: {link}" }],
+  "appointment_confirmed:sms": [
+    { subject: null, body: "Czekamy na Ciebie {data}, godz. {godzina}, Kasztanowa 34, Dybów-Kolonia (tuż przy S8). Auto: {pojazd}." },
+  ],
   "appointment_reminder:sms": [
-    "Jutro o {godzina} przyjmujemy {pojazd}. Chcesz zmienić termin? Zrobisz to w aplikacji.",
-    "Jutro o {godzina} przyjmujemy {pojazd}. Chcesz zmienić termin? Zrobisz to w aplikacji: {link}",
+    { subject: null, body: "Jutro o {godzina} przyjmujemy {pojazd}. Chcesz zmienić termin? Zrobisz to w aplikacji." },
+    { subject: null, body: "Jutro o {godzina} przyjmujemy {pojazd}. Chcesz zmienić termin? Zrobisz to w aplikacji: {link}" },
   ],
-  "appointment_reminder_ahead:sms": ["{dzień} o {godzina} przyjmujemy {pojazd}. Chcesz zmienić termin? Zrobisz to w aplikacji: {link}"],
-  "event_reminder:sms": ["JKN Motors: jutro {wydarzenie}, {data_wydarzenia}. Do zobaczenia! {link}"],
-  "event_reminder:email": ["Cześć {imię},\n\nprzypominamy: jutro {wydarzenie}, {data_wydarzenia}. Do zobaczenia!\n\nSzczegóły: {link}"],
-  // Same body; the title lost its "Jutro:".
-  "event_reminder:push": ["{data_wydarzenia}. Do zobaczenia!"],
+  "appointment_reminder_ahead:sms": [
+    { subject: null, body: "{dzień} o {godzina} przyjmujemy {pojazd}. Chcesz zmienić termin? Zrobisz to w aplikacji: {link}" },
+  ],
 };
 
 /**

@@ -10,7 +10,7 @@ import {
   normalizeCapabilities,
 } from "@/server/authz/capabilities";
 import { fillPlaceholders } from "@/server/messaging/templates";
-import { placeholdersOf, TEMPLATE_DEFAULTS } from "@/server/messaging/template-defaults";
+import { LEGACY_TEXTS, placeholdersOf, TEMPLATE_DEFAULTS } from "@/server/messaging/template-defaults";
 import { settingsDefaults, settingsSchemas, type SettingsKey } from "@/server/settings/registry";
 import { mergeDeep } from "@/server/settings/service";
 
@@ -57,6 +57,16 @@ describe("message templates", () => {
   it("contains the spec §6 sign-in SMS verbatim", () => {
     const t = TEMPLATE_DEFAULTS.find((x) => x.key === "sign_in_code" && x.channel === "sms");
     expect(t?.bodyPl).toBe("{kod} to Twój kod logowania do JKN Motors. Ważny 10 minut.");
+  });
+  it("earlier built-in texts belong to a default and differ from today's text (else the seed rewrites it on every run)", () => {
+    for (const [id, versions] of Object.entries(LEGACY_TEXTS)) {
+      const t = TEMPLATE_DEFAULTS.find((x) => `${x.key}:${x.channel}` === id);
+      expect(t, id).toBeDefined();
+      for (const v of versions) {
+        expect(v.subject === null, id).toBe(t!.channel === "sms");
+        expect(v.subject === (t!.subject ?? null) && v.body === t!.bodyPl, id).toBe(false);
+      }
+    }
   });
 });
 

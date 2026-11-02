@@ -8,8 +8,9 @@ import { closeDb, db } from "@/server/db/client";
 import { auditLog, messageTemplates } from "@/server/db/schema";
 import { stopProducer } from "@/server/jobs/boss";
 import { resetTemplate, updateTemplate } from "@/server/messaging/template-admin";
-import { placeholdersOf, TEMPLATE_DEFAULTS } from "@/server/messaging/template-defaults";
+import { LEGACY_TEXTS, TEMPLATE_DEFAULTS } from "@/server/messaging/template-defaults";
 import { renderTemplate } from "@/server/messaging/templates";
+import { seedTemplates } from "@/server/seed/templates";
 import { quickAddActions } from "@/server/visits/items";
 import { actorFor, createStaff, resetDb, seedCatalog } from "../helpers/db";
 
@@ -36,15 +37,6 @@ const base: ServiceActionInput = {
   whyItMattersPl: "Opony dopasowane do pory roku skracają drogę hamowania.",
   notePl: null,
 };
-
-async function seedTemplates() {
-  for (const t of TEMPLATE_DEFAULTS) {
-    await db
-      .insert(messageTemplates)
-      .values({ key: t.key, channel: t.channel, kind: t.kind, labelPl: t.labelPl, subject: t.subject ?? null, bodyPl: t.bodyPl, placeholders: placeholdersOf(`${t.subject ?? ""} ${t.bodyPl}`) })
-      .onConflictDoNothing();
-  }
-}
 
 describe("catalogue editing (spec §9)", () => {
   it("is admin-only, validates, audits, and archived actions leave quick add", async () => {
@@ -85,6 +77,29 @@ describe("template editing (spec §9: preview and placeholder checks)", () => {
 
     await resetTemplate(admin, ready.id);
     expect((await template("visit_ready", "sms")).bodyPl).toBe(TEMPLATE_DEFAULTS.find((t) => t.key === "visit_ready" && t.channel === "sms")!.bodyPl);
+  });
+
+  it("the seed upgrades only untouched earlier built-in texts — never an admin's edit, not even of the title alone", async () => {
+    expect(await seedTemplates()).toMatchObject({ added: TEMPLATE_DEFAULTS.length, upgraded: 0 });
+    expect(await seedTemplates()).toMatchObject({ added: 0, upgraded: 0 });
+    const admin = actorFor(await createStaff({ email: "a@t.test", role: "admin" }));
+    // Installed before the reminder text changed, never edited.
+    const reminder = await template("appointment_reminder", "sms");
+    await db.update(messageTemplates).set({ bodyPl: LEGACY_TEXTS["appointment_reminder:sms"][1].body }).where(eq(messageTemplates.id, reminder.id));
+    // An earlier push text whose title an admin changed, keeping the old body.
+    const old = LEGACY_TEXTS["visit_waiting_parts:push"][0];
+    const parts = await template("visit_waiting_parts", "push");
+    await db.update(messageTemplates).set({ subject: old.subject, bodyPl: old.body }).where(eq(messageTemplates.id, parts.id));
+    await updateTemplate(admin, parts.id, { subject: "Części w drodze", bodyPl: old.body, active: true });
+    // Today's text with only the title edited.
+    const event = await template("event_reminder", "push");
+    await updateTemplate(admin, event.id, { subject: "Już niedługo: {wydarzenie}", bodyPl: event.bodyPl, active: true });
+
+    expect(await seedTemplates()).toMatchObject({ added: 0, upgraded: 1 });
+    expect((await template("appointment_reminder", "sms")).bodyPl).toBe(reminder.bodyPl);
+    expect(await template("visit_waiting_parts", "push")).toMatchObject({ subject: "Części w drodze", bodyPl: old.body });
+    expect(await template("event_reminder", "push")).toMatchObject({ subject: "Już niedługo: {wydarzenie}", bodyPl: event.bodyPl });
+    expect(await seedTemplates()).toMatchObject({ added: 0, upgraded: 0 });
   });
 
   it("never lets sign-in messages be switched off", async () => {
