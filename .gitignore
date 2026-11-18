@@ -53,3 +53,7 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# production data written next to the app (live installs point these outside the folder)
+/backups/
+/logs/
