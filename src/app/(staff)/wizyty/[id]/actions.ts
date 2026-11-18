@@ -177,6 +177,7 @@ export async function mediaFlagsAction(_prev: FormState, form: FormData): Promis
       visibleToCustomer: bool(form, "visibleToCustomer"),
       platesBlurred: bool(form, "platesBlurred"),
       marketingOk: bool(form, "marketingOk"),
+      editReason: str(form, "editReason") || null,
     }),
   );
 }
@@ -185,7 +186,7 @@ export async function deleteMediaAction(_prev: FormState, form: FormData): Promi
   const actor = await requireStaff();
   const visitId = str(form, "visitId");
   try {
-    await deleteMedia(actor, str(form, "assetId"));
+    await deleteMedia(actor, str(form, "assetId"), str(form, "editReason") || null);
   } catch (err) {
     return formError(err);
   }

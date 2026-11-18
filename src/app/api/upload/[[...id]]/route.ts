@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { FileStore } from "@tus/file-store";
 import { Server } from "@tus/server";
+import { canonicalMediaType } from "@/lib/media-types";
 import { actorFromRequest, isSameOrigin } from "@/server/auth/request-actor";
 import { isDomainError } from "@/server/errors";
 import { registerUpload, uploadFinished, type MediaStage, type UploadMetadata } from "@/server/media/service";
@@ -41,7 +42,8 @@ function tus(): Server {
         caption: m.caption || null,
         visibleToCustomer: m.visibleToCustomer === undefined || m.visibleToCustomer === null ? undefined : m.visibleToCustomer === "1",
         filename: m.filename || null,
-        filetype: m.filetype || null,
+        // Only known photo/video types, stored by their canonical name (the client sends any string).
+        filetype: canonicalMediaType(m.filetype),
       };
       try {
         await registerUpload(actor, upload.id, meta, upload.size ?? 0, `uploads/${upload.id}`);

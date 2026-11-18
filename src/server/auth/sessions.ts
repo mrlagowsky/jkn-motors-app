@@ -90,8 +90,8 @@ export async function validateSessionToken(token: string): Promise<ValidSession 
   return session;
 }
 
-export async function revokeSession(sessionId: string) {
-  await db.update(sessions).set({ revokedAt: now() }).where(eq(sessions.id, sessionId));
+export async function revokeSession(sessionId: string, conn: DbOrTx = db) {
+  await conn.update(sessions).set({ revokedAt: now() }).where(eq(sessions.id, sessionId));
 }
 
 export async function revokeSessionByToken(token: string) {
@@ -109,8 +109,8 @@ export async function revokeAllSessions(conn: DbOrTx, userId: string) {
     .where(and(eq(sessions.userId, userId), isNull(sessions.revokedAt)));
 }
 
-export async function markSessionMfa(sessionId: string) {
-  await db.update(sessions).set({ mfaAt: now() }).where(eq(sessions.id, sessionId));
+export async function markSessionMfa(sessionId: string, conn: DbOrTx = db) {
+  await conn.update(sessions).set({ mfaAt: now() }).where(eq(sessions.id, sessionId));
 }
 
 export async function purgeOldSessions(olderThanDays = 30) {

@@ -8,6 +8,7 @@ import { SubmitButton } from "@/components/ui/button";
 import { Checkbox, Select, TextArea } from "@/components/ui/field";
 import { Notice } from "@/components/ui/layout";
 import { ServerForm, useServerForm } from "@/components/ui/server-form";
+import { randomId } from "@/lib/uuid";
 import { postUpdateAction } from "./actions";
 
 const STAGES = ["intake", "diagnosis", "in_progress", "replaced_parts", "done"] as const;
@@ -22,7 +23,7 @@ export function UpdateComposer({ visitId, vehicleId, maxVideoMinutes }: { visitI
   const t = useTranslations("visit");
   const tl = useTranslations("labels");
   const router = useRouter();
-  const [updateId, setUpdateId] = useState(() => crypto.randomUUID());
+  const [updateId, setUpdateId] = useState(() => randomId());
   const [round, setRound] = useState(0);
   const [queued, setQueued] = useState(0);
   // The form is remounted (new key) after each post, so no reset is needed.
@@ -32,7 +33,7 @@ export function UpdateComposer({ visitId, vehicleId, maxVideoMinutes }: { visitI
     if (!state.ok) return;
     router.refresh();
     const id = window.setTimeout(() => {
-      setUpdateId(crypto.randomUUID());
+      setUpdateId(randomId());
       setRound((r) => r + 1);
       setQueued(0);
     }, 0);

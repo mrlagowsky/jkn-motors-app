@@ -1,14 +1,15 @@
 "use client";
 
+import type { Route } from "next";
 import { useTranslations } from "next-intl";
 import { useState } from "react";
 import { Eyebrow } from "@/components/brand/speed-lines";
-import { SubmitButton } from "@/components/ui/button";
+import { Button, ButtonLink, SubmitButton } from "@/components/ui/button";
 import { Checkbox, Field } from "@/components/ui/field";
 import { Notice } from "@/components/ui/layout";
 import { ServerForm, useServerForm } from "@/components/ui/server-form";
 import { CAPABILITIES, DEFAULT_EMPLOYEE_CAPABILITIES, NO_COSTS_CAPABILITIES } from "@/lib/capabilities";
-import type { FormState } from "@/server/actions";
+import { InviteLinkPanel, type TeamFormState } from "./invite-link";
 
 export type EmployeeFormValues = {
   id?: string;
@@ -20,15 +21,19 @@ export type EmployeeFormValues = {
   capabilities: string[];
 };
 
-export function EmployeeForm({
-  mode,
-  initial,
-  action: serverAction,
-}: {
+type EmployeeFormProps = {
   mode: "invite" | "edit";
   initial: EmployeeFormValues;
-  action: (prev: FormState, form: FormData) => Promise<FormState>;
-}) {
+  action: (prev: TeamFormState, form: FormData) => Promise<TeamFormState>;
+};
+
+export function EmployeeForm(props: EmployeeFormProps) {
+  // "Dodaj kolejnego pracownika" after an invite starts over with a fresh form.
+  const [round, setRound] = useState(0);
+  return <EmployeeFormInner key={round} {...props} onAnother={() => setRound((r) => r + 1)} />;
+}
+
+function EmployeeFormInner({ mode, initial, action: serverAction, onAnother }: EmployeeFormProps & { onAnother: () => void }) {
   const t = useTranslations("admin.team");
   const tr = useTranslations("admin.roles");
   const tcap = useTranslations("admin.capabilities");
@@ -37,6 +42,25 @@ export function EmployeeForm({
   const [role, setRole] = useState(initial.role);
   const [caps, setCaps] = useState<string[]>(initial.capabilities);
   const f = state.fieldErrors ?? {};
+  const invite = (state as TeamFormState).invite;
+
+  if (mode === "invite" && state.ok && invite) {
+    return (
+      <div className="space-y-6">
+        <Notice tone="success">{t("inviteLink.added", { name: invite.name })}</Notice>
+        <InviteLinkPanel invite={invite}>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <ButtonLink href={`/admin/zespol/${invite.userId}` as Route} variant="secondary" block>
+              {t("inviteLink.toEmployee")}
+            </ButtonLink>
+            <Button type="button" variant="ghost" block onClick={onAnother}>
+              {t("inviteLink.another")}
+            </Button>
+          </div>
+        </InviteLinkPanel>
+      </div>
+    );
+  }
 
   const toggle = (cap: string, on: boolean) => {
     setCaps((prev) => {

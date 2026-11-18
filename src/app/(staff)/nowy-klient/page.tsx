@@ -16,15 +16,15 @@ export async function generateMetadata(): Promise<Metadata> {
 export default async function NewCustomerPage() {
   const actor = await requireCapability("customers.create");
   const t = await getTranslations("newCustomer");
-  const ta = await getTranslations("activation");
-  const [suggestions, legal] = await Promise.all([makeModelSuggestions(), getSettings("legal")]);
+  const [suggestions, legal, business] = await Promise.all([makeModelSuggestions(), getSettings("legal"), getSettings("business")]);
   return (
     <Page>
       <ScreenHeader title={t("title")} />
       <NewCustomerFlow
         canVip={hasCapability(actor.user, "customers.vip")}
         suggestions={suggestions}
-        privacyNotice={legal.privacyNoticePl ?? ta("noticeMissing")}
+        privacyNotice={legal.privacyNoticePl}
+        contactEmail={business.email}
       />
     </Page>
   );

@@ -98,7 +98,7 @@ describe("translations", () => {
     };
     for (const s of spec.statuses) {
       expect((pl.statuses as unknown as Record<string, string>)[s.key]).toBe(s.label_pl);
-      expect(STATUS_LABELS_PL[s.key]).toBe(s.label_pl); // used in SMS and e-mail
+      expect((STATUS_LABELS_PL as Record<string, string>)[s.key]).toBe(s.label_pl); // used in SMS and e-mail
     }
     expect(pl.statuses.staff).toEqual({ quote_pending: "Wycena wysłana", ready: "Prace zakończone", delivered: "Auto oddane klientowi" });
   });

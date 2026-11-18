@@ -9,19 +9,19 @@ import { db } from "@/server/db/client";
 import { customerProfiles, outboundMessages, serviceActions, serviceCategories, users } from "@/server/db/schema";
 import type { SessionUser } from "@/server/auth/sessions";
 import { CATALOG_SEED } from "@/server/seed/catalog";
+import { assertNotProduction, assertTestDatabaseName } from "../setup/guard";
 
-/** Wipe all app data (TRUNCATE skips the append-only row triggers by design). */
+/**
+ * Wipe all app data (TRUNCATE skips the append-only row triggers by design),
+ * only ever in a throwaway test database (tests/setup/guard.ts).
+ */
 export async function resetDb() {
-  await db.execute(sql`
-    TRUNCATE users, customer_profiles, consents, auth_tokens, sessions, rate_limit_hits,
-      settings, message_templates, outbound_messages, audit_log, service_actions, service_categories,
-      vehicles, vehicle_ownerships, mileage_readings, recent_views, visit_counters, visits,
-      visit_status_changes, service_items, recommendations, reminders, media_assets,
-      progress_updates, push_subscriptions, short_links, reminder_notifications, job_runs,
-      customer_requests, contact_logs, segments, campaigns, campaign_recipients, events, event_rsvps,
-      quotes, appointments, bay_closures, bays
-    RESTART IDENTITY CASCADE
-  `);
+  assertNotProduction();
+  const { rows: current } = await db.execute<{ name: string }>(sql`select current_database() as name`);
+  assertTestDatabaseName(current[0].name);
+  // Every table in public, so one added by a later migration is wiped too.
+  const { rows: tables } = await db.execute<{ name: string }>(sql`select tablename as name from pg_tables where schemaname = 'public'`);
+  await db.execute(sql`TRUNCATE ${sql.join(tables.map((t) => sql.identifier(t.name)), sql`, `)} RESTART IDENTITY CASCADE`);
   // The five bays the migration creates.
   await db.execute(sql`
     INSERT INTO bays (name, type, sort_order) VALUES

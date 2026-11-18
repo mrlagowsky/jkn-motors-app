@@ -1,5 +1,6 @@
 import { eq } from "drizzle-orm";
-import type { Metadata } from "next";
+import type { Metadata, Route } from "next";
+import Link from "next/link";
 import { getTranslations } from "next-intl/server";
 import { Eyebrow } from "@/components/brand/speed-lines";
 import { ActionForm } from "@/components/ui/action-form";
@@ -15,6 +16,7 @@ import { buttonClass } from "@/components/ui/button-styles";
 import { SignOutButton } from "@/components/ui/sign-out-button";
 import { MapPinIcon } from "@/components/ui/icons";
 import { Card, Page, ScreenHeader } from "@/components/ui/layout";
+import { toggleState } from "@/lib/consents";
 import { formatPhone } from "@/lib/identity";
 import { requireCustomer } from "@/server/auth/next";
 import { getConsents } from "@/server/consents/service";
@@ -30,9 +32,10 @@ export default async function AccountPage() {
   const actor = await requireCustomer();
   const t = await getTranslations("customer.account");
   const tc = await getTranslations("common");
-  const [consents, business, profile] = await Promise.all([
+  const [consents, business, legal, profile] = await Promise.all([
     getConsents(actor.user.id),
     getSettings("business"),
+    getSettings("legal"),
     db.select({ prefs: customerProfiles.notificationPrefs }).from(customerProfiles).where(eq(customerProfiles.userId, actor.user.id)).limit(1),
   ]);
   const prefs = profile[0]?.prefs ?? {};
@@ -70,20 +73,28 @@ export default async function AccountPage() {
               </div>
             )}
           </dl>
+          {/* Changes verified by a code come with real SMS and e-mail; until then the team changes them on request. */}
           <p className="mt-4 text-[15px] text-muted">{t("detailsHint")}</p>
+          <Link
+            href={`/wiadomosci?pytanie=${encodeURIComponent(t("detailsChangeTopic"))}` as Route}
+            className={`${buttonClass("secondary", true)} mt-3`}
+          >
+            {t("detailsChange")}
+          </Link>
         </Card>
 
         <Card>
           <Eyebrow className="mb-2">{t("consentsTitle")}</Eyebrow>
           <p className="mb-2 text-[15px] text-muted">{t("consentsLead")}</p>
-          <ConsentsForm
-            current={{
-              service_reminders: consents.service_reminders.granted,
-              marketing_sms: consents.marketing_sms.granted,
-              marketing_email: consents.marketing_email.granted,
-              media_use: consents.media_use.granted,
-            }}
-          />
+          <ConsentsForm current={toggleState(consents)} />
+          {/* The privacy notice (spec §14): shown at account creation and here, once the admin has entered it. */}
+          {legal.privacyNoticePl && (
+            <details className="mt-4 border-t border-line pt-2">
+              <summary className="min-h-touch cursor-pointer content-center font-semibold">{t("privacyTitle")}</summary>
+              <p className="mt-2 whitespace-pre-line text-[15px] text-muted">{legal.privacyNoticePl}</p>
+              {legal.policyVersion && <p className="mt-2 text-[13px] text-muted">{t("privacyVersion", { version: legal.policyVersion })}</p>}
+            </details>
+          )}
         </Card>
 
         <Card>

@@ -1,21 +1,27 @@
 import { randomUUID } from "node:crypto";
+import { createTransport } from "nodemailer";
 import webpush from "web-push";
-import { env } from "../env";
+import { env, isLive, isProduction } from "../env";
+import { smsapiProvider } from "./smsapi";
+import { smtpOptions, smtpProvider } from "./smtp";
 
 /**
  * Provider interfaces (spec §12): SMS, email and push swap by configuration,
- * not code changes. Real SMS/e-mail providers (EU-based, with a data
- * processing agreement) are added here once chosen [BRAK]. Web push needs no
+ * not code changes. SMS_PROVIDER=smsapi (SMSAPI.pl) and EMAIL_PROVIDER=smtp
+ * (any mailbox that allows SMTP sending) are the real ones; web push needs no
  * third-party account: set PUSH_PROVIDER=webpush and the VAPID keys.
  */
 export type SendResult = { providerMessageId: string };
 
+/** Which message this is, for log lines only (never sent to the provider). */
+export type MessageRef = { id: string; templateKey: string | null };
+
 export interface SmsProvider {
-  send(msg: { to: string; body: string; senderName: string | null }): Promise<SendResult>;
+  send(msg: { to: string; body: string; senderName: string | null; ref?: MessageRef }): Promise<SendResult>;
 }
 
 export interface EmailProvider {
-  send(msg: { to: string; subject: string; text: string; html?: string | null }): Promise<SendResult>;
+  send(msg: { to: string; subject: string; text: string; html?: string | null; ref?: MessageRef }): Promise<SendResult>;
 }
 
 export type PushTarget = { endpoint: string; keys: { p256dh: string; auth: string } };
@@ -23,8 +29,22 @@ export type PushTarget = { endpoint: string; keys: { p256dh: string; auth: strin
 /** Thrown when the push service says the subscription no longer exists. */
 export class PushSubscriptionGone extends Error {}
 
+/**
+ * A failure that retrying won't fix — no provider set up for the channel, no
+ * device to push to: the message fails at once and the fallback runs.
+ */
+export class Undeliverable extends Error {}
+
 export interface PushProvider {
   send(msg: { subscription: PushTarget; title: string; body: string; url?: string | null }): Promise<SendResult>;
+}
+
+/** "+48******101", "j***@example.com": enough to tell messages apart in a log, not to reach anyone. */
+export function maskRecipient(to: string): string {
+  const at = to.indexOf("@");
+  if (at > 0) return `${to[0]}***${to.slice(at)}`;
+  if (/^\+?\d{7,}$/.test(to)) return `${to.slice(0, 3)}${"*".repeat(to.length - 6)}${to.slice(-3)}`;
+  return to.length > 24 ? `${to.slice(0, 24)}…` : to;
 }
 
 /**
@@ -37,39 +57,49 @@ export const fakeControl = {
   log: process.env.NODE_ENV !== "test",
 };
 
-function fake(channel: keyof typeof fakeControl.failNext, describe: () => string) {
+function fake(channel: keyof typeof fakeControl.failNext, to: string, ref: MessageRef | undefined, describe: () => string) {
+  // Backstop: on a live install nothing is "sent" through a fake (deliver.ts checks channelLive first).
+  if (isLive()) throw new Undeliverable("provider_not_configured");
   if (fakeControl.failNext[channel] > 0) {
     fakeControl.failNext[channel] -= 1;
     throw new Error(`Fake ${channel} provider: simulated failure`);
   }
-  if (fakeControl.log) console.log(`[fake ${channel}] ${describe()}`);
+  // Bodies hold sign-in codes and invite links: only a development machine prints them.
+  if (fakeControl.log) {
+    console.log(isProduction() ? `[fake ${channel}] ${ref?.templateKey ?? "-"} → ${maskRecipient(to)}` : `[fake ${channel}] ${describe()}`);
+  }
   return { providerMessageId: `fake-${channel}-${randomUUID()}` };
 }
 
 const fakeSms: SmsProvider = {
   async send(m) {
-    return fake("sms", () => `→ ${m.to}: ${m.body}`);
+    return fake("sms", m.to, m.ref, () => `→ ${m.to}: ${m.body}`);
   },
 };
 const fakeEmail: EmailProvider = {
   async send(m) {
-    return fake("email", () => `→ ${m.to}: ${m.subject}\n${m.text}`);
+    return fake("email", m.to, m.ref, () => `→ ${m.to}: ${m.subject}\n${m.text}`);
   },
 };
 const fakePush: PushProvider = {
   async send(m) {
-    return fake("push", () => `→ ${m.subscription.endpoint.slice(0, 40)}…: ${m.title}`);
+    return fake("push", "push", undefined, () => `→ ${m.subscription.endpoint.slice(0, 40)}…: ${m.title}`);
   },
 };
+
+/** Push services reject payloads over ~4 KB; a long staff answer is cut, the app shows it whole. */
+function clip(text: string, max: number) {
+  return text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text;
+}
 
 const webPush: PushProvider = {
   async send(m) {
     const e = env();
-    if (!e.VAPID_PUBLIC_KEY || !e.VAPID_PRIVATE_KEY) throw new Error("VAPID keys are not configured");
+    if (!e.VAPID_PUBLIC_KEY || !e.VAPID_PRIVATE_KEY) throw new Undeliverable("provider_not_configured");
     try {
       const res = await webpush.sendNotification(
         m.subscription,
-        JSON.stringify({ title: m.title, body: m.body, url: m.url ?? "/" }),
+        JSON.stringify({ title: clip(m.title, 80), body: clip(m.body, 240), url: m.url ?? "/" }),
         {
           TTL: 24 * 3600,
           vapidDetails: { subject: e.VAPID_SUBJECT, publicKey: e.VAPID_PUBLIC_KEY, privateKey: e.VAPID_PRIVATE_KEY },
@@ -84,21 +114,29 @@ const webPush: PushProvider = {
   },
 };
 
+// One instance per process: env() never changes after the first read.
+let smsapi: SmsProvider | undefined;
+let smtp: EmailProvider | undefined;
+
 export function smsProvider(): SmsProvider {
-  switch (env().SMS_PROVIDER) {
+  const e = env();
+  switch (e.SMS_PROVIDER) {
     case "fake":
       return fakeSms;
-    default:
-      throw new Error(`SMS provider ${env().SMS_PROVIDER} is not implemented yet`);
+    case "smsapi":
+      // env() requires SMSAPI_TOKEN with SMS_PROVIDER=smsapi.
+      return (smsapi ??= smsapiProvider({ token: e.SMSAPI_TOKEN!, url: e.SMSAPI_URL, test: e.SMSAPI_TEST === "on" }));
   }
 }
 
 export function emailProvider(): EmailProvider {
-  switch (env().EMAIL_PROVIDER) {
+  const e = env();
+  switch (e.EMAIL_PROVIDER) {
     case "fake":
       return fakeEmail;
-    default:
-      throw new Error(`E-mail provider ${env().EMAIL_PROVIDER} is not implemented yet`);
+    case "smtp":
+      // env() requires SMTP_HOST and EMAIL_FROM with EMAIL_PROVIDER=smtp.
+      return (smtp ??= smtpProvider(createTransport(smtpOptions(e)), { from: e.EMAIL_FROM!, replyTo: e.EMAIL_REPLY_TO || null }));
   }
 }
 

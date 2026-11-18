@@ -170,6 +170,18 @@ export function contentHash(c: Pick<Campaign, "channels" | "content" | "extras" 
 
 export type CampaignPreview = AudienceSummary & { estimatedCostGrosze: number | null; smsParts: number; tone: string[]; issues: string[] };
 
+/** Names for the manual "+ / −" lists of an audience: the editor shows people, not ids. */
+export async function audienceNames(actor: Actor, ids: string[]): Promise<Record<string, string>> {
+  assertAdmin(actor);
+  const list = [...new Set(ids.filter((id) => UUID.test(id)))];
+  if (list.length === 0) return {};
+  const rows = await db
+    .select({ id: users.id, firstName: users.firstName, lastName: users.lastName })
+    .from(users)
+    .where(and(inArray(users.id, list), eq(users.role, "customer")));
+  return Object.fromEntries(rows.map((r) => [r.id, `${r.firstName} ${r.lastName}`.trim()]));
+}
+
 /** Live count while the audience is being edited (not yet saved). */
 export async function previewAudience(actor: Actor, id: string, override: { filter: AudienceFilter; channels?: Campaign["channels"]; deliveryMode?: Campaign["deliveryMode"] }) {
   assertAdmin(actor);

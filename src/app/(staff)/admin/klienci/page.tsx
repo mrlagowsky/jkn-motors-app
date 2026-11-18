@@ -8,14 +8,16 @@ import { EmptyState, Page, ScreenHeader } from "@/components/ui/layout";
 import { formatDate } from "@/lib/format";
 import { formatPhone } from "@/lib/identity";
 import { requireAdmin } from "@/server/auth/next";
-import { listCustomers } from "@/server/customers/list";
+import { countCustomers, listCustomers } from "@/server/customers/list";
+
+const PAGE_SIZE = 100;
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getTranslations("customersAdmin");
   return { title: t("title") };
 }
 
-/** Klienci (spec §9): list with filters (VIP, no consent, not activated) and CSV export. */
+/** Klienci (spec §9): list with filters (VIP, no consent, not activated), paged, and CSV export. */
 export default async function CustomersAdminPage({ searchParams }: PageProps<"/admin/klienci">) {
   const actor = await requireAdmin();
   const sp = await searchParams;
@@ -27,10 +29,20 @@ export default async function CustomersAdminPage({ searchParams }: PageProps<"/a
   };
   const t = await getTranslations("customersAdmin");
   const tl = await getTranslations("labels");
-  const rows = await listCustomers(actor, f);
+  const total = await countCustomers(actor, f);
+  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const requested = typeof sp.strona === "string" ? Math.floor(Number(sp.strona)) || 1 : 1;
+  const page = Math.min(Math.max(1, requested), pages);
+  const rows = await listCustomers(actor, f, PAGE_SIZE, (page - 1) * PAGE_SIZE);
   const params = new URLSearchParams(
     Object.entries({ q: f.q ?? "", vip: f.vip ? "1" : "", zgody: f.noConsent ? "0" : "", konto: f.notActivated ? "0" : "" }).filter(([, v]) => v),
   );
+  // Filters keep the page out of `params`: a new filter starts at page 1.
+  const pageHref = (n: number) => {
+    const p = new URLSearchParams(params);
+    if (n > 1) p.set("strona", String(n));
+    return `/admin/klienci${p.size ? `?${p}` : ""}` as Route;
+  };
   const chip = (key: string, value: string, on: boolean, label: string) => {
     const next = new URLSearchParams(params);
     if (on) next.delete(key);
@@ -47,7 +59,8 @@ export default async function CustomersAdminPage({ searchParams }: PageProps<"/a
       <ScreenHeader
         eyebrow={(await getTranslations("admin"))("title")}
         title={t("title")}
-        action={<a href={`/admin/klienci/csv${params.size ? `?${params}` : ""}`} className={buttonClass("secondary")} download>CSV</a>}
+        // No `download` attribute: without a fresh 2FA the route sends the admin to confirm it first.
+        action={<a href={`/admin/klienci/csv${params.size ? `?${params}` : ""}`} className={buttonClass("secondary")}>CSV</a>}
       />
       <form method="get" className="mb-4" role="search">
         {f.vip && <input type="hidden" name="vip" value="1" />}
@@ -60,7 +73,7 @@ export default async function CustomersAdminPage({ searchParams }: PageProps<"/a
         {chip("zgody", "0", f.noConsent, t("fNoConsent"))}
         {chip("konto", "0", f.notActivated, t("fNotActivated"))}
       </div>
-      <p className="mb-3 text-[15px] text-muted">{t("count", { n: rows.length })}</p>
+      <p className="mb-3 text-[15px] text-muted">{t("count", { n: total })}</p>
       {rows.length === 0 ? (
         <EmptyState>{t("empty")}</EmptyState>
       ) : (
@@ -85,6 +98,13 @@ export default async function CustomersAdminPage({ searchParams }: PageProps<"/a
             </li>
           ))}
         </ul>
+      )}
+      {pages > 1 && (
+        <nav aria-label={t("pages")} className="mt-8 flex items-center justify-between gap-2">
+          {page > 1 ? <Link href={pageHref(page - 1)} className={buttonClass("secondary")}>← {t("prev")}</Link> : <span />}
+          <span className="text-[15px] text-muted">{t("pageOf", { page, pages })}</span>
+          {page < pages ? <Link href={pageHref(page + 1)} className={buttonClass("secondary")}>{t("next")} →</Link> : <span />}
+        </nav>
       )}
     </Page>
   );

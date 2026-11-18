@@ -115,9 +115,12 @@ export default async function VisitPage({ params, searchParams }: PageProps<"/wi
   const visitRecs = recommendations.filter((r) => r.visitId === visit.id);
   const hasDiagnosisVideo = media.some((m) => m.type === "video" && m.stage === "diagnosis" && m.status !== "failed");
   const intakeDone = checklists.intake.every((i) => visit.intakeChecklist?.checked.includes(i));
-  // Recording is offered while the car is in for diagnosis; afterwards the card only says how R3 was met.
-  const diagnosisOpen = !visit.isBackfill && !locked && (visit.status === "checked_in" || visit.status === "diagnosing");
-  const diagnosisDone = !diagnosisOpen && changes.some((c) => c.to === "diagnosing") && (hasDiagnosisVideo || !!visit.diagnosisNoVideoReason);
+  // Recording is offered while the car is in for diagnosis — and later, if it went on hold after a diagnosis
+  // without the video or a reason (R3 still blocks the repair); afterwards the card only says how R3 was met.
+  const diagnosed = changes.some((c) => c.to === "diagnosing");
+  const r3Missing = diagnosed && !hasDiagnosisVideo && !visit.diagnosisNoVideoReason;
+  const diagnosisOpen = !visit.isBackfill && !locked && (visit.status === "checked_in" || visit.status === "diagnosing" || r3Missing);
+  const diagnosisDone = !diagnosisOpen && diagnosed && (hasDiagnosisVideo || !!visit.diagnosisNoVideoReason);
   const reason = locked && canEditClosed ? <Field id="editReason" name="editReason" label={t("editReason")} /> : null;
 
   return (
@@ -411,6 +414,7 @@ export default async function VisitPage({ params, searchParams }: PageProps<"/wi
               canSendInitial={canSendInitial}
               canSendAdditional={canSendAdditional}
               canEdit={hasCapability(actor.user, "costs.edit")}
+              canSeeCosts={quoteData.canSeeCosts}
               next={quoteData.next}
               quotes={quoteData.quotes}
               names={quoteData.names}
@@ -445,28 +449,33 @@ export default async function VisitPage({ params, searchParams }: PageProps<"/wi
                         {m.mp4Url && !m.hlsUrl && m.type === "video" && m.status === "ready" && <p className="text-[13px] text-muted">{t("unprocessed")}</p>}
                       </div>
                     </div>
-                    <details className="mt-2">
-                      <summary className="cursor-pointer text-[15px] font-semibold">{tc("edit")}</summary>
-                      <div className="mt-3 space-y-3">
-                        <ActionForm action={mediaFlagsAction} submitLabel={tc("save")}>
-                          <input type="hidden" name="assetId" value={m.id} />
-                          <Field id={`caption-${m.id}`} name="caption" label={tm("caption")} defaultValue={m.caption ?? ""} />
-                          <Select id={`stage-${m.id}`} name="stage" label={tm("stage")} defaultValue={m.stage ?? ""}>
-                            <option value="">—</option>
-                            {(["intake", "diagnosis", "in_progress", "replaced_parts", "done"] as const).map((s) => (
-                              <option key={s} value={s}>{tl(`stages.${s}`)}</option>
-                            ))}
-                          </Select>
-                          <Toggle id={`vis-${m.id}`} name="visibleToCustomer" label={t("visible")} defaultChecked={m.visibleToCustomer} />
-                          <Toggle id={`blur-${m.id}`} name="platesBlurred" label={t("platesBlurred")} defaultChecked={m.platesBlurred} />
-                          <Toggle id={`mkt-${m.id}`} name="marketingOk" label={t("marketing")} defaultChecked={m.marketingOk} />
-                        </ActionForm>
-                        <ActionForm action={deleteMediaAction} submitLabel={t("deleteMedia")} variant="danger" confirm={t("deleteConfirm")}>
-                          <input type="hidden" name="assetId" value={m.id} />
-                          <input type="hidden" name="visitId" value={visit.id} />
-                        </ActionForm>
-                      </div>
-                    </details>
+                    {/* A closed visit's media are its record: changes need records.edit_closed and a reason (spec §4). */}
+                    {editable && (
+                      <details className="mt-2">
+                        <summary className="cursor-pointer text-[15px] font-semibold">{tc("edit")}</summary>
+                        <div className="mt-3 space-y-3">
+                          <ActionForm action={mediaFlagsAction} submitLabel={tc("save")}>
+                            <input type="hidden" name="assetId" value={m.id} />
+                            <Field id={`caption-${m.id}`} name="caption" label={tm("caption")} defaultValue={m.caption ?? ""} />
+                            <Select id={`stage-${m.id}`} name="stage" label={tm("stage")} defaultValue={m.stage ?? ""}>
+                              <option value="">—</option>
+                              {(["intake", "diagnosis", "in_progress", "replaced_parts", "done"] as const).map((s) => (
+                                <option key={s} value={s}>{tl(`stages.${s}`)}</option>
+                              ))}
+                            </Select>
+                            <Toggle id={`vis-${m.id}`} name="visibleToCustomer" label={t("visible")} defaultChecked={m.visibleToCustomer} />
+                            <Toggle id={`blur-${m.id}`} name="platesBlurred" label={t("platesBlurred")} defaultChecked={m.platesBlurred} />
+                            <Toggle id={`mkt-${m.id}`} name="marketingOk" label={t("marketing")} defaultChecked={m.marketingOk} />
+                            {locked && <Field id={`media-reason-${m.id}`} name="editReason" label={t("editReason")} />}
+                          </ActionForm>
+                          <ActionForm action={deleteMediaAction} submitLabel={t("deleteMedia")} variant="danger" confirm={t("deleteConfirm")}>
+                            <input type="hidden" name="assetId" value={m.id} />
+                            <input type="hidden" name="visitId" value={visit.id} />
+                            {locked && <Field id={`media-delete-reason-${m.id}`} name="editReason" label={t("editReason")} />}
+                          </ActionForm>
+                        </div>
+                      </details>
+                    )}
                   </Card>
                 ))}
               </ul>

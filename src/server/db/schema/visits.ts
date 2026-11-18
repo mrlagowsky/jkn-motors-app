@@ -248,6 +248,11 @@ export const reminders = pgTable(
     dueKm: integer(),
     projectedDueDate: date({ mode: "string" }),
     state: reminderState().notNull().default("upcoming"),
+    /**
+     * Bumped whenever the due date or mileage changes (a renewed inspection,
+     * a corrected item): the notices of reminder_notifications start afresh.
+     */
+    cycle: integer().notNull().default(1),
     snoozedUntil: date({ mode: "string" }),
     assignedTo: uuid().references(() => users.id),
     closedReason: text(),

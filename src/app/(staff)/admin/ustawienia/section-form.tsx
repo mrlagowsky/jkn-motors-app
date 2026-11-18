@@ -1,15 +1,18 @@
 "use client";
 
 import { useTranslations } from "next-intl";
+import type { ReactNode } from "react";
 import { SubmitButton } from "@/components/ui/button";
-import { Checkbox, Field, TextArea, Toggle } from "@/components/ui/field";
+import { Checkbox, Field, GroupError, TextArea, Toggle } from "@/components/ui/field";
 import { Missing, Notice } from "@/components/ui/layout";
 import { ServerForm, useServerForm } from "@/components/ui/server-form";
+import { moneyToInput } from "@/lib/money";
 import { saveSettingsAction } from "./actions";
-import { getPath, labelKey, SECTION_FIELDS, STATUS_KEYS, type SectionKey } from "./fields";
+import { getPath, isMissing, labelKey, SECTION_FIELDS, STATUS_KEYS, type FieldDef, type SectionKey } from "./fields";
 
-function moneyToInput(grosze: unknown) {
-  return typeof grosze === "number" ? (grosze / 100).toFixed(2).replace(".", ",") : "";
+/** A neutral chip next to a label ("wyłączone", "jeszcze nieużywane"). */
+function Chip({ children }: { children: ReactNode }) {
+  return <span className="rounded border border-line px-2 py-0.5 text-[13px] font-normal text-muted">{children}</span>;
 }
 
 export function SectionForm({ section, values }: { section: SectionKey; values: Record<string, unknown> }) {
@@ -20,9 +23,18 @@ export function SectionForm({ section, values }: { section: SectionKey; values: 
   const { state, formProps } = useServerForm(saveSettingsAction);
   const weekdays = t.raw("weekdays") as string[];
 
+  const chips = (def: FieldDef, value: unknown) => (
+    <>
+      {isMissing(def, value) && <Missing>{tc("missingValue")}</Missing>}
+      {def.emptyIsOff && value == null && <Chip>{t("off")}</Chip>}
+      {def.unused && <Chip>{t("unused")}</Chip>}
+    </>
+  );
+
   return (
-    <ServerForm form={formProps} className="space-y-5">
+    <ServerForm form={formProps} fieldErrors={state.fieldErrors} className="space-y-5">
       <input type="hidden" name="_section" value={section} />
+      {tf.has("_lead") && <p className="text-[15px] text-muted">{tf("_lead")}</p>}
       {SECTION_FIELDS[section].map((def) => {
         const id = `${section}-${def.path}`;
         const value = getPath(values, def.path);
@@ -30,13 +42,13 @@ export function SectionForm({ section, values }: { section: SectionKey; values: 
         const label = (
           <span className="inline-flex flex-wrap items-center gap-2">
             {tf(key)}
-            {def.nullable && (value === null || value === undefined) && <Missing>{tc("missingValue")}</Missing>}
+            {chips(def, value)}
           </span>
         );
         const hint = tf.has(`${key}_hint`) ? tf(`${key}_hint`) : undefined;
         switch (def.type) {
           case "bool":
-            return <Toggle key={id} id={id} name={def.path} label={tf(key)} hint={hint} defaultChecked={value === true} />;
+            return <Toggle key={id} id={id} name={def.path} label={label} hint={hint} defaultChecked={value === true} />;
           case "textarea":
             return <TextArea key={id} id={id} name={def.path} label={label} hint={hint} defaultValue={(value as string) ?? ""} rows={8} />;
           case "lines":
@@ -56,7 +68,7 @@ export function SectionForm({ section, values }: { section: SectionKey; values: 
               <fieldset key={id}>
                 <legend className="label mb-2 inline-flex flex-wrap items-center gap-2 text-muted">
                   {tf(key)}
-                  {def.nullable && ((value as number[]) ?? []).length === 0 && <Missing>{tc("missingValue")}</Missing>}
+                  {chips(def, value)}
                 </legend>
                 {hint && <p className="mb-2 text-[15px] text-muted">{hint}</p>}
                 <div className="flex flex-wrap gap-x-5">
@@ -71,6 +83,7 @@ export function SectionForm({ section, values }: { section: SectionKey; values: 
                     />
                   ))}
                 </div>
+                <GroupError name={def.path} />
               </fieldset>
             );
           case "statuses":
@@ -87,6 +100,7 @@ export function SectionForm({ section, values }: { section: SectionKey; values: 
                     defaultChecked={((value as string[]) ?? []).includes(s)}
                   />
                 ))}
+                <GroupError name={def.path} />
               </fieldset>
             );
           case "money":
@@ -98,7 +112,7 @@ export function SectionForm({ section, values }: { section: SectionKey; values: 
                 label={<>{label} ({t("zl")})</>}
                 hint={hint}
                 inputMode="decimal"
-                defaultValue={moneyToInput(value)}
+                defaultValue={moneyToInput(typeof value === "number" ? value : null)}
               />
             );
           case "int":
@@ -116,10 +130,6 @@ export function SectionForm({ section, values }: { section: SectionKey; values: 
             );
           case "time":
             return <Field key={id} id={id} name={def.path} type="time" label={label} hint={hint} defaultValue={(value as string) ?? ""} />;
-          case "monthDay":
-            return (
-              <Field key={id} id={id} name={def.path} label={label} hint={hint} placeholder="MM-DD" defaultValue={(value as string) ?? ""} />
-            );
           default:
             return <Field key={id} id={id} name={def.path} label={label} hint={hint} defaultValue={(value as string) ?? ""} />;
         }

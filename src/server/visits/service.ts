@@ -1,4 +1,5 @@
 import { and, eq, inArray, ne, sql } from "drizzle-orm";
+import { warsawTime } from "@/lib/calendar";
 import { STATUS_LABELS_PL } from "@/lib/statuses";
 import { toKm, vehicleLabel } from "@/lib/vehicle";
 import { recordAudit } from "../audit/log";
@@ -20,10 +21,12 @@ import {
 } from "../db/schema";
 import { DomainError, validationError } from "../errors";
 import { notifyCustomer } from "../notify/service";
+import { syncVisitReminders } from "../reminders/lifecycle";
 import { getSettings } from "../settings/service";
 import { addMileageReading } from "../vehicles/service";
 import {
   ACTIVE_STATUSES,
+  AFTER_DIAGNOSIS,
   formatVisitNumber,
   partsShownBlocker,
   qualityCheckBlocker,
@@ -265,6 +268,15 @@ export async function setIntakeChecklist(actor: Actor, visitId: string, checked:
 const APPROVAL_METHODS = ["in_person", "phone", "sms", "app"] as const;
 
 /**
+ * A time typed into a datetime-local field ("2026-11-18T14:30") is Warsaw
+ * time whatever the server's own time zone; a full ISO time is taken as is.
+ */
+function approvalTime(value: string): Date {
+  const local = value.match(/^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})(?::\d{2}(?:\.\d+)?)?$/);
+  return local ? warsawTime(local[1], local[2]) : new Date(value);
+}
+
+/**
  * Parse an approval (method, time, note). `allowInScope` (R2 only): the
  * employee confirms the item is part of the scope the customer already
  * approved, so no second approval is needed — recorded with who and when
@@ -278,7 +290,7 @@ export function parseApproval(
   if (!input.method) return null;
   const methods: readonly string[] = opts.allowInScope ? [...APPROVAL_METHODS, "in_scope"] : APPROVAL_METHODS;
   if (!methods.includes(input.method)) throw validationError([{ field: "approvalMethod", code: "invalid" }]);
-  const at = input.at ? new Date(input.at) : now();
+  const at = input.at ? approvalTime(input.at) : now();
   if (Number.isNaN(at.getTime()) || at > new Date(now().getTime() + 5 * 60_000)) throw validationError([{ field: "approvalAt", code: "invalid_date" }]);
   return { method: input.method as Approval["method"], at: at.toISOString(), employeeId: actorId, note: input.note?.trim() || null };
 }
@@ -313,6 +325,8 @@ export async function recordScopeApproval(
         })
         .where(eq(quotes.id, open.id));
     }
+    // Agreed work: its reminders start now (and close the ones it supersedes).
+    await syncVisitReminders(tx, visitId, actor.user.id);
     await recordAudit(tx, auditContext(actor), {
       entity: "visit",
       entityId: visitId,
@@ -351,6 +365,23 @@ export async function hasDiagnosisVideo(tx: Tx, visitId: string) {
   return !!row;
 }
 
+/**
+ * R3 facts for leaving a diagnosis: was the car in diagnosis — now, or
+ * before a stop in "Wstrzymane" — and is its video there.
+ */
+export async function diagnosisFacts(tx: Tx, visit: Pick<Visit, "id" | "status">) {
+  const diagnosed =
+    visit.status === "diagnosing" ||
+    (
+      await tx
+        .select({ id: visitStatusChanges.id })
+        .from(visitStatusChanges)
+        .where(and(eq(visitStatusChanges.visitId, visit.id), eq(visitStatusChanges.to, "diagnosing")))
+        .limit(1)
+    ).length > 0;
+  return { diagnosed, hasDiagnosisVideo: diagnosed ? await hasDiagnosisVideo(tx, visit.id) : false };
+}
+
 async function pendingItemCount(tx: Tx, visitId: string) {
   const rows = await tx
     .select({ id: serviceItems.id })
@@ -379,7 +410,7 @@ export async function changeStatus(
       requiredIntake: intake,
       checkedIntake: visit.intakeChecklist?.checked ?? [],
       hasScopeApproval: !!visit.scopeApproval,
-      hasDiagnosisVideo: visit.status === "diagnosing" ? await hasDiagnosisVideo(tx, visitId) : false,
+      ...(AFTER_DIAGNOSIS.includes(to) ? await diagnosisFacts(tx, visit) : { diagnosed: false, hasDiagnosisVideo: false }),
       hasNoVideoReason: !!visit.diagnosisNoVideoReason?.trim(),
       pendingItems: to === "quality_check" ? await pendingItemCount(tx, visitId) : 0,
     });
@@ -398,6 +429,19 @@ export async function changeStatus(
       after: { status: to },
       reason: comment ?? null,
     });
+    // Work that won't be done: its reminders close, and what it superseded opens again.
+    if (to === "cancelled") await syncVisitReminders(tx, visitId, actor.user.id);
+    if (to === "cancelled") {
+      // Nothing is left to decide on a cancelled visit: quotes still waiting go with it.
+      const withdrawn = await tx
+        .update(quotes)
+        .set({ status: "withdrawn" })
+        .where(and(eq(quotes.visitId, visitId), eq(quotes.status, "sent")))
+        .returning({ id: quotes.id });
+      for (const q of withdrawn) {
+        await recordAudit(tx, auditContext(actor), { entity: "quote", entityId: q.id, action: "withdraw", before: { status: "sent" }, after: { status: "withdrawn" }, reason: "visit_cancelled" });
+      }
+    }
     await notifyStatus(tx, { ...visit, status: to }, vehicle, to, changeId, actor.user.id, {
       parts: input.parts ?? null,
       partsEta: input.partsEta ?? null,
@@ -501,6 +545,8 @@ export async function handOver(
     };
     await tx.update(visits).set(next).where(eq(visits.id, visitId));
     await writeChange(tx, visitId, "ready", "delivered", actor.user.id, null);
+    // The reminders booked for this visit are done.
+    await syncVisitReminders(tx, visitId, actor.user.id);
     await addMileageReading(tx, { vehicleId: vehicle.id, ...input.mileageOut, source: "visit", visitId, actorId: actor.user.id });
     await recordAudit(tx, auditContext(actor), { entity: "visit", entityId: visitId, action: "handover", before: { status: visit.status }, after: next });
     await notifyCustomer(tx, {

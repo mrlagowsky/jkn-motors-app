@@ -11,6 +11,7 @@ import { arrivalsToday } from "@/server/booking/service";
 import { recentFor } from "@/server/search/service";
 import { todayCounts } from "@/server/staff/queries";
 import { staffCounts } from "@/server/visits/queries";
+import { SystemBanner } from "./system-banner";
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getTranslations("staff.search");
@@ -34,6 +35,7 @@ export default async function StaffHomePage() {
   return (
     <Page>
       <ScreenHeader title={t("title")} />
+      <SystemBanner actor={actor} />
       <LiveSearch
         renderEmpty={
           <section className="mt-10 space-y-10">

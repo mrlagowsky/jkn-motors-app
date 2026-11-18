@@ -1,6 +1,6 @@
 "use server";
 
-import { redirect } from "next/navigation";
+import { redirect, RedirectType } from "next/navigation";
 import { dynamicRoute, requireStaff } from "@/server/auth/next";
 import { decimalOrNull, intOrNull, moneyOrNull } from "@/server/form-input";
 import { addItem, ITEM_KINDS, updateItem, type ItemInput, type ItemKind } from "@/server/visits/items";
@@ -33,7 +33,10 @@ function readItem(form: FormData): ItemInput {
     labourNetGrosze: num(moneyOrNull(str(form, "labourNet")), "labourNetGrosze"),
     partsNetGrosze: num(moneyOrNull(str(form, "partsNet")), "partsNetGrosze"),
     vatRate: num(decimalOrNull(str(form, "vatRate")), "vatRate"),
+    // Always explicit: an empty choice means nobody yet (proposed work) or unknown (a past record),
+    // never the employee typing it in (what the domain assumes when it is left out).
     performedBy: str(form, "performedBy") || null,
+    // Empty: the visit's own date on a past record, else today.
     performedAt: str(form, "performedAt") || null,
     torqueConfirmed: bool(form, "torqueConfirmed"),
     extraApproval: str(form, "extraMethod") ? { method: str(form, "extraMethod"), at: str(form, "extraAt") || null, note: str(form, "extraNote") || null } : null,
@@ -59,5 +62,6 @@ export async function saveItemAction(_prev: FormState, form: FormData): Promise<
   } catch (err) {
     return formError(err);
   }
-  redirect(dynamicRoute(`/wizyty/${visitId}?tab=pozycje`));
+  // Replace: "back" after saving never reopens the form (its kept draft would look unsaved).
+  redirect(dynamicRoute(`/wizyty/${visitId}?tab=pozycje`), RedirectType.replace);
 }

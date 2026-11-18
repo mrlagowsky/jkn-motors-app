@@ -20,7 +20,7 @@ import { contactLogFor } from "@/server/requests/queries";
 import { consentHistory } from "@/server/rodo/service";
 import { recordRecentView } from "@/server/search/service";
 import { staffDirectory } from "@/server/visits/queries";
-import { anonymiseAction, resendInviteAction, setVipAction } from "./actions";
+import { anonymiseAction, resendInviteAction, setVipAction, transferVehicleAction } from "./actions";
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getTranslations("visit");
@@ -107,6 +107,18 @@ export default async function CustomerCardPage({ params, searchParams }: PagePro
             </ul>
           )}
           <Link href={`/klienci/${user.id}/nowe-auto` as Route} className={`${buttonClass("secondary", true)} mt-4`}>{t("addVehicle")}</Link>
+          {/* A car whose VIN is already in the system (sold between customers, or entered under the wrong one). */}
+          {isAdmin && user.status !== "deactivated" && (
+            <details className="mt-4">
+              <summary className="min-h-touch cursor-pointer content-center font-semibold">{t("transferTitle")}</summary>
+              <p className="my-3 text-[15px] text-muted">{t("transferLead")}</p>
+              <ActionForm action={transferVehicleAction} submitLabel={t("transferSubmit")} confirm={t("transferConfirm")}>
+                <input type="hidden" name="id" value={user.id} />
+                <Field id="transfer-vin" name="vin" label={t("transferVin")} autoComplete="off" />
+                <Field id="transfer-reason" name="reason" label={t("transferReason")} />
+              </ActionForm>
+            </details>
+          )}
         </Card>
 
         <Card>
@@ -235,7 +247,8 @@ export default async function CustomerCardPage({ params, searchParams }: PagePro
                 <Notice tone="success">{t("anonymised")}</Notice>
               </div>
             )}
-            <a href={`/klienci/${user.id}/dane`} className={buttonClass("secondary", true)} download>{t("exportData")}</a>
+            {/* No `download` attribute: without a fresh 2FA the route sends the admin to confirm it first. */}
+            <a href={`/klienci/${user.id}/dane`} className={buttonClass("secondary", true)}>{t("exportData")}</a>
             <details className="mt-4">
               <summary className="min-h-touch cursor-pointer content-center font-semibold text-danger">{t("anonymiseTitle")}</summary>
               <p className="my-3 text-[15px] text-muted">{t("anonymiseLead")}</p>

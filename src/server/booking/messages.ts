@@ -5,6 +5,7 @@ import { now } from "../clock";
 import type { Tx } from "../db/client";
 import { outboundMessages, users, vehicles } from "../db/schema";
 import { queueMessage } from "../messaging/outbound";
+import { hasTemplate } from "../messaging/templates";
 import { notifyCustomer } from "../notify/service";
 import { createShortLink } from "../notify/short-links";
 import { getSettings } from "../settings/service";
@@ -74,14 +75,16 @@ export async function sendAppointmentMessages(
   // The day before at 10:00; when that day has no sending (Sunday, a
   // holiday), the last day before it that has, naming the day instead of "Jutro".
   const send = sendTimeBefore(opts.day, "10:00", await getSettings("quietHours", tx));
-  if (customer?.phone && send && send.at > now()) {
+  const key = send?.daysBefore === 1 ? "appointment_reminder" : "appointment_reminder_ahead";
+  // Not at all when an admin switched the reminder off in Szablony.
+  if (customer?.phone && send && send.at > now() && (await hasTemplate(key, "sms", tx))) {
     const { url: link } = await createShortLink(tx, { customerId: opts.customerId, target: "/terminy", scope: { type: "garage" }, createdBy: opts.senderId });
     await queueMessage(
       {
         userId: opts.customerId,
         channel: "sms",
         to: customer.phone,
-        templateKey: send.daysBefore === 1 ? "appointment_reminder" : "appointment_reminder_ahead",
+        templateKey: key,
         vars: { ...vars, dzień: dayPhrase(opts.day), link },
         senderType: "system",
         sendAfter: send.at,

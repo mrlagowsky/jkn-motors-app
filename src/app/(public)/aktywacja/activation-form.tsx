@@ -1,14 +1,13 @@
 "use client";
 
 import { useTranslations } from "next-intl";
-import { useActionState } from "react";
+import { Fragment, useActionState } from "react";
 import { Eyebrow } from "@/components/brand/speed-lines";
 import { SubmitButton } from "@/components/ui/button";
 import { Field, Toggle } from "@/components/ui/field";
 import { Notice } from "@/components/ui/layout";
+import { CONSENTS_SHOWN, CUSTOMER_TOGGLES, type CustomerToggle } from "@/lib/consents";
 import type { FormState } from "@/server/actions";
-
-const TOGGLES = ["service_reminders", "marketing_sms", "marketing_email", "media_use"] as const;
 
 export function ActivationForm({
   action: serverAction,
@@ -16,6 +15,7 @@ export function ActivationForm({
   firstName,
   lastName,
   privacyNotice,
+  contactEmail,
   current,
 }: {
   action: (prev: FormState, form: FormData) => Promise<FormState>;
@@ -23,7 +23,14 @@ export function ActivationForm({
   firstName: string;
   lastName: string;
   privacyNotice: string | null;
-  current?: Partial<Record<(typeof TOGGLES)[number], boolean>>;
+  /** Shown instead of the notice while the admin hasn't entered it yet. */
+  contactEmail: string;
+  /**
+   * The consents the customer already has (e.g. given at the counter on the
+   * staff phone). Required: the form saves every toggle it shows, so an
+   * unfilled toggle would withdraw a consent the customer gave.
+   */
+  current: Record<CustomerToggle, boolean>;
 }) {
   const t = useTranslations("activation");
   const tc = useTranslations("consents");
@@ -51,15 +58,11 @@ export function ActivationForm({
         </Eyebrow>
         <p className="text-[15px] text-muted">{t("consentsLead")}</p>
         <div className="divide-y divide-line">
-          {TOGGLES.map((key) => (
-            <Toggle
-              key={key}
-              id={key}
-              name={key}
-              label={tc(`${key}.label`)}
-              hint={tc(`${key}.hint`)}
-              defaultChecked={current?.[key] ?? false}
-            />
+          {CUSTOMER_TOGGLES.map((key) => (
+            <Fragment key={key}>
+              <input type="hidden" name={CONSENTS_SHOWN} value={key} />
+              <Toggle id={key} name={key} label={tc(`${key}.label`)} hint={tc(`${key}.hint`)} defaultChecked={current[key]} />
+            </Fragment>
           ))}
         </div>
       </section>
@@ -68,7 +71,7 @@ export function ActivationForm({
         <h2 id="notice-title" className="label text-muted">
           {t("noticeTitle")}
         </h2>
-        <p className="whitespace-pre-line text-[15px] text-muted">{privacyNotice ?? t("noticeMissing")}</p>
+        <p className="whitespace-pre-line text-[15px] text-muted">{privacyNotice ?? t("noticeMissing", { email: contactEmail })}</p>
       </section>
 
       <SubmitButton>{t("submit")}</SubmitButton>

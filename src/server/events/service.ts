@@ -183,7 +183,7 @@ export async function saveEvent(actor: Actor, id: string, input: EventInput) {
   }
   if (issues.length) throw validationError(issues);
   await db.transaction(async (tx) => {
-    await lockEvent(tx, id);
+    const before = await lockEvent(tx, id);
     const values = {
       title: input.title.trim(),
       description: input.description?.trim() || null,
@@ -198,7 +198,10 @@ export async function saveEvent(actor: Actor, id: string, input: EventInput) {
       photoAssetId: input.photoAssetId ?? null,
     };
     await tx.update(events).set(values).where(eq(events.id, id));
-    await recordAudit(tx, auditContext(actor), { entity: "event", entityId: id, action: "update", after: values });
+    await recordAudit(tx, auditContext(actor), { entity: "event", entityId: id, action: "update", before: { capacity: before.capacity }, after: values });
+    // More places (or no limit any more): the waitlist moves up first, in order, before new RSVPs take them.
+    const grew = before.capacity != null && (values.capacity == null || values.capacity > before.capacity);
+    if (grew && !before.cancelledAt && values.startsAt > now()) await promoteWaitlist(tx, { ...before, ...values });
   });
 }
 

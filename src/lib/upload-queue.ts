@@ -5,6 +5,7 @@
  */
 import { createStore, del, entries, set } from "idb-keyval";
 import * as tus from "tus-js-client";
+import { randomId } from "./uuid";
 
 export type QueuedUpload = {
   id: string;
@@ -48,7 +49,7 @@ export function subscribe(listener: (s: QueueState) => void) {
 
 export async function enqueueUploads(files: File[], metadata: Record<string, string>) {
   for (const file of files) {
-    const id = crypto.randomUUID();
+    const id = randomId();
     const item: QueuedUpload = {
       id,
       file,

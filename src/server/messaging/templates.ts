@@ -2,21 +2,39 @@ import { and, eq } from "drizzle-orm";
 import { fillPlaceholders, type TemplateVars } from "@/lib/placeholders";
 import { db, type DbOrTx } from "../db/client";
 import { messageTemplates } from "../db/schema";
-import { TEMPLATE_DEFAULTS } from "./template-defaults";
+import { SECRET_TEMPLATE_KEYS, TEMPLATE_DEFAULTS } from "./template-defaults";
 
 export { fillPlaceholders, type TemplateVars };
 
 export type Channel = "sms" | "email" | "push";
 
-/** Is there an active template (admin copy or built-in default) for this event and channel? */
-export async function hasTemplate(key: string, channel: Channel, conn: DbOrTx = db): Promise<boolean> {
+type Source = { kind: "operational" | "marketing"; subject?: string | null; bodyPl: string };
+
+/**
+ * The text a message is built from: the admin-edited copy first, the
+ * built-in default second. "off": an admin switched it off in Szablony, so
+ * it is not sent on this channel — the built-in text never stands in for it.
+ * Sign-in and invite templates can't be switched off.
+ */
+async function templateSource(key: string, channel: Channel, conn: DbOrTx): Promise<Source | "off" | null> {
   const [row] = await conn
-    .select({ active: messageTemplates.active })
+    .select()
     .from(messageTemplates)
     .where(and(eq(messageTemplates.key, key), eq(messageTemplates.channel, channel)))
     .limit(1);
-  if (row) return row.active;
-  return TEMPLATE_DEFAULTS.some((t) => t.key === key && t.channel === channel);
+  if (row && !row.active && !SECRET_TEMPLATE_KEYS.has(key)) return "off";
+  return row ?? TEMPLATE_DEFAULTS.find((t) => t.key === key && t.channel === channel) ?? null;
+}
+
+/** Is there an active template (admin copy or built-in default) for this event and channel? */
+export async function hasTemplate(key: string, channel: Channel, conn: DbOrTx = db): Promise<boolean> {
+  const source = await templateSource(key, channel, conn);
+  return source !== null && source !== "off";
+}
+
+/** Did an admin switch this template off for this channel? */
+export async function templateOff(key: string, channel: Channel, conn: DbOrTx = db): Promise<boolean> {
+  return (await templateSource(key, channel, conn)) === "off";
 }
 
 export type RenderedTemplate = {
@@ -26,19 +44,15 @@ export type RenderedTemplate = {
   body: string;
 };
 
-/** Load the active template (admin-edited copy first, built-in default second) and fill it. */
+/** Load the template and fill it; null when it is switched off for this channel. */
 export async function renderTemplate(
   key: string,
   channel: Channel,
   vars: TemplateVars,
   conn: DbOrTx = db,
-): Promise<RenderedTemplate> {
-  const [row] = await conn
-    .select()
-    .from(messageTemplates)
-    .where(and(eq(messageTemplates.key, key), eq(messageTemplates.channel, channel), eq(messageTemplates.active, true)))
-    .limit(1);
-  const source = row ?? TEMPLATE_DEFAULTS.find((t) => t.key === key && t.channel === channel);
+): Promise<RenderedTemplate | null> {
+  const source = await templateSource(key, channel, conn);
+  if (source === "off") return null;
   if (!source) throw new Error(`No template "${key}" for channel ${channel}`);
   return {
     key,

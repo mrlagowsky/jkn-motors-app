@@ -8,10 +8,16 @@ import { z } from "zod";
  *   "do uzupełnienia" and the code must cope without it. Never invent it.
  * - Values listed in `proposals` are [PROPOZYCJA] defaults; they appear in
  *   docs/assumptions.md and stay editable.
+ * - The database stores only the fields an admin has set; every other field
+ *   follows these defaults, so a revised default reaches existing installs.
+ * - Every field needs a row in the admin form (ustawienia/fields.ts) and a
+ *   label; a unit test checks both.
+ * - Renaming a field, changing its type or tightening its rule needs a data
+ *   migration: a stored value that no longer validates falls back to its
+ *   default (that field only) and Ustawienia shows a warning.
  */
 
 const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "HH:MM");
-const monthDay = z.string().regex(/^(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/, "MM-DD");
 const nullableText = z.string().trim().min(1).nullable();
 
 export const settingsSchemas = {
@@ -108,6 +114,11 @@ export const settingsSchemas = {
     maxVideoMinutes: z.number().int().min(1),
     maxVideoMb: z.number().int().min(1),
   }),
+  /**
+   * Automatic deletion (applyRetention, nightly). `null` = off: nothing is
+   * deleted until the owner decides the periods (open question Q17).
+   * Season windows are not settings: each catalogue action has its own.
+   */
   retention: z.object({
     mediaMonthsAfterClose: z.number().int().min(1).nullable(),
     recordsAnonymiseYears: z.number().int().min(1).nullable(),
@@ -115,11 +126,6 @@ export const settingsSchemas = {
   legal: z.object({
     policyVersion: nullableText,
     privacyNoticePl: nullableText,
-  }),
-  seasons: z.object({
-    antiCorrosionCheck: z.object({ start: monthDay, end: monthDay }),
-    underbodyWash: z.object({ start: monthDay, end: monthDay }),
-    trackSeason: z.object({ start: monthDay, end: monthDay }),
   }),
   quotes: z.object({
     validityDays: z.number().int().min(1).max(60),
@@ -234,13 +240,10 @@ export const settingsDefaults: AllSettings = {
     stepUpMinutes: 10,
   },
   media: { signedUrlMinutes: 15, maxVideoMinutes: 5, maxVideoMb: 2048 },
-  retention: { mediaMonthsAfterClose: 24, recordsAnonymiseYears: 5 },
+  // Off until the owner decides (Q17): deleting photos and anonymising customers can't be undone.
+  // Installs that saved these settings keep their stored values.
+  retention: { mediaMonthsAfterClose: null, recordsAnonymiseYears: null },
   legal: { policyVersion: null, privacyNoticePl: null },
-  seasons: {
-    antiCorrosionCheck: { start: "09-01", end: "10-31" },
-    underbodyWash: { start: "03-15", end: "04-30" },
-    trackSeason: { start: "03-01", end: "03-31" },
-  },
   quotes: { validityDays: 7 },
   booking: {
     days: [], // [BRAK] — the weekdays the workshop takes cars
@@ -270,7 +273,6 @@ export const settingsProposals: string[] = [
   "auth.stepUpMinutes",
   "media.*",
   "retention.*",
-  "seasons.*",
   "quotes.*",
   "booking.splitAt",
   "booking.horizonDays",

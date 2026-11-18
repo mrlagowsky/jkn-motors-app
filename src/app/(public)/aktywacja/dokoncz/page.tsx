@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { getTranslations } from "next-intl/server";
+import { toggleState } from "@/lib/consents";
 import { requireCustomer } from "@/server/auth/next";
 import { getConsents } from "@/server/consents/service";
 import { getSettings } from "@/server/settings/service";
@@ -15,7 +16,7 @@ export async function generateMetadata(): Promise<Metadata> {
 export default async function FinishActivationPage() {
   const actor = await requireCustomer();
   const t = await getTranslations("activation");
-  const [legal, consents] = await Promise.all([getSettings("legal"), getConsents(actor.user.id)]);
+  const [legal, business, consents] = await Promise.all([getSettings("legal"), getSettings("business"), getConsents(actor.user.id)]);
   return (
     <div className="space-y-8">
       <div className="space-y-3">
@@ -27,12 +28,8 @@ export default async function FinishActivationPage() {
         firstName={actor.user.firstName}
         lastName={actor.user.lastName}
         privacyNotice={legal.privacyNoticePl}
-        current={{
-          service_reminders: consents.service_reminders.granted,
-          marketing_sms: consents.marketing_sms.granted,
-          marketing_email: consents.marketing_email.granted,
-          media_use: consents.media_use.granted,
-        }}
+        contactEmail={business.email}
+        current={toggleState(consents)}
       />
     </div>
   );

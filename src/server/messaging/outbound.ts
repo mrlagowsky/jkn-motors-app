@@ -38,16 +38,26 @@ export async function footerLines(conn: DbOrTx) {
   return [name, address, b.email, b.phone].filter((l): l is string => !!l);
 }
 
+type Composed = NonNullable<QueueMessageInput["composed"]>;
+
 /**
  * Render a template and record the message as queued, then enqueue delivery
  * in the same transaction. Every outgoing message goes through here and the
  * worker (spec §12: one place for quiet hours, caps and consent checks).
+ *
+ * Returns the message id, or null when an admin switched the template off
+ * for this channel in Szablony: then nothing is recorded or sent. Sign-in
+ * and invite templates are never off, and text someone composed (one-to-one
+ * SMS, campaigns) always goes.
  */
-export async function queueMessage(input: QueueMessageInput, tx?: Tx): Promise<string> {
+export function queueMessage(input: QueueMessageInput & { composed: Composed }, tx?: Tx): Promise<string>;
+export function queueMessage(input: QueueMessageInput, tx?: Tx): Promise<string | null>;
+export async function queueMessage(input: QueueMessageInput, tx?: Tx): Promise<string | null> {
   const run = async (t: Tx) => {
     const rendered = input.composed
       ? { key: input.templateKey, kind: input.composed.kind, subject: input.composed.subject ?? null, body: input.composed.body }
       : await renderTemplate(input.templateKey, input.channel, input.vars, t);
+    if (!rendered) return null;
     const html =
       input.channel === "email"
         ? (input.composed?.html ??

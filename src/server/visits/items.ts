@@ -7,11 +7,7 @@ import { addDays, now } from "../clock";
 import { db, type Tx } from "../db/client";
 import { quotes, recommendations, serviceActions, serviceItems, users, type PartLine } from "../db/schema";
 import { DomainError, validationError, type FieldIssue } from "../errors";
-import {
-  closeSupersededReminders,
-  removeSourceReminder,
-  upsertSourceReminder,
-} from "../reminders/service";
+import { syncItemReminders, syncRecommendationReminder } from "../reminders/lifecycle";
 import { nextSeasonStart, warsawDay } from "@/lib/calendar";
 import { getSettings } from "../settings/service";
 import { needsExtraApproval } from "./rules";
@@ -83,29 +79,24 @@ function validateItem(input: ItemInput) {
   return { name, parts };
 }
 
+/**
+ * The car's item reminders (and the recommendations its items resolve)
+ * follow the record: agreed work only, the latest work per service action
+ * (src/server/reminders/lifecycle.ts).
+ */
 export async function syncItemReminder(tx: Tx, item: typeof serviceItems.$inferSelect, actorId: string) {
-  await upsertSourceReminder(tx, {
-    vehicleId: item.vehicleId,
-    sourceType: "item",
-    sourceId: item.id,
-    title: item.name,
-    dueDate: item.nextDueDate,
-    dueKm: item.nextDueKm,
-    serviceActionId: item.serviceActionId,
-    actorId,
-  });
-  if (item.serviceActionId) await closeSupersededReminders(tx, item.vehicleId, item.serviceActionId, item.id);
+  await syncItemReminders(tx, item.vehicleId, actorId);
 }
 
-async function resolveRecommendation(tx: Tx, vehicleId: string, recommendationId: string | null | undefined, itemId: string) {
+/** The recommendation an item resolves must be on the same car. */
+async function assertRecommendation(tx: Tx, vehicleId: string, recommendationId: string | null | undefined) {
   if (!recommendationId) return;
   const [rec] = await tx
-    .update(recommendations)
-    .set({ status: "done", resolvedByItemId: itemId })
+    .select({ id: recommendations.id })
+    .from(recommendations)
     .where(and(eq(recommendations.id, recommendationId), eq(recommendations.vehicleId, vehicleId)))
-    .returning({ id: recommendations.id });
+    .limit(1);
   if (!rec) throw validationError([{ field: "resolvesRecommendationId", code: "invalid" }]);
-  await removeSourceReminder(tx, "recommendation", rec.id);
 }
 
 async function computeMoney(tx: Tx, actor: Actor, input: ItemInput, previous?: typeof serviceItems.$inferSelect) {
@@ -190,6 +181,7 @@ export async function addItem(actor: Actor, visitId: string, input: ItemInput) {
     // null: nobody yet (work proposed in a quote); left out: whoever records it.
     const performedBy = input.performedBy === null ? null : input.performedBy ?? actor.user.id;
     if (performedBy) await assertPerformer(tx, performedBy);
+    await assertRecommendation(tx, visit.vehicleId, input.resolvesRecommendationId);
     const performedAt = input.performedAt ? new Date(`${input.performedAt}T12:00:00Z`) : visit.isBackfill ? visit.checkedInAt : now();
     const money = await computeMoney(tx, actor, input);
     const nextDueDate =
@@ -235,9 +227,8 @@ export async function addItem(actor: Actor, visitId: string, input: ItemInput) {
         createdBy: actor.user.id,
       })
       .returning();
-    // Work waiting for the customer's decision creates no reminder yet; accepting the quote does.
-    if (approvalStatus === "approved") await syncItemReminder(tx, item, actor.user.id);
-    await resolveRecommendation(tx, visit.vehicleId, input.resolvesRecommendationId, item.id);
+    // Proposed work, or work waiting for the customer's decision, creates no reminder yet; approving the scope or the quote does.
+    await syncItemReminders(tx, visit.vehicleId, actor.user.id);
     await recordAudit(tx, auditContext(actor), {
       entity: "service_item",
       entityId: item.id,
@@ -265,6 +256,9 @@ export async function updateItem(actor: Actor, itemId: string, input: ItemInput)
     const performedBy = input.performedBy === null ? null : input.performedBy ?? before.performedBy ?? actor.user.id;
     if (performedBy) await assertPerformer(tx, performedBy);
     const money = await computeMoney(tx, actor, input, before);
+    if (input.resolvesRecommendationId && input.resolvesRecommendationId !== before.resolvesRecommendationId) {
+      await assertRecommendation(tx, visit.vehicleId, input.resolvesRecommendationId);
+    }
     // A new approval (e.g. the customer agreed by phone after all) or a move to an additional quote.
     const scopeApproved = needsExtraApproval({ scopeApproved: !!visit.scopeApproval, isBackfill: visit.isBackfill });
     const approval = input.extraApproval?.method
@@ -290,11 +284,8 @@ export async function updateItem(actor: Actor, itemId: string, input: ItemInput)
       resolvesRecommendationId: input.resolvesRecommendationId ?? before.resolvesRecommendationId,
     };
     const [item] = await tx.update(serviceItems).set(next).where(eq(serviceItems.id, itemId)).returning();
-    if (item.approvalStatus === "approved") await syncItemReminder(tx, item, actor.user.id);
-    else await removeSourceReminder(tx, "item", item.id);
-    if (input.resolvesRecommendationId && input.resolvesRecommendationId !== before.resolvesRecommendationId) {
-      await resolveRecommendation(tx, visit.vehicleId, input.resolvesRecommendationId, item.id);
-    }
+    // Editing an older item never takes the reminder from newer work; a changed due date starts a new cycle.
+    await syncItemReminders(tx, item.vehicleId, actor.user.id);
     const { createdAt: _c, updatedAt: _u, ...beforeValues } = before;
     await recordAudit(tx, auditContext(actor), {
       entity: "service_item",
@@ -317,7 +308,8 @@ export async function deleteItem(actor: Actor, itemId: string, editReason?: stri
     assertEditable(actor, visit, editReason);
     await assertNotQuoted(tx, visit.id, itemId);
     await tx.delete(serviceItems).where(eq(serviceItems.id, itemId));
-    await removeSourceReminder(tx, "item", itemId);
+    // Its reminder closes (the log stays); what it superseded, or the recommendation it resolved, opens again.
+    await syncItemReminders(tx, before.vehicleId, actor.user.id);
     const { createdAt: _c, updatedAt: _u, ...beforeValues } = before;
     await recordAudit(tx, auditContext(actor), { entity: "service_item", entityId: itemId, action: "delete", before: beforeValues, reason: editReason ?? null });
   });
@@ -359,22 +351,6 @@ export type RecommendationInput = {
   costMaxGrosze?: number | null;
   visibleToCustomer?: boolean;
 };
-
-async function syncRecommendationReminder(tx: Tx, rec: typeof recommendations.$inferSelect, actorId: string) {
-  if (rec.status === "open" || rec.status === "scheduled") {
-    await upsertSourceReminder(tx, {
-      vehicleId: rec.vehicleId,
-      sourceType: "recommendation",
-      sourceId: rec.id,
-      title: rec.title,
-      dueDate: rec.dueDate,
-      dueKm: rec.dueKm,
-      actorId,
-    });
-  } else {
-    await removeSourceReminder(tx, "recommendation", rec.id);
-  }
-}
 
 function validateRecommendation(input: RecommendationInput) {
   const issues: FieldIssue[] = [];

@@ -1,10 +1,12 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { and, eq } from "drizzle-orm";
+import { warsawTime } from "@/lib/calendar";
 import { setClock } from "@/server/clock";
 import { createCustomerWithVehicle } from "@/server/customers/service";
 import { closeDb, db } from "@/server/db/client";
-import { auditLog, outboundMessages, reminders, visits } from "@/server/db/schema";
+import { auditLog, mediaAssets, outboundMessages, reminders, visits } from "@/server/db/schema";
 import { stopProducer } from "@/server/jobs/boss";
+import { deleteMedia, updateMedia } from "@/server/media/service";
 import { addItem, updateItem, addRecommendation } from "@/server/visits/items";
 import { getVisitForStaff } from "@/server/visits/queries";
 import {
@@ -13,6 +15,7 @@ import {
   closeBackfill,
   handOver,
   overrideQualityCheck,
+  parseApproval,
   recordQualityCheck,
   recordScopeApproval,
   setDiagnosisNoVideoReason,
@@ -207,14 +210,86 @@ describe("visit and rules (build spec §15 scenario 2)", () => {
     expect(asAssistant.items.every((i) => i.grossGrosze === 0)).toBe(true);
   });
 
-  it("an item linked to a recommendation marks it done", async () => {
+  it("an item linked to a recommendation schedules it while proposed and marks it done once the scope is approved", async () => {
     const s = await setup();
     const A = actorFor(s.mechanic);
     const rec = await addRecommendation(A, s.vehicleId, null, { title: "Klocki hamulcowe, oś przednia", severity: "soon", dueKm: 70000 });
     const v = await checkIn(A, s.vehicleId, { mileage: { value: 63000, unit: "km" } });
     await addItem(A, v.id, { name: "Klocki", kind: "replaced", resolvesRecommendationId: rec.id });
+    const proposed = await getVisitForStaff(actorFor(s.admin), v.id);
+    expect(proposed.recommendations.find((r) => r.id === rec.id)?.status).toBe("scheduled");
+    await recordScopeApproval(A, v.id, { method: "phone" });
     const staffView = await getVisitForStaff(actorFor(s.admin), v.id);
     expect(staffView.recommendations.find((r) => r.id === rec.id)?.status).toBe("done");
+  });
+});
+
+describe("rules hold on every path; a closed record stays closed", () => {
+  it("R7 and R3 can't be skipped by a stop in 'Wstrzymane'", async () => {
+    const s = await setup();
+    const A = actorFor(s.mechanic);
+    const v = await checkIn(A, s.vehicleId, { mileage: { value: 60500, unit: "km" } });
+    // Parking the car is fine without protection; starting work from there isn't.
+    await changeStatus(A, v.id, "on_hold");
+    await expect(changeStatus(A, v.id, "diagnosing")).rejects.toMatchObject({ code: "rule_r7_protection" });
+    await recordScopeApproval(A, v.id, { method: "phone" });
+    await expect(changeStatus(A, v.id, "in_progress")).rejects.toMatchObject({ code: "rule_r7_protection" });
+    await setIntakeChecklist(A, v.id, INTAKE);
+    await changeStatus(A, v.id, "diagnosing");
+
+    // Diagnosed, parked, resumed: the video or a written reason is still owed.
+    await changeStatus(A, v.id, "on_hold");
+    await expect(changeStatus(A, v.id, "in_progress")).rejects.toMatchObject({ code: "rule_r3_diagnosis_video" });
+    await expect(changeStatus(A, v.id, "waiting_parts")).rejects.toMatchObject({ code: "rule_r3_diagnosis_video" });
+    await setDiagnosisNoVideoReason(A, v.id, "Usterka widoczna od razu");
+    await changeStatus(A, v.id, "in_progress");
+  });
+
+  it("photos and videos of a closed visit: changing or deleting them needs records.edit_closed and a reason, kept in the audit", async () => {
+    const s = await setup();
+    const A = actorFor(s.mechanic);
+    const admin = actorFor(s.admin);
+    const v = await checkIn(A, s.vehicleId, { backfill: { date: "2025-03-01" } });
+    const [video] = await db
+      .insert(mediaAssets)
+      .values({ type: "video", vehicleId: s.vehicleId, visitId: v.id, stage: "diagnosis", storageKey: `uploads/${crypto.randomUUID()}`, status: "ready", uploadedBy: s.mechanic.id })
+      .returning();
+    // While the record is open, the team edits freely.
+    await updateMedia(A, video.id, { caption: "Wideo z diagnozy" });
+    await closeBackfill(A, v.id);
+
+    await expect(deleteMedia(A, video.id)).rejects.toMatchObject({ code: "visit_locked" });
+    await expect(updateMedia(A, video.id, { visibleToCustomer: false })).rejects.toMatchObject({ code: "visit_locked" });
+    await expect(deleteMedia(admin, video.id)).rejects.toMatchObject({ code: "reason_required" });
+    await expect(updateMedia(admin, video.id, { caption: "Inny opis" })).rejects.toMatchObject({ code: "reason_required" });
+    // The marketing flags (R8) aren't the record.
+    await updateMedia(A, video.id, { platesBlurred: true });
+
+    await updateMedia(admin, video.id, { caption: "Diagnoza zawieszenia", editReason: "Literówka w opisie" });
+    await deleteMedia(admin, video.id, "Wideo innego auta");
+    expect(await db.select().from(mediaAssets)).toHaveLength(0);
+    const log = await db.select().from(auditLog).where(eq(auditLog.entityId, video.id));
+    expect(log.find((l) => l.action === "delete")).toMatchObject({ reason: "Wideo innego auta", before: expect.objectContaining({ stage: "diagnosis", visitId: v.id }) });
+    expect(log.filter((l) => l.action === "update").map((l) => l.reason)).toContain("Literówka w opisie");
+    await expect(deleteMedia(admin, "nie-ma-takiego")).rejects.toMatchObject({ code: "not_found" });
+  });
+
+  it("an approval time typed on the form is Warsaw time, whatever the server's time zone", () => {
+    const tz = process.env.TZ;
+    process.env.TZ = "UTC";
+    try {
+      setClock(() => warsawTime("2026-11-18", "15:00"));
+      expect(parseApproval({ method: "phone", at: "2026-11-18T14:30" }, "x")?.at).toBe(warsawTime("2026-11-18", "14:30").toISOString());
+      // "Now" on the reception clock is not an hour in the future.
+      expect(parseApproval({ method: "phone", at: "2026-11-18T15:00" }, "x")?.at).toBe("2026-11-18T14:00:00.000Z");
+      expect(() => parseApproval({ method: "phone", at: "2026-11-18T16:00" }, "x")).toThrow();
+      // A full ISO time is taken as it is.
+      expect(parseApproval({ method: "phone", at: "2026-11-18T13:00:00.000Z" }, "x")?.at).toBe("2026-11-18T13:00:00.000Z");
+    } finally {
+      if (tz === undefined) delete process.env.TZ;
+      else process.env.TZ = tz;
+      setClock(null);
+    }
   });
 });
 

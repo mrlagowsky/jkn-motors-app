@@ -7,6 +7,7 @@ import {
   answerQuestion,
   assignCallRow,
   assignRequest,
+  cancelConfirmedDate,
   closeRequest,
   confirmAppointment,
   dismissReminder,
@@ -15,7 +16,7 @@ import {
   snoozeReminder,
   type ContactOutcome,
 } from "@/server/requests/service";
-import { formError, str, type FormState } from "@/server/actions";
+import { bool, formError, str, type FormState } from "@/server/actions";
 
 async function done(key: string): Promise<FormState> {
   revalidatePath("/do-kontaktu");
@@ -83,11 +84,22 @@ export async function handledAction(_prev: FormState, form: FormData): Promise<F
   }
 }
 
+/** Confirm a date, or move one already confirmed ("Przesuń termin"). */
 export async function confirmAction(_prev: FormState, form: FormData): Promise<FormState> {
   const actor = await requireStaff();
   try {
-    await confirmAppointment(actor, str(form, "id"), { day: str(form, "day"), time: str(form, "time") });
-    return done("confirmed");
+    const result = await confirmAppointment(actor, str(form, "id"), { day: str(form, "day"), time: str(form, "time") });
+    return done(result === "moved" ? "moved" : result === "unchanged" ? "unchanged" : "confirmed");
+  } catch (err) {
+    return formError(err);
+  }
+}
+
+export async function cancelDateAction(_prev: FormState, form: FormData): Promise<FormState> {
+  const actor = await requireStaff();
+  try {
+    await cancelConfirmedDate(actor, str(form, "id"), { reason: str(form, "reason") || null, notify: bool(form, "notify") });
+    return done("dateCancelled");
   } catch (err) {
     return formError(err);
   }

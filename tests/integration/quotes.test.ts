@@ -1,15 +1,15 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { and, eq } from "drizzle-orm";
 import { warsawTime } from "@/lib/calendar";
-import { DEFAULT_EMPLOYEE_CAPABILITIES } from "@/server/authz/capabilities";
+import { DEFAULT_EMPLOYEE_CAPABILITIES, NO_COSTS_CAPABILITIES } from "@/server/authz/capabilities";
 import { setClock } from "@/server/clock";
 import { createCustomerWithVehicle } from "@/server/customers/service";
 import { closeDb, db } from "@/server/db/client";
 import { customerRequests, outboundMessages, quotes, reminders, serviceItems, users, visits } from "@/server/db/schema";
 import { stopProducer } from "@/server/jobs/boss";
-import { decideQuote, expireQuotes, recordQuoteDecision, sendQuote, withdrawQuote } from "@/server/quotes/service";
+import { decideQuote, expireQuotes, quotesForStaff, recordQuoteDecision, sendQuote, withdrawQuote } from "@/server/quotes/service";
 import { addItem, updateItem } from "@/server/visits/items";
-import { getVisitForStaff } from "@/server/visits/queries";
+import { customerVisitPage, getVisitForStaff, staffCounts } from "@/server/visits/queries";
 import { changeStatus, checkIn, recordScopeApproval, setDiagnosisNoVideoReason } from "@/server/visits/service";
 import { actorFor, createCustomerRow, createStaff, resetDb, seedCatalog } from "../helpers/db";
 
@@ -132,5 +132,65 @@ describe("online quotes (phase 3, package US-C06/C07)", () => {
     await recordQuoteDecision(A, extra.id, { accept: true, method: "in_person", note: "Przy odbiorze kluczyków" });
     const items = await db.select().from(serviceItems).where(eq(serviceItems.visitId, visit.id));
     expect(items.find((i) => i.name === "Pióra wycieraczek")).toMatchObject({ approvalStatus: "approved", extraApproval: { method: "in_person", quoteId: extra.id } });
+  });
+
+  it("staff without costs.view see the quote's lines and history, never its amounts (spec §2)", async () => {
+    const { A, visit } = await world();
+    const assistant = actorFor(await createStaff({ email: "asystent@t.test", capabilities: NO_COSTS_CAPABILITIES, firstName: "Asystent" }));
+    const preview = await quotesForStaff(assistant, visit.id);
+    expect(preview.canSeeCosts).toBe(false);
+    expect(preview.next.initial.lines.map((l) => l.name)).toEqual(["Klocki i tarcze przód", "Olej silnikowy i filtr"]);
+    expect(preview.next.initial.totals).toBeNull();
+    expect(preview.next.initial.lines.every((l) => l.grossGrosze === 0 && l.labourNetGrosze === 0 && l.partsNetGrosze === 0)).toBe(true);
+
+    await setDiagnosisNoVideoReason(A, visit.id, "Widać gołym okiem");
+    await sendQuote(A, visit.id, { type: "initial" });
+    const sent = await quotesForStaff(assistant, visit.id);
+    expect(sent.quotes).toHaveLength(1);
+    expect(sent.quotes[0]).toMatchObject({ status: "sent", grossGrosze: 0, netGrosze: 0 });
+    expect(sent.quotes[0].lines.every((l) => l.grossGrosze === 0)).toBe(true);
+    // With costs.view the amounts are there.
+    const full = await quotesForStaff(A, visit.id);
+    expect(full.canSeeCosts).toBe(true);
+    expect(full.quotes[0].grossGrosze).toBe(Math.round(120000 * 1.23) + Math.round(35000 * 1.23));
+  });
+
+  it("cancelling a visit withdraws its waiting quotes: the customer can't accept work on a cancelled visit", async () => {
+    const { A, C, visit } = await world();
+    await setDiagnosisNoVideoReason(A, visit.id, "Widać gołym okiem");
+    const quote = await sendQuote(A, visit.id, { type: "initial" });
+    expect((await staffCounts(A)).awaitingDecision).toBe(1);
+
+    await changeStatus(A, visit.id, "cancelled", { comment: "Klient zabrał auto" });
+    expect((await db.select().from(quotes).where(eq(quotes.id, quote.id)))[0].status).toBe("withdrawn");
+    await expect(decideQuote(C, quote.id, { accept: true })).rejects.toMatchObject({ code: "quote_not_open" });
+    expect((await visitRow(visit.id)).scopeApproval).toBeNull();
+    expect((await staffCounts(A)).awaitingDecision).toBe(0);
+    const view = await customerVisitPage(C, visit.vehicleId, visit.id);
+    expect(view.quoteWaiting).toBe(false);
+    expect(view.quotes.some((q) => q.status === "sent")).toBe(false);
+  });
+
+  it("a quote still marked waiting on a closed visit (left from before) can't be decided or shown as open", async () => {
+    const { A, C, visit } = await world();
+    await setDiagnosisNoVideoReason(A, visit.id, "Widać gołym okiem");
+    const quote = await sendQuote(A, visit.id, { type: "initial" });
+    // As the data could look if a visit was cancelled before quotes were withdrawn with it.
+    await db.update(visits).set({ status: "cancelled", lockedAt: new Date() }).where(eq(visits.id, visit.id));
+    await expect(recordQuoteDecision(A, quote.id, { accept: true, method: "phone" })).rejects.toMatchObject({ code: "quote_not_open" });
+    await expect(decideQuote(C, quote.id, { accept: false })).rejects.toMatchObject({ code: "quote_not_open" });
+    expect(await db.select().from(customerRequests).where(eq(customerRequests.type, "quote"))).toHaveLength(0);
+    const view = await customerVisitPage(C, visit.vehicleId, visit.id);
+    expect(view.quoteWaiting).toBe(false);
+    expect(view.quotes).toHaveLength(0);
+  });
+
+  it("R3 and R7 hold for a quote sent after a stop in 'Wstrzymane'", async () => {
+    const { A, visit } = await world();
+    // Diagnosed, parked, then quoted: still needs the video or a reason.
+    await changeStatus(A, visit.id, "on_hold");
+    await expect(sendQuote(A, visit.id, { type: "initial" })).rejects.toMatchObject({ code: "rule_r3_diagnosis_video" });
+    await setDiagnosisNoVideoReason(A, visit.id, "Widać gołym okiem");
+    expect((await sendQuote(A, visit.id, { type: "initial" })).status).toBe("sent");
   });
 });

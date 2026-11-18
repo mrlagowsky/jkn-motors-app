@@ -78,6 +78,13 @@ export async function consumeLinkToken(conn: DbOrTx, rawToken: string, purpose: 
   return { ok: false as const, reason: peek.ok ? ("invalid" as const) : peek.reason };
 }
 
+/**
+ * How long a sign-in code still answers "expired" after it expired; later it
+ * is just "invalid". Decoy challenges for unknown identifiers answer the same
+ * way (customer-flows.ts), so old challenges don't reveal accounts either.
+ */
+export const CODE_MEMORY_HOURS = 24;
+
 /** Check a 6-digit code against its row. Counts the attempt; consumes on success. */
 export async function consumeCode(
   tokenId: string,
@@ -94,7 +101,9 @@ export async function consumeCode(
       .limit(1);
     if (!row) return { ok: false, reason: "invalid" };
     if (row.usedAt) return { ok: false, reason: "used" };
-    if (row.expiresAt <= now()) return { ok: false, reason: "expired" };
+    if (row.expiresAt <= now()) {
+      return { ok: false, reason: addMinutes(row.expiresAt, CODE_MEMORY_HOURS * 60) <= now() ? "invalid" : "expired" };
+    }
     if (row.attempts >= maxAttempts) return { ok: false, reason: "too_many_attempts" };
     const attempts = row.attempts + 1;
     const match = safeEqual(row.tokenHash, hashToken(`${row.id}:${code.trim()}`));

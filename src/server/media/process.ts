@@ -27,6 +27,9 @@ export function ffmpegTools(): { ffmpeg: string; ffprobe: string } | null {
   const ffprobe = env().FFMPEG_PATH ? path.join(path.dirname(env().FFMPEG_PATH!), process.platform === "win32" ? "ffprobe.exe" : "ffprobe") : "ffprobe";
   const ok = (cmd: string) => spawnSync(cmd, ["-version"], { stdio: "ignore", windowsHide: true }).status === 0;
   ffmpegCache = ok(ffmpeg) && ok(ffprobe) ? { ffmpeg, ffprobe } : null;
+  // Once per process: a service often has a different PATH than the admin's console.
+  if (ffmpegCache) console.log(`[media] ffmpeg: ${ffmpeg}`);
+  else console.warn(`[media] ffmpeg not found (tried "${ffmpeg}" and "${ffprobe}"): videos are kept as uploaded. Set FFMPEG_PATH to the full path of ffmpeg and restart.`);
   return ffmpegCache;
 }
 

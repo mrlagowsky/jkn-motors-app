@@ -1,29 +1,89 @@
 /**
  * Background worker (spec §12): the single place that sends messages, so quiet
  * hours, caps and consent checks live in one process: delivery, media
- * processing, the reminder engine, campaign runs, event reminders and
- * retention.
+ * processing, the reminder engine, campaign runs, event reminders, backups and
+ * nightly maintenance.
  *
- * Run: npm run worker   (npm run dev starts it alongside the web app)
+ * Run: npm run worker   (npm run dev starts it alongside the web app; on the
+ * server, npm run serve starts it and starts it again if it stops)
+ *
+ * A crash ends the process with a non-zero exit code rather than leaving a
+ * worker that looks alive and does nothing; the supervisor starts a new one.
+ * Every minute it writes a heartbeat (system_state "worker.heartbeat") that
+ * Stan systemu, the staff home and /api/health read.
  */
 import { PgBoss } from "pg-boss";
-import { purgeRateLimitHits } from "@/server/auth/rate-limit";
-import { purgeOldSessions } from "@/server/auth/sessions";
-import { purgeExpiredTokens } from "@/server/auth/tokens";
+import { warsawClock } from "@/lib/calendar";
+import { now } from "@/server/clock";
 import { closeDb } from "@/server/db/client";
-import { env } from "@/server/env";
-import { BOSS_SCHEMA } from "@/server/jobs/boss";
-import { QUEUE_DEFINITIONS, QUEUES, type CampaignRunJob, type MediaProcessJob, type OutboundSendJob, type RemindersVehicleJob } from "@/server/jobs/queues";
-import { runCampaign } from "@/server/campaigns/send";
-import { sendEventReminders } from "@/server/events/service";
-import { processMedia } from "@/server/media/process";
-import { expireQuotes } from "@/server/quotes/service";
-import { deliverMessage } from "@/server/messaging/deliver";
-import { runDailyReminders, runRemindersForVehicle } from "@/server/reminders/engine";
-import { applyRetention } from "@/server/rodo/service";
+import { configProblems, env } from "@/server/env";
+import { BOSS_SCHEMA, declareQueues, stopProducer } from "@/server/jobs/boss";
+import type { JobPayloads, QueueName } from "@/server/jobs/queues";
+import {
+  applySchedules,
+  CATCH_UP_AFTER_HOURS,
+  CATCH_UP_QUEUES,
+  DAILY_QUEUES,
+  lastJobCreatedAt,
+  scheduleDailyRun,
+  skippedByMove,
+} from "@/server/jobs/schedule";
+import { recoverStuckWork } from "@/server/jobs/sweep";
+import { ffmpegTools } from "@/server/media/process";
+import { storageRoot } from "@/server/media/storage";
 import { getSettings } from "@/server/settings/service";
+import { APP_VERSION, HEARTBEAT_INTERVAL_MS, writeHeartbeat } from "@/server/system/heartbeat";
+import { checkKey } from "@/server/system/keycheck";
+import { HANDLERS, type QueueHandler } from "./handlers";
+
+// The database pool is created on first use, after this line: it shows up as "jkn-worker".
+process.env.JKN_DB_APP_NAME ??= "jkn-worker";
+
+/** How often the worker re-reads the daily run time, catches up missed runs and recovers stuck work. */
+const CHECK_INTERVAL_MS = 5 * 60_000;
+/** The first check waits for pg-boss's own catch-up of missed schedules. */
+const FIRST_CHECK_DELAY_MS = 90_000;
+/** npm run serve asks for a graceful stop over IPC: Windows can't deliver SIGTERM. */
+const SUPERVISOR_STOP = "jkn:shutdown";
+
+const log = (msg: string) => console.log(`[worker] ${msg}`);
+
+// Last resort: log and exit non-zero so the supervisor restarts a clean process.
+process.on("uncaughtException", (err) => {
+  console.error("[worker] uncaught exception, exiting", err);
+  process.exit(1);
+});
+process.on("unhandledRejection", (reason) => {
+  console.error("[worker] unhandled promise rejection, exiting", reason);
+  process.exit(1);
+});
+
+/** One line per fact an admin needs when reading the log: what runs, against what, with which providers. */
+function logStartup() {
+  const e = env();
+  const database = new URL(e.DATABASE_URL);
+  log(`JKN Motors ${APP_VERSION}, Node ${process.version}, pid ${process.pid}, NODE_ENV=${e.NODE_ENV}${e.DEMO_MODE === "on" ? ", demo" : ""}`);
+  log(`database ${database.hostname}:${database.port || 5432}${database.pathname}, app ${e.APP_URL}, storage ${storageRoot()}`);
+  log(`providers: sms=${e.SMS_PROVIDER}${e.SMSAPI_TEST === "on" ? " (test mode)" : ""}, email=${e.EMAIL_PROVIDER}, push=${e.PUSH_PROVIDER}; backups ${e.BACKUP_DAILY_AT}`);
+  for (const p of configProblems()) (p.level === "error" ? console.error : console.warn)(`[worker] configuration ${p.level}: ${p.detail}`);
+}
+
+async function register<Q extends QueueName>(boss: PgBoss, queue: Q, handler: QueueHandler<Q>) {
+  await boss.work<JobPayloads[Q]>(queue, handler.options ?? {}, async ([job]) => {
+    try {
+      return await handler.run(job);
+    } catch (err) {
+      // pg-boss records the failure on the job without logging it.
+      console.error(`[worker] job failed: ${queue} ${job.id} (attempt ${job.retryCount + 1})`, err);
+      throw err;
+    }
+  });
+}
 
 async function main() {
+  const startedAt = new Date();
+  logStartup();
+
   const boss = new PgBoss({
     connectionString: env().DATABASE_URL,
     schema: BOSS_SCHEMA,
@@ -31,56 +91,95 @@ async function main() {
     application_name: "jkn-worker",
   });
   boss.on("error", (err) => console.error("[worker] pg-boss error", err));
-  await boss.start();
+  boss.on("warning", (w) => console.warn(`[worker] pg-boss: ${w.message}`));
+  // After a reboot PostgreSQL may still be starting: keep trying for about two minutes.
+  await boss.start({ attempts: 10 });
+
+  const key = await checkKey().catch((err: unknown) => `unknown (${err instanceof Error ? err.message : String(err)})`);
+  if (key === "mismatch") console.error("[worker] SESSION_SECRET does not match this database: links and codes made here won't verify. Restore the original SESSION_SECRET.");
+  else if (key !== "ok") console.warn(`[worker] SESSION_SECRET check: ${key}`);
+
   // `npm run db:migrate` declares the queues; a worker started first (or after
   // an upgrade added a queue) declares any that are missing instead of dying.
-  for (const { name, ...options } of QUEUE_DEFINITIONS) {
-    if (!(await boss.getQueue(name))) await boss.createQueue(name, options);
+  await declareQueues(boss, { createOnly: true });
+  for (const queue of Object.keys(HANDLERS) as QueueName[]) {
+    await register(boss, queue, HANDLERS[queue] as QueueHandler<QueueName>);
   }
 
-  await boss.work<OutboundSendJob>(QUEUES.outboundSend, { localConcurrency: 4 }, async ([job]) => {
-    const outcome = await deliverMessage(job.data.outboundMessageId, job.retryCount);
-    return { outcome };
-  });
+  let dailyRunAt = (await getSettings("reminders")).dailyRunAt;
+  await applySchedules(boss, { dailyRunAt, backupAt: env().BACKUP_DAILY_AT });
 
-  await boss.work<MediaProcessJob>(QUEUES.mediaProcess, { localConcurrency: 2 }, async ([job]) => {
-    const outcome = await processMedia(job.data.assetId, job.retryCount >= 2);
-    return { outcome };
-  });
+  const ffmpeg = ffmpegTools() !== null;
+  const beat = () => writeHeartbeat({ startedAt, ffmpeg }).catch((err: unknown) => console.error("[worker] heartbeat not written:", err));
+  await beat();
+  const heartbeatTimer = setInterval(beat, HEARTBEAT_INTERVAL_MS);
 
-  await boss.work(QUEUES.maintenance, async () => {
-    await Promise.all([purgeExpiredTokens(), purgeRateLimitHits(), purgeOldSessions()]);
-    await applyRetention();
-  });
-  await boss.schedule(QUEUES.maintenance, "15 3 * * *", null, { tz: "Europe/Warsaw" });
+  let checking = false;
+  const check = async () => {
+    if (checking) return;
+    checking = true;
+    try {
+      // "Godzina codziennego przeliczenia" changed in Ustawienia: reschedule without a restart.
+      const next = (await getSettings("reminders")).dailyRunAt;
+      if (next !== dailyRunAt) {
+        await scheduleDailyRun(boss, next);
+        log(`daily run moved from ${dailyRunAt} to ${next}`);
+        if (skippedByMove(dailyRunAt, next, warsawClock(now()))) {
+          for (const queue of DAILY_QUEUES) await boss.send(queue, { catchUp: true });
+          log("today's daily run would have been skipped by the move: started now");
+        }
+        dailyRunAt = next;
+      }
+      // A recurring run with no job for over a day (the schedule was lost, the
+      // worker was down and pg-boss had nothing to catch up from) starts now.
+      for (const queue of CATCH_UP_QUEUES) {
+        const last = await lastJobCreatedAt(queue);
+        if (last && now().getTime() - last.getTime() < CATCH_UP_AFTER_HOURS * 3_600_000) continue;
+        await boss.send(queue, { catchUp: true });
+        log(`catching up ${queue} (last run: ${last ? last.toISOString() : "never"})`);
+      }
+      const recovered = await recoverStuckWork(boss);
+      if (recovered.requeuedMessages + recovered.staleMessages + recovered.requeuedMedia > 0) {
+        log(`recovered stuck work: ${JSON.stringify(recovered)}`);
+      }
+    } catch (err) {
+      console.error("[worker] periodic check failed", err);
+    } finally {
+      checking = false;
+    }
+  };
+  const firstCheck = setTimeout(check, FIRST_CHECK_DELAY_MS);
+  const checkTimer = setInterval(check, CHECK_INTERVAL_MS);
 
-  // Reminder engine (spec §5): every car daily, and one car after a change.
-  await boss.work<RemindersVehicleJob>(QUEUES.remindersVehicle, { localConcurrency: 2 }, async ([job]) => {
-    return runRemindersForVehicle(job.data.vehicleId);
-  });
-  await boss.work(QUEUES.remindersDaily, async () => {
-    const reminders = await runDailyReminders();
-    const events = await sendEventReminders();
-    const expiredQuotes = await expireQuotes();
-    return { ...reminders, eventReminders: events, expiredQuotes };
-  });
-  // The run time is a setting; a change takes effect when the worker restarts.
-  const { dailyRunAt } = await getSettings("reminders");
-  const [hh, mm] = dailyRunAt.split(":").map(Number);
-  await boss.schedule(QUEUES.remindersDaily, `${mm} ${hh} * * *`, null, { tz: "Europe/Warsaw" });
+  log(`ready (daily run ${dailyRunAt}, maintenance and backups scheduled)`);
 
-  await boss.work<CampaignRunJob>(QUEUES.campaignRun, async ([job]) => runCampaign(job.data.campaignId, job.data.scheduledFor));
-
-  console.log("[worker] ready");
-
-  const shutdown = async (signal: string) => {
-    console.log(`[worker] ${signal}, stopping…`);
-    await boss.stop({ graceful: true, timeout: 20_000 });
-    await closeDb();
+  let stopping = false;
+  const shutdown = async (reason: string) => {
+    if (stopping) return;
+    stopping = true;
+    log(`${reason}, stopping…`);
+    clearInterval(heartbeatTimer);
+    clearInterval(checkTimer);
+    clearTimeout(firstCheck);
+    try {
+      // Lets jobs in progress (a send, a video) finish for up to 20 s.
+      await boss.stop({ graceful: true, timeout: 20_000 });
+    } catch (err) {
+      console.error("[worker] pg-boss did not stop cleanly", err);
+    }
+    await stopProducer().catch(() => undefined);
+    await closeDb().catch(() => undefined);
     process.exit(0);
   };
-  process.on("SIGINT", () => void shutdown("SIGINT"));
-  process.on("SIGTERM", () => void shutdown("SIGTERM"));
+  // SIGHUP: the console window closed, or Windows is logging off or shutting down.
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK"] as const) process.on(signal, () => void shutdown(signal));
+  if (process.env.JKN_SUPERVISOR === "1" && process.send) {
+    process.on("message", (msg) => {
+      if (msg === SUPERVISOR_STOP) void shutdown("stop requested by npm run serve");
+    });
+    // The supervisor was killed (Task Scheduler "End"): don't run on unsupervised.
+    process.on("disconnect", () => void shutdown("supervisor gone"));
+  }
 }
 
 main().catch((err) => {

@@ -1,16 +1,5 @@
 import { useTranslations } from "next-intl";
-
-const TONE: Record<string, string> = {
-  checked_in: "border-info/60 text-info",
-  diagnosing: "border-info/60 text-info",
-  in_progress: "border-warning/60 text-warning",
-  waiting_parts: "border-warning/60 text-warning",
-  on_hold: "border-muted text-muted",
-  quality_check: "border-info/60 text-info",
-  ready: "border-success/70 text-success",
-  delivered: "border-line text-muted",
-  cancelled: "border-line text-muted line-through",
-};
+import { CUSTOMER_TIMELINE, STATUS_TONE, type VisitStatus } from "@/lib/statuses";
 
 type StatusT = { (key: string): string; has(key: string): boolean };
 
@@ -28,13 +17,11 @@ export function staffStatusLabel(t: unknown, status: string): string {
 export function StatusChip({ status, className = "", audience = "staff" }: { status: string; className?: string; audience?: "staff" | "customer" }) {
   const t = useTranslations("statuses");
   return (
-    <span className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[13px] font-semibold normal-case tracking-normal ${TONE[status] ?? "border-line"} ${className}`}>
+    <span className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[13px] font-semibold normal-case tracking-normal ${STATUS_TONE[status as VisitStatus] ?? "border-line"} ${className}`}>
       {audience === "staff" ? staffStatusLabel(t, status) : t(status as "ready")}
     </span>
   );
 }
-
-const TIMELINE = ["checked_in", "diagnosing", "quote_pending", "in_progress", "quality_check", "ready", "delivered"] as const;
 
 /**
  * The customer's status timeline: Polish labels, current step highlighted (spec §8).
@@ -42,9 +29,9 @@ const TIMELINE = ["checked_in", "diagnosing", "quote_pending", "in_progress", "q
  */
 export function StatusTimeline({ status, reached }: { status: string; reached: string[] }) {
   const t = useTranslations("statuses");
-  const steps = TIMELINE.filter((s) => s !== "quote_pending" || status === s || reached.includes(s));
+  const steps: VisitStatus[] = CUSTOMER_TIMELINE.filter((s) => s !== "quote_pending" || status === s || reached.includes(s));
   const side = status === "waiting_parts" || status === "on_hold" ? status : null;
-  const currentIndex = side ? steps.indexOf("in_progress") : steps.indexOf(status as (typeof TIMELINE)[number]);
+  const currentIndex = side ? steps.indexOf("in_progress") : steps.indexOf(status as VisitStatus);
   return (
     <ol className="space-y-0">
       {steps.map((s, i) => {

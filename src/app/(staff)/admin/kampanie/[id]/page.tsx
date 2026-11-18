@@ -13,7 +13,7 @@ import { warsawParts } from "@/lib/calendar";
 import { formatDateTime, formatMoney } from "@/lib/format";
 import { requireAdmin } from "@/server/auth/next";
 import { eventDateLabel } from "@/server/campaigns/render";
-import { campaignImages, campaignResults, contentHash, getCampaign, listSegments, previewCampaign } from "@/server/campaigns/service";
+import { audienceNames, campaignImages, campaignResults, contentHash, getCampaign, listSegments, previewCampaign } from "@/server/campaigns/service";
 import { listCatalog } from "@/server/catalog/service";
 import { db } from "@/server/db/client";
 import { events } from "@/server/db/schema";
@@ -129,6 +129,9 @@ async function AudienceStep({ id }: { id: string }) {
     makeModelSuggestions(),
     db.select({ id: events.id, title: events.title }).from(events).orderBy(asc(events.startsAt)),
   ]);
+  // People added or removed by hand — here and in the saved segments the editor can load.
+  const manual = [c.filter, ...segments.map((s) => s.filter)].flatMap((f) => [...(f.include ?? []), ...(f.exclude ?? [])]);
+  const names = await audienceNames(actor, manual);
   return (
     <AudienceEditor
       campaignId={id}
@@ -141,7 +144,7 @@ async function AudienceStep({ id }: { id: string }) {
         events: evs.map((e) => ({ id: e.id, name: e.title })),
         segments,
         makes: suggestions.makes,
-        names: {},
+        names,
       }}
     />
   );

@@ -48,6 +48,8 @@ export async function generateMetadata(): Promise<Metadata> {
 export default async function VehiclePage({ params, searchParams }: PageProps<"/pojazdy/[id]">) {
   const actor = await requireStaff();
   const { id } = await params;
+  // A mistyped or truncated link is "not found", not a database error.
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) notFound();
   const sp = await searchParams;
   const tab: Tab = TABS.includes(sp.tab as Tab) ? (sp.tab as Tab) : "historia";
   let data;

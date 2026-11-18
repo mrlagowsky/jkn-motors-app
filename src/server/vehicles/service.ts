@@ -93,6 +93,11 @@ async function assertVinFree(conn: DbOrTx, vin: string | null, exceptVehicleId?:
   if (other) throw new DomainError("vin_registered", { vehicleId: other.id });
 }
 
+/**
+ * One inspection reminder per car, renewed with every new date: a new date
+ * starts a new cycle of notices — also after "To już zrobione" or a dismissal
+ * of the old one. Clearing the date closes it (the log stays).
+ */
 async function syncInspectionReminder(conn: DbOrTx, vehicleId: string, date: string | null, actorId: string | null) {
   if (date) {
     await upsertSourceReminder(conn, {

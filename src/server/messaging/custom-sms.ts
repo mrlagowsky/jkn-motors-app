@@ -11,6 +11,7 @@ import { DomainError, validationError } from "../errors";
 import { createShortLink } from "../notify/short-links";
 import { getSettings } from "../settings/service";
 import { vehiclesOfCustomer } from "../vehicles/service";
+import { channelLive } from "./channels";
 import { queueMessage } from "./outbound";
 import { TEMPLATE_DEFAULTS } from "./template-defaults";
 
@@ -78,6 +79,8 @@ export async function sendCustomSms(
   const user = await loadCustomer(customerId);
   if (user.status === "deactivated") throw new DomainError("invalid_state");
   if (!user.phone) throw validationError([{ field: "text", code: "no_phone" }]);
+  // A live install without an SMS provider: say so now rather than record a send that can't happen.
+  if (!channelLive("sms")) throw validationError([{ field: "text", code: "sms_not_configured" }]);
   const text = input.text.trim();
   if (!text) throw validationError([{ field: "text", code: "required" }]);
   const templateKey = input.templateKey?.startsWith("custom_") ? input.templateKey : FREE_TEXT_KEY;

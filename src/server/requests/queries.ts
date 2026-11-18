@@ -1,11 +1,12 @@
-import { and, desc, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
-import { warsawDay } from "@/lib/calendar";
+import { addDaysToDay, warsawDay, warsawTime } from "@/lib/calendar";
 import { assertStaff, type Actor } from "../authz/actor";
 import { now } from "../clock";
 import { getConsents } from "../consents/service";
 import { db } from "../db/client";
 import {
+  appointments,
   campaigns,
   contactLogs,
   customerProfiles,
@@ -18,6 +19,7 @@ import {
   serviceActions,
   users,
   vehicles,
+  visits,
 } from "../db/schema";
 import { DomainError } from "../errors";
 import { SECRET_TEMPLATE_KEYS } from "../messaging/template-defaults";
@@ -54,10 +56,11 @@ export async function callList(actor: Actor, opts: { mine?: boolean } = {}): Pro
   assertStaff(actor);
   const today = warsawDay(now());
   const owner = alias(users, "owner");
-  const vipCallPending = sql<boolean>`exists (select 1 from ${reminderNotifications} n where n.reminder_id = ${reminders.id} and n.step = 'vip_call')
-    and not exists (select 1 from ${reminderNotifications} n where n.reminder_id = ${reminders.id} and n.step = 'first')`;
+  // Only the reminder's current cycle (due date) counts.
+  const vipCallPending = sql<boolean>`exists (select 1 from ${reminderNotifications} n where n.reminder_id = ${reminders.id} and n.cycle = ${reminders.cycle} and n.step = 'vip_call')
+    and not exists (select 1 from ${reminderNotifications} n where n.reminder_id = ${reminders.id} and n.cycle = ${reminders.cycle} and n.step = 'first')`;
   // No consent or no channel: the reminder lives "in the app and on the call list only" (spec §5), from the first notice.
-  const unreachable = sql<boolean>`exists (select 1 from ${reminderNotifications} n where n.reminder_id = ${reminders.id} and n.decision = 'skipped' and n.reason in ('no_consent', 'no_channel'))`;
+  const unreachable = sql<boolean>`exists (select 1 from ${reminderNotifications} n where n.reminder_id = ${reminders.id} and n.cycle = ${reminders.cycle} and n.decision = 'skipped' and n.reason in ('no_consent', 'no_channel'))`;
   const rem = await db
     .select({
       r: reminders,
@@ -65,7 +68,7 @@ export async function callList(actor: Actor, opts: { mine?: boolean } = {}): Pro
       owner: { id: owner.id, firstName: owner.firstName, lastName: owner.lastName, phone: owner.phone },
       vip: customerProfiles.vip,
       vipCall: vipCallPending,
-      skipped: sql<string | null>`(select n.reason from ${reminderNotifications} n where n.reminder_id = ${reminders.id} and n.decision = 'skipped' and n.reason in ('no_consent', 'no_channel') order by n.created_at desc limit 1)`,
+      skipped: sql<string | null>`(select n.reason from ${reminderNotifications} n where n.reminder_id = ${reminders.id} and n.cycle = ${reminders.cycle} and n.decision = 'skipped' and n.reason in ('no_consent', 'no_channel') order by n.created_at desc limit 1)`,
     })
     .from(reminders)
     .innerJoin(vehicles, eq(vehicles.id, reminders.vehicleId))
@@ -189,6 +192,44 @@ export async function openRequests(actor: Actor, opts: { mine?: boolean } = {}) 
     .leftJoin(vehicles, eq(vehicles.id, customerRequests.vehicleId))
     .where(and(inArray(customerRequests.status, ["new", "in_progress"]), opts.mine ? eq(customerRequests.assignedTo, actor.user.id) : undefined))
     .orderBy(customerRequests.createdAt);
+}
+
+/** [PROPOZYCJA] How long a confirmed date the car never came for stays listed (to cancel it, or move it). */
+export const MISSED_DATE_DAYS = 14;
+
+/**
+ * Dates confirmed on requests (spec §8, online booking off), soonest first,
+ * so a call to cancel or move one finds it: those still ahead and those that
+ * passed lately without the car (`missed`). A car that came in since the
+ * date was confirmed has arrived; a date that took a bay is in the Terminarz.
+ */
+export async function confirmedDates(actor: Actor, opts: { mine?: boolean } = {}) {
+  assertStaff(actor);
+  const today = warsawDay(now());
+  const rows = await db
+    .select({
+      request: customerRequests,
+      customer: { id: users.id, firstName: users.firstName, lastName: users.lastName, phone: users.phone },
+      vehicle: { id: vehicles.id, make: vehicles.make, model: vehicles.model, nickname: vehicles.nickname, plate: vehicles.plate },
+      arrived: sql<boolean>`exists (select 1 from ${visits} v where v.vehicle_id = ${customerRequests.vehicleId}
+        and v.status <> 'cancelled' and v.is_backfill = false and v.checked_in_at >= ${customerRequests.closedAt})`,
+    })
+    .from(customerRequests)
+    .innerJoin(users, eq(users.id, customerRequests.customerId))
+    .innerJoin(vehicles, eq(vehicles.id, customerRequests.vehicleId))
+    .where(
+      and(
+        eq(customerRequests.type, "appointment"),
+        eq(customerRequests.status, "closed"),
+        eq(customerRequests.outcome, "booked"),
+        gte(customerRequests.appointmentAt, warsawTime(addDaysToDay(today, -MISSED_DATE_DAYS), "00:00")),
+        sql`not exists (select 1 from ${appointments} a where a.request_id = ${customerRequests.id})`,
+        opts.mine ? eq(customerRequests.assignedTo, actor.user.id) : undefined,
+      ),
+    )
+    .orderBy(asc(customerRequests.appointmentAt));
+  const startOfToday = warsawTime(today, "00:00");
+  return rows.filter((r) => !r.arrived).map(({ arrived: _a, ...r }) => ({ ...r, at: r.request.appointmentAt!, missed: r.request.appointmentAt! < startOfToday }));
 }
 
 /** Failed messages nobody has dealt with, and invites that bounced (spec §9). */

@@ -1,6 +1,6 @@
 import "server-only";
 import { parseMoneyInput } from "@/lib/money";
-import { CUSTOMER_TOGGLES, type CustomerToggle } from "./consents/service";
+import { readConsentChoices, type ConsentChoices } from "@/lib/consents";
 import type { NewCustomerInput } from "./customers/service";
 import type { VehicleInput } from "./vehicles/service";
 import { bool, str } from "./actions";
@@ -65,7 +65,7 @@ export function readCustomerInput(form: FormData): NewCustomerInput {
   };
 }
 
-/** The four consent toggles (prefix "consent_"). */
-export function readConsents(form: FormData): Record<CustomerToggle, boolean> {
-  return Object.fromEntries(CUSTOMER_TOGGLES.map((c) => [c, bool(form, `consent_${c}`)])) as Record<CustomerToggle, boolean>;
+/** The consent toggles (prefix "consent_") the form showed; one it didn't show stays unchanged. */
+export function readConsents(form: FormData): ConsentChoices {
+  return readConsentChoices(form, "consent_");
 }

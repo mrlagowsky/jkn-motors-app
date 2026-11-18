@@ -7,11 +7,12 @@ import { issueLinkToken, revokeTokens } from "../auth/tokens";
 import { assertCapability, assertStaff, auditContext, type Actor } from "../authz/actor";
 import { hasCapability } from "../authz/capabilities";
 import { now } from "../clock";
-import { getConsents, recordConsents, type CustomerToggle } from "../consents/service";
+import { getConsents, recordConsents, type ConsentChoices } from "../consents/service";
 import { db, type Tx } from "../db/client";
 import { campaigns, customerProfiles, messageTemplates, outboundMessages, users } from "../db/schema";
 import { env } from "../env";
 import { DomainError, validationError, type FieldIssue } from "../errors";
+import { channelLive } from "../messaging/channels";
 import { queueMessage } from "../messaging/outbound";
 import { SECRET_TEMPLATE_KEYS } from "../messaging/template-defaults";
 import { getSettings } from "../settings/service";
@@ -121,7 +122,7 @@ export async function createCustomerWithVehicle(
   input: {
     customer: NewCustomerInput;
     vehicle?: VehicleInput | null;
-    consents?: Record<CustomerToggle, boolean> | null;
+    consents?: ConsentChoices | null;
   },
 ) {
   return db.transaction(async (tx) => {
@@ -150,7 +151,7 @@ export async function createCustomerWithVehicle(
 }
 
 /** Consents given later on the staff phone handed to the customer. */
-export async function recordConsentsOnStaffDevice(actor: Actor, customerId: string, consents: Record<CustomerToggle, boolean>) {
+export async function recordConsentsOnStaffDevice(actor: Actor, customerId: string, consents: ConsentChoices) {
   assertStaff(actor);
   await db.transaction((tx) =>
     recordConsents(tx, customerId, consents, { method: "in_person_staff_device", witnessEmployeeId: actor.user.id }, auditContext(actor)),
@@ -276,7 +277,7 @@ export async function getCustomerCard(actor: Actor, customerId: string) {
   };
 }
 
-/** Send or resend the activation invite. Previous invite links stop working. */
+/** Send or resend the activation invite. Previous invite links stop working once a new one goes out. */
 export async function resendInvite(actor: Actor, customerId: string) {
   assertStaff(actor);
   return db.transaction(async (tx) => {
@@ -292,16 +293,20 @@ async function sendInviteTx(tx: Tx, customerId: string, actorId: string | null, 
   if (!user || user.role !== "customer") throw new DomainError("not_found");
   if (user.status === "deactivated") throw new DomainError("invalid_state");
 
+  // By e-mail, else SMS — only on a channel that delivers. A live install
+  // without those providers sends nothing: the invite stays "not sent" and
+  // an earlier invite link keeps working.
+  const channel = user.email && channelLive("email") ? "email" : user.phone && channelLive("sms") ? "sms" : null;
+  if (!channel) return { channel: null, to: null };
   const links = await getSettings("links", tx);
   await revokeTokens(tx, user.id, ["activation"]);
   const { token } = await issueLinkToken(tx, user.id, "activation", links.activationDays * 24 * 60, actorId);
   const link = `${env().APP_URL.replace(/\/$/, "")}/aktywacja?t=${encodeURIComponent(token)}`;
-  const channel = user.email ? "email" : "sms";
   await queueMessage(
     {
       userId: user.id,
       channel,
-      to: (user.email ?? user.phone)!,
+      to: channel === "email" ? user.email! : user.phone!,
       templateKey: "account_invite",
       vars: { imię: user.firstName, pojazd: label ?? "Twojego auta", link },
       senderType: actorId ? "employee" : "system",

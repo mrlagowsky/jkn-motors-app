@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { getTranslations } from "next-intl/server";
 import { notFound } from "next/navigation";
 import { Eyebrow } from "@/components/brand/speed-lines";
-import { Card, Notice, Page, ScreenHeader } from "@/components/ui/layout";
+import { Card, Page, ScreenHeader } from "@/components/ui/layout";
 import { formatDateTime } from "@/lib/format";
 import { requireAdmin } from "@/server/auth/next";
 import { isDomainError } from "@/server/errors";
@@ -16,10 +16,9 @@ export async function generateMetadata(): Promise<Metadata> {
   return { title: t("title") };
 }
 
-export default async function EmployeePage({ params, searchParams }: PageProps<"/admin/zespol/[id]">) {
+export default async function EmployeePage({ params }: PageProps<"/admin/zespol/[id]">) {
   const actor = await requireAdmin();
   const { id } = await params;
-  const { done } = await searchParams;
   const t = await getTranslations("admin.team");
   const tr = await getTranslations("admin.roles");
   const ts = await getTranslations("admin.statuses");
@@ -39,11 +38,6 @@ export default async function EmployeePage({ params, searchParams }: PageProps<"
           member.lastLoginAt ? t("lastLogin", { date: formatDateTime(member.lastLoginAt) }) : t("neverLoggedIn")
         }`}
       />
-      {done === "invited" && (
-        <div className="mb-6">
-          <Notice tone="success">{t("done.invited")}</Notice>
-        </div>
-      )}
       <div className="space-y-6">
         <Card>
           <EmployeeForm

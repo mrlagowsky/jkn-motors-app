@@ -8,9 +8,8 @@ import { getSettings } from "../settings/service";
 export type ConsentType = (typeof consents.$inferSelect)["type"];
 export type ConsentMethod = (typeof consents.$inferSelect)["method"];
 
-/** The four toggles shown on the staff phone and at activation, all off by default (spec §3). */
-export const CUSTOMER_TOGGLES = ["service_reminders", "marketing_sms", "marketing_email", "media_use"] as const;
-export type CustomerToggle = (typeof CUSTOMER_TOGGLES)[number];
+/** The four toggles shown on the staff phone, at activation and in Konto, all off by default (spec §3). */
+export { CUSTOMER_TOGGLES, type ConsentChoices, type CustomerToggle } from "@/lib/consents";
 
 export type ConsentState = { granted: boolean; at: Date | null; method: ConsentMethod | null };
 
@@ -43,9 +42,10 @@ export async function hasConsent(userId: string, type: ConsentType, conn: DbOrTx
 
 /**
  * Record consent changes for one customer. Appends a row only for values that
- * actually change. Callers must ensure the customer themself made the choice:
- * on their own device (method "app"), on a staff phone handed to them
- * ("in_person_staff_device", with the witness), or via an opt-out link.
+ * actually change; a type left out (or undefined) stays as it is. Callers must
+ * ensure the customer themself made the choice: on their own device (method
+ * "app"), on a staff phone handed to them ("in_person_staff_device", with the
+ * witness), or via an opt-out link.
  */
 export async function recordConsents(
   conn: DbOrTx,

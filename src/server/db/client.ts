@@ -17,7 +17,18 @@ const g = globalThis as unknown as { __jknPool?: Pool; __jknDb?: Db };
 
 export function getPool(): Pool {
   if (!g.__jknPool) {
-    g.__jknPool = new Pool({ connectionString: env().DATABASE_URL, max: 10 });
+    const pool = new Pool({
+      connectionString: env().DATABASE_URL,
+      max: 10,
+      // Fail a query after 10 s instead of hanging while PostgreSQL is down or still starting.
+      connectionTimeoutMillis: 10_000,
+      // Who holds a connection, in pg_stat_activity: the worker sets JKN_DB_APP_NAME.
+      application_name: process.env.JKN_DB_APP_NAME || (process.env.NEXT_RUNTIME ? "jkn-web" : "jkn-script"),
+    });
+    // An idle connection the server drops (PostgreSQL restarted) is reported here; without a
+    // listener the 'error' event would crash the process. The pool replaces it on the next query.
+    pool.on("error", (err) => console.error("[db] idle connection lost:", err.message));
+    g.__jknPool = pool;
   }
   return g.__jknPool;
 }

@@ -4,7 +4,8 @@
  * Phase 1 adds web push, recently opened records for offline reading and the
  * photo/video upload queue (spec §10, §13).
  */
-const VERSION = "jkn-v3";
+// Bumping it drops every cache once; the static cache also renews itself per build (checkBuild).
+const VERSION = "jkn-v4";
 // Registered as /sw.js?dev=1 by `next dev`, whose chunk URLs are not
 // content-hashed: caching them would serve stale code after every edit.
 const DEV = new URL(self.location.href).searchParams.has("dev");
@@ -19,6 +20,41 @@ const PRECACHE = [
   "/icons/icon-192.png",
 ];
 
+// Build chunks are content-hashed, so each upgrade would add its own to the
+// static cache forever, and cached brand files would never change. The server
+// names its build (/api/health/build); when that changes, everything but the
+// precached files is dropped and those are fetched again.
+const META_CACHE = `${VERSION}-meta`;
+const BUILD_URL = "/api/health/build";
+const BUILD_CHECK_MS = 10 * 60 * 1000;
+let lastBuildCheck = 0;
+
+async function checkBuild() {
+  if (DEV || Date.now() - lastBuildCheck < BUILD_CHECK_MS) return;
+  lastBuildCheck = Date.now();
+  try {
+    const response = await fetch(BUILD_URL, { cache: "no-store" });
+    if (!response.ok) return;
+    const { build } = await response.json();
+    if (!build) return;
+    const meta = await caches.open(META_CACHE);
+    const known = await meta.match(BUILD_URL);
+    const knownBuild = known ? (await known.json()).build : null;
+    if (knownBuild === build) return;
+    if (knownBuild) {
+      const cache = await caches.open(STATIC_CACHE);
+      const keep = new Set(PRECACHE.map((p) => new URL(p, self.location.origin).href));
+      for (const old of await cache.keys()) if (!keep.has(old.url)) await cache.delete(old);
+      // A new logo or offline page; the old copies stay if this fails.
+      await Promise.all(PRECACHE.map((p) => fetch(p, { cache: "no-store" }).then((r) => (r.ok ? cache.put(p, r) : undefined)).catch(() => undefined)));
+    }
+    await meta.put(BUILD_URL, new Response(JSON.stringify({ build }), { headers: { "Content-Type": "application/json" } }));
+  } catch {
+    // Offline, or the server is restarting: the next navigation tries again.
+    lastBuildCheck = 0;
+  }
+}
+
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(STATIC_CACHE).then((cache) => cache.addAll(PRECACHE)));
   self.skipWaiting();
@@ -29,7 +65,8 @@ self.addEventListener("activate", (event) => {
     caches
       .keys()
       .then((keys) => Promise.all(keys.filter((k) => !k.startsWith(VERSION)).map((k) => caches.delete(k))))
-      .then(() => self.clients.claim()),
+      .then(() => self.clients.claim())
+      .then(() => checkBuild()),
   );
 });
 
@@ -80,11 +117,15 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET") return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
+  if (request.mode === "navigate") event.waitUntil(checkBuild());
 
   // Pages: network first. Recently opened records (customers, cars, visits)
   // stay readable offline (spec §13); everything else falls back to the
-  // offline page. The page cache is cleared at sign-out.
+  // offline page. The page cache is cleared at sign-out, and whenever a
+  // sign-in page opens: a session that expired or was revoked (a lost phone)
+  // ends up there, and its pages must not stay readable offline.
   if (request.mode === "navigate") {
+    if (/^\/(logowanie|zespol\/logowanie|aktywacja)(\/|$)/.test(url.pathname)) event.waitUntil(caches.delete(PAGES_CACHE));
     const readable = /^\/(klienci|pojazdy|wizyty|garaz|warsztat)(\/|$)/.test(url.pathname);
     event.respondWith(
       fetch(request)

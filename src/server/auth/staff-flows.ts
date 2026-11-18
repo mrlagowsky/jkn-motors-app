@@ -6,11 +6,10 @@ import { authTokens, users } from "../db/schema";
 import { getSettings } from "../settings/service";
 import type { RequestMeta } from "./customer-flows";
 import { burnPasswordCheck, checkPasswordPolicy, hashPassword, verifyPassword, type PasswordProblem } from "./password";
-import { hitAll, LIMITS } from "./rate-limit";
-import { createSession, markSessionMfa } from "./sessions";
+import { hitAll, LIMITS, perIp, releaseHits, takeHit } from "./rate-limit";
+import { createSession, markSessionMfa, revokeSession } from "./sessions";
 import { consumeLinkToken, invalidateSignInTokens, issueLinkToken, peekLinkToken, revokeTokens } from "./tokens";
-import { newTotpSecret, totpUri, verifyTotp } from "./totp";
-import { decryptSecret } from "./crypto";
+import { newTotpSecret, openTotpSecret, totpUri, verifyTotp } from "./totp";
 import { now } from "../clock";
 
 const PENDING_MINUTES = 10;
@@ -23,7 +22,12 @@ export type PasswordStepResult =
 /** Staff step 1: e-mail + password. Never reveals which part was wrong. */
 export async function staffPasswordStep(rawEmail: string, password: string, meta: RequestMeta): Promise<PasswordStepResult> {
   const email = normalizeEmail(rawEmail) ?? rawEmail.trim().toLowerCase();
-  const allowed = await hitAll([LIMITS.staffPasswordPerEmail(email), LIMITS.staffPasswordPerIp(meta.ip ?? "unknown")]);
+  const allowed = await hitAll([
+    LIMITS.staffPasswordPerEmail(email),
+    ...perIp(meta.ip, LIMITS.staffPasswordPerIp),
+    // Every attempt costs an argon2 hash, also for unknown e-mails.
+    LIMITS.staffPasswordAll(),
+  ]);
   if (!allowed) return { ok: false, reason: "rate_limited" };
 
   const [user] = await db
@@ -87,6 +91,7 @@ export async function staffVerifyTotp(pendingToken: string, code: string, meta: 
   const step = await verifyTotp(pending.user.totpSecretEnc, code, pending.user.totpLastStep);
   if (step == null) {
     await countAttempt(pending.tokenId);
+    await recordAudit(db, { actorId: pending.user.id, ...meta }, { entity: "session", entityId: pending.user.id, action: "totp_failed" });
     return { ok: false, reason: "invalid_code" };
   }
   await db.update(users).set({ totpLastStep: step }).where(eq(users.id, pending.user.id));
@@ -97,13 +102,15 @@ export async function staffVerifyTotp(pendingToken: string, code: string, meta: 
 export async function staffEnrollStart(pendingToken: string) {
   const pending = await pendingUser(pendingToken);
   if (!pending || pending.user.totpEnabledAt) return null;
-  let sealed = pending.user.totpSecretEnc;
+  // A secret sealed with another SESSION_SECRET can't be shown again; it was never confirmed, so start over.
+  const existing = pending.user.totpSecretEnc ? openTotpSecret(pending.user.totpSecretEnc) : null;
   let secret: string;
-  if (sealed) {
-    secret = decryptSecret(sealed);
+  if (existing) {
+    secret = existing;
   } else {
-    ({ secret, sealed } = newTotpSecret());
-    await db.update(users).set({ totpSecretEnc: sealed }).where(eq(users.id, pending.user.id));
+    const fresh = newTotpSecret();
+    secret = fresh.secret;
+    await db.update(users).set({ totpSecretEnc: fresh.sealed }).where(eq(users.id, pending.user.id));
   }
   return { secret, uri: totpUri(secret, pending.user.email ?? pending.user.firstName) };
 }
@@ -138,10 +145,19 @@ export async function getStaffInvite(rawToken: string) {
 
 export type AcceptInviteResult =
   | { ok: true; pendingToken: string }
-  | { ok: false; reason: PasswordProblem | "mismatch" | "invalid" | "expired" | "used" | "too_many_attempts" };
+  | { ok: false; reason: PasswordProblem | "mismatch" | "invalid" | "expired" | "used" | "too_many_attempts" | "rate_limited" };
 
-/** The employee sets a password; next comes mandatory 2FA enrollment. */
+/**
+ * The employee sets a password; next comes mandatory 2FA enrollment. The page
+ * is public, so attempts are rate-limited and the invite is checked before the
+ * breach lookup and the (memory-hungry) password hash run.
+ */
 export async function acceptStaffInvite(rawToken: string, password: string, confirm: string, meta: RequestMeta): Promise<AcceptInviteResult> {
+  if (!(await hitAll([...perIp(meta.ip, LIMITS.inviteAcceptPerIp), LIMITS.inviteAcceptAll()]))) {
+    return { ok: false, reason: "rate_limited" };
+  }
+  const invite = await peekLinkToken(rawToken, "staff_invite");
+  if (!invite.ok) return { ok: false, reason: invite.reason };
   if (password !== confirm) return { ok: false, reason: "mismatch" };
   const problem = await checkPasswordPolicy(password);
   if (problem) return { ok: false, reason: problem };
@@ -162,16 +178,39 @@ export async function acceptStaffInvite(rawToken: string, password: string, conf
   });
 }
 
-/** Step-up: re-enter a TOTP code before a sensitive action (spec §2). */
-export async function staffStepUp(sessionId: string, userId: string, code: string, meta: RequestMeta) {
-  const allowed = await hitAll([LIMITS.staffPasswordPerIp(meta.ip ?? "unknown")]);
-  if (!allowed) return false;
+/** true: confirmed. "locked": too many wrong codes, this session has been signed out. */
+export type StepUpResult = true | "invalid" | "locked";
+
+/**
+ * Step-up: re-enter a TOTP code before a sensitive action (spec §2). Wrong
+ * codes count per employee, whatever the address: the fifth within 15 minutes
+ * ends the session, so a lost, signed-in phone can't be used to guess the code.
+ * Every failure is audited.
+ */
+export async function staffStepUp(sessionId: string, userId: string, code: string, meta: RequestMeta): Promise<StepUpResult> {
+  if (!(await hitAll(perIp(meta.ip, LIMITS.staffPasswordPerIp)))) return "invalid";
+  const ctx = { actorId: userId, ...meta };
+  const lock = async () => {
+    await db.transaction(async (tx) => {
+      await revokeSession(sessionId, tx);
+      await recordAudit(tx, ctx, { entity: "session", entityId: sessionId, action: "step_up_locked" });
+    });
+    return "locked" as const;
+  };
+  // Counted as a failure until the code turns out right.
+  const failure = await takeHit(LIMITS.stepUpFailuresPerUser(userId));
+  if (!failure) return lock();
   const [user] = await db.select().from(users).where(eq(users.id, userId)).limit(1);
-  if (!user?.totpSecretEnc || !user.totpEnabledAt) return false;
-  const step = await verifyTotp(user.totpSecretEnc, code, user.totpLastStep);
-  if (step == null) return false;
-  await db.update(users).set({ totpLastStep: step }).where(eq(users.id, userId));
-  await markSessionMfa(sessionId);
-  await recordAudit(db, { actorId: userId, ...meta }, { entity: "session", entityId: sessionId, action: "step_up" });
+  const step = user?.totpSecretEnc && user.totpEnabledAt ? await verifyTotp(user.totpSecretEnc, code, user.totpLastStep) : null;
+  if (step == null) {
+    await recordAudit(db, ctx, { entity: "session", entityId: sessionId, action: "step_up_failed" });
+    return failure.remaining === 0 ? lock() : "invalid";
+  }
+  await releaseHits([failure]);
+  await db.transaction(async (tx) => {
+    await tx.update(users).set({ totpLastStep: step }).where(eq(users.id, userId));
+    await markSessionMfa(sessionId, tx);
+    await recordAudit(tx, ctx, { entity: "session", entityId: sessionId, action: "step_up" });
+  });
   return true;
 }

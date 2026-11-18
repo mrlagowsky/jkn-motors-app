@@ -1,13 +1,11 @@
-import { desc } from "drizzle-orm";
 import type { Metadata } from "next";
 import { getTranslations } from "next-intl/server";
 import { notFound } from "next/navigation";
 import { Card, EmptyState, Notice, Page, ScreenHeader } from "@/components/ui/layout";
 import { formatDateTime } from "@/lib/format";
-import { requireStaff } from "@/server/auth/next";
-import { db } from "@/server/db/client";
-import { outboundMessages } from "@/server/db/schema";
+import { requireAdmin } from "@/server/auth/next";
 import { outboxEnabled } from "@/server/env";
+import { outboxMessages } from "@/server/messaging/outbox";
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getTranslations("admin.outbox");
@@ -15,14 +13,15 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 /**
- * Development and demo only: what the fake SMS/e-mail providers "sent"
- * (sign-in codes, invites). Not available in a live system.
+ * Development and demo only: what the fake SMS/e-mail providers "sent".
+ * Admins only; sign-in codes and invite links stay hidden (A-22). Not
+ * available in a live system.
  */
 export default async function DevOutboxPage() {
   if (!outboxEnabled()) notFound();
-  await requireStaff();
+  const actor = await requireAdmin();
   const t = await getTranslations("admin.outbox");
-  const rows = await db.select().from(outboundMessages).orderBy(desc(outboundMessages.createdAt)).limit(50);
+  const rows = await outboxMessages(actor);
   return (
     <Page>
       <ScreenHeader title={t("title")} />
@@ -43,7 +42,7 @@ export default async function DevOutboxPage() {
               </p>
               <p className="text-[15px] break-all text-muted">→ {m.to}</p>
               {m.subject && <p className="font-bold">{m.subject}</p>}
-              <p className="whitespace-pre-line break-words">{m.bodyRendered}</p>
+              <p className={m.hidden ? "text-[15px] text-muted" : "whitespace-pre-line break-words"}>{m.hidden ? t("hidden") : m.body}</p>
               {m.error && <p className="mt-2 text-danger">{m.error}</p>}
             </Card>
           ))}

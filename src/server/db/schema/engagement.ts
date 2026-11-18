@@ -1,4 +1,4 @@
-import { date, index, jsonb, pgEnum, pgTable, text, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { date, index, integer, jsonb, pgEnum, pgTable, text, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { auditColumns, ts } from "./common";
 import { users } from "./users";
 import { vehicles } from "./vehicles";
@@ -8,8 +8,9 @@ export const reminderStep = pgEnum("reminder_step", ["first", "second", "overdue
 export const reminderDecision = pgEnum("reminder_decision", ["sent", "skipped", "call_list"]);
 
 /**
- * Every decision of the reminder engine (spec §5, §11). Unique per reminder
- * and step, so each step is decided — and sent — at most once.
+ * Every decision of the reminder engine (spec §5, §11). Unique per reminder,
+ * cycle and step, so each step is decided — and sent — at most once for each
+ * due date. Kept for good: reminders are closed, never deleted (RESTRICT).
  */
 export const reminderNotifications = pgTable(
   "reminder_notifications",
@@ -17,7 +18,9 @@ export const reminderNotifications = pgTable(
     id: uuid().primaryKey().defaultRandom(),
     reminderId: uuid()
       .notNull()
-      .references(() => reminders.id, { onDelete: "cascade" }),
+      .references(() => reminders.id, { onDelete: "restrict" }),
+    /** The reminder's cycle (due date) the decision was made for. */
+    cycle: integer().notNull().default(1),
     step: reminderStep().notNull(),
     decision: reminderDecision().notNull(),
     /** Why it was skipped ("no_consent", "no_channel", "superseded", …) or deferred ("cap", "quiet_hours"). */
@@ -28,7 +31,7 @@ export const reminderNotifications = pgTable(
     sendAfter: ts(),
     ...auditColumns,
   },
-  (t) => [uniqueIndex("reminder_notifications_step_key").on(t.reminderId, t.step)],
+  (t) => [uniqueIndex("reminder_notifications_step_key").on(t.reminderId, t.cycle, t.step)],
 );
 
 /** Background job runs, so admins see when the reminder engine last ran (spec §14 alerts). */

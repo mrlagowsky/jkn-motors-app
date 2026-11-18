@@ -73,7 +73,7 @@ describe("template editing (spec §9: preview and placeholder checks)", () => {
     await expect(updateTemplate(admin, ready.id, { subject: null, bodyPl: "{pojazd} gotowe.[[ {godziny} {link}", active: true })).rejects.toMatchObject({ code: "validation" });
 
     await updateTemplate(admin, ready.id, { subject: null, bodyPl: "JKN Motors: {pojazd} gotowe do odbioru. {link}", active: true });
-    expect((await renderTemplate("visit_ready", "sms", { pojazd: "Porsche 911", link: "L" })).body).toBe("JKN Motors: Porsche 911 gotowe do odbioru. L");
+    expect((await renderTemplate("visit_ready", "sms", { pojazd: "Porsche 911", link: "L" }))?.body).toBe("JKN Motors: Porsche 911 gotowe do odbioru. L");
 
     await resetTemplate(admin, ready.id);
     expect((await template("visit_ready", "sms")).bodyPl).toBe(TEMPLATE_DEFAULTS.find((t) => t.key === "visit_ready" && t.channel === "sms")!.bodyPl);

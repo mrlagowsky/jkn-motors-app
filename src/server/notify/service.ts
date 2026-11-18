@@ -1,9 +1,10 @@
 import { count, eq } from "drizzle-orm";
 import type { Tx } from "../db/client";
 import { customerProfiles, pushSubscriptions, users, type ShortLinkScope } from "../db/schema";
+import { channelLive } from "../messaging/channels";
 import { queueMessage } from "../messaging/outbound";
 import { hasTemplate, type TemplateVars } from "../messaging/templates";
-import { channelAllowed } from "./prefs";
+import { channelAllowed, type Channel } from "./prefs";
 import { createShortLink } from "./short-links";
 
 /**
@@ -12,8 +13,10 @@ import { createShortLink } from "./short-links";
  * - "push_email": web push to every subscribed device plus e-mail;
  *   SMS only when the customer has neither;
  * - "auto": the customer's preferred channel, else push + e-mail, else SMS.
- * Operational messages need no marketing consent (performance of the
- * contract). Exactly one copy lands in the in-app inbox.
+ * Only channels whose provider is set up count (on a live install without
+ * an SMS or e-mail provider those channels deliver nothing). Operational
+ * messages need no marketing consent (performance of the contract). Exactly
+ * one copy lands in the in-app inbox.
  */
 export type NotifyChoice = "auto" | "push_email" | "sms";
 
@@ -52,21 +55,30 @@ export async function notifyCustomer(
 
   const choice = input.choice ?? "auto";
   // Progress and status messages follow the customer's "Postęp prac" channels.
-  const allowed = (c: "push" | "email" | "sms") => channelAllowed(row.prefs, "progress", c);
-  const available = {
+  const allowed = (c: Channel) => channelAllowed(row.prefs, "progress", c);
+  const reachable: Record<Channel, boolean> = {
     push: allowed("push") && subs > 0 && (await hasTemplate(input.templateKey, "push", tx)),
     email: allowed("email") && !!row.email && (await hasTemplate(input.templateKey, "email", tx)),
     sms: allowed("sms") && !!row.phone && (await hasTemplate(input.templateKey, "sms", tx)),
   };
-  const channels: ("push" | "email" | "sms")[] = [];
-  if (choice === "sms" || (choice === "auto" && row.preferred === "sms")) {
-    if (available.sms) channels.push("sms");
-    else if (available.email) channels.push("email");
-  } else {
-    if (available.push) channels.push("push");
-    if (available.email) channels.push("email");
-    if (channels.length === 0 && available.sms) channels.push("sms");
-  }
+  const pick = (ok: (c: Channel) => boolean) => {
+    const out: Channel[] = [];
+    if (choice === "sms" || (choice === "auto" && row.preferred === "sms")) {
+      if (ok("sms")) out.push("sms");
+      else if (ok("email")) out.push("email");
+    } else {
+      if (ok("push")) out.push("push");
+      if (ok("email")) out.push("email");
+      if (out.length === 0 && ok("sms")) out.push("sms");
+    }
+    return out;
+  };
+  let channels = pick((c) => reachable[c] && channelLive(c));
+  // No channel can deliver it now (a live install without these providers):
+  // one copy still lands in the in-app inbox. It fails on the way out
+  // ("provider_not_configured"), so staff see in Do kontaktu that the
+  // customer wasn't told.
+  if (channels.length === 0) channels = pick((c) => reachable[c]).slice(0, 1);
   if (channels.length === 0) return [];
 
   let link: string | null = null;
@@ -81,24 +93,24 @@ export async function notifyCustomer(
   }
 
   const ids: string[] = [];
-  for (const [i, channel] of channels.entries()) {
-    ids.push(
-      await queueMessage(
-        {
-          userId: input.customerId,
-          channel,
-          to: channel === "push" ? "push" : channel === "email" ? row.email! : row.phone!,
-          templateKey: input.templateKey,
-          vars: { ...input.vars, link: channel === "push" ? "" : link },
-          senderType: input.senderId ? "employee" : "system",
-          senderId: input.senderId ?? null,
-          inInbox: i === 0,
-          url: input.path,
-          sendAfter: input.sendAfter ?? null,
-        },
-        tx,
-      ),
+  for (const channel of channels) {
+    const id = await queueMessage(
+      {
+        userId: input.customerId,
+        channel,
+        to: channel === "push" ? "push" : channel === "email" ? row.email! : row.phone!,
+        templateKey: input.templateKey,
+        vars: { ...input.vars, link: channel === "push" ? "" : link },
+        senderType: input.senderId ? "employee" : "system",
+        senderId: input.senderId ?? null,
+        inInbox: ids.length === 0,
+        url: input.path,
+        sendAfter: input.sendAfter ?? null,
+      },
+      tx,
     );
+    // null: the template was switched off for this channel in the meantime.
+    if (id) ids.push(id);
   }
   return ids;
 }

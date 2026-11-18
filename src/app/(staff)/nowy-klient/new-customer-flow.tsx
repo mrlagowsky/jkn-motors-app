@@ -3,13 +3,14 @@
 import Link from "next/link";
 import type { Route } from "next";
 import { useTranslations } from "next-intl";
-import { useEffect, useState, useTransition } from "react";
+import { Fragment, useEffect, useState, useTransition } from "react";
 import { LiveSearch } from "@/components/staff/live-search";
 import { VehicleFields } from "@/components/staff/vehicle-fields";
 import { Button, ButtonLink, SubmitButton } from "@/components/ui/button";
 import { Checkbox, Field, Select, TextArea, Toggle } from "@/components/ui/field";
 import { Notice } from "@/components/ui/layout";
 import { ServerForm, useServerForm } from "@/components/ui/server-form";
+import { CONSENTS_SHOWN, CUSTOMER_TOGGLES } from "@/lib/consents";
 import { formatPhone } from "@/lib/identity";
 import type { SearchResult } from "@/server/search/service";
 import { duplicatesAction } from "../szukaj/actions";
@@ -19,7 +20,6 @@ const STEPS = ["search", "customer", "vehicle", "consents"] as const;
 type Step = (typeof STEPS)[number];
 const CUSTOMER_FIELDS = ["firstName", "lastName", "phone", "email", "companyName", "nip"];
 const VEHICLE_FIELDS = ["vin", "make", "model", "modelYear", "mileage", "colourHex", "inspectionValidUntil"];
-const TOGGLES = ["service_reminders", "marketing_sms", "marketing_email", "media_use"] as const;
 
 function Duplicates({ list }: { list: SearchResult[] }) {
   const t = useTranslations("newCustomer");
@@ -47,20 +47,26 @@ function Duplicates({ list }: { list: SearchResult[] }) {
 /**
  * New customer on the employee's phone in under 3 minutes (spec §3):
  * search first → details → first car → consents by the customer → save.
- * All steps live in one form so nothing typed is lost between steps.
+ * All steps live in one form so nothing typed is lost between steps. The
+ * submit buttons exist only on the consents step, so Enter in an earlier
+ * field can't save the customer past it.
  */
 export function NewCustomerFlow({
   canVip,
   suggestions,
   privacyNotice,
+  contactEmail,
 }: {
   canVip: boolean;
   suggestions: { makes: string[]; models: { make: string; model: string }[] };
-  privacyNotice: string;
+  /** null until the admin enters it (Ustawienia → Teksty prawne). */
+  privacyNotice: string | null;
+  contactEmail: string;
 }) {
   const t = useTranslations("newCustomer");
   const tf = useTranslations("staff.newCustomer");
   const tc = useTranslations("consents");
+  const ta = useTranslations("activation");
   // Success replaces the form with the summary, so no reset.
   const { state, formProps } = useServerForm(createCustomerFlowAction, { resetOnSuccess: false });
   const [step, setStep] = useState<Step>("search");
@@ -79,7 +85,9 @@ export function NewCustomerFlow({
       ? "customer"
       : keys.some((k) => VEHICLE_FIELDS.includes(k))
         ? "vehicle"
-        : null;
+        : keys.includes("consents")
+          ? "consents"
+          : null;
     if (target) {
       const id = window.setTimeout(() => setStep(target), 0);
       return () => window.clearTimeout(id);
@@ -124,6 +132,8 @@ export function NewCustomerFlow({
       {state.error && <Notice tone="danger">{state.error}</Notice>}
 
       <div hidden={step !== "search"} className="space-y-4">
+        {/* Staff only: the phone goes to the customer on the consents step. */}
+        {!privacyNotice && <Notice tone="warning">{t("noticeMissingStaff")}</Notice>}
         <p className="text-muted">{t("searchLead")}</p>
         <LiveSearch autoFocus />
         <Button type="button" block onClick={() => setStep("customer")}>
@@ -192,17 +202,26 @@ export function NewCustomerFlow({
 
       <div hidden={step !== "consents"} className="space-y-5">
         <Notice tone="info">{t("consentsLead")}</Notice>
-        <p className="whitespace-pre-line text-[15px] text-muted">{privacyNotice}</p>
+        <p className="whitespace-pre-line text-[15px] text-muted">{privacyNotice ?? ta("noticeMissing", { email: contactEmail })}</p>
         <div className="divide-y divide-line">
-          {TOGGLES.map((key) => (
-            <Toggle key={key} id={`consent_${key}`} name={`consent_${key}`} label={tc(`${key}.label`)} hint={tc(`${key}.hint`)} />
+          {CUSTOMER_TOGGLES.map((key) => (
+            <Fragment key={key}>
+              <input type="hidden" name={CONSENTS_SHOWN} value={key} />
+              <Toggle id={`consent_${key}`} name={`consent_${key}`} label={tc(`${key}.label`)} hint={tc(`${key}.hint`)} />
+            </Fragment>
           ))}
         </div>
-        {/* The pressed button's name/value travels with the form data. */}
-        <SubmitButton name="consents_given" value="1">{`${t("confirmConsents")} · ${t("save")}`}</SubmitButton>
-        <SubmitButton variant="secondary" name="consents_given" value="0">
-          {t("skipConsents")}
-        </SubmitButton>
+        {f.consents && <Notice tone="danger">{f.consents}</Notice>}
+        {/* The pressed button's name/value travels with the form data. Rendered on this step only:
+            a form without a submit button can't be sent with Enter from the earlier steps' fields. */}
+        {step === "consents" && (
+          <>
+            <SubmitButton name="consents_given" value="1">{`${t("confirmConsents")} · ${t("save")}`}</SubmitButton>
+            <SubmitButton variant="secondary" name="consents_given" value="0">
+              {t("skipConsents")}
+            </SubmitButton>
+          </>
+        )}
         <Button type="button" variant="ghost" block onClick={() => setStep("vehicle")}>{t("back")}</Button>
       </div>
     </ServerForm>

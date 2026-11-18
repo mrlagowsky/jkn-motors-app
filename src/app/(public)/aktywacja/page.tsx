@@ -2,7 +2,9 @@ import type { Metadata } from "next";
 import { getTranslations } from "next-intl/server";
 import { ButtonLink } from "@/components/ui/button";
 import { Notice } from "@/components/ui/layout";
+import { toggleState } from "@/lib/consents";
 import { getActivation } from "@/server/auth/customer-flows";
+import { getConsents } from "@/server/consents/service";
 import { getSettings } from "@/server/settings/service";
 import { activateAction } from "./actions";
 import { ActivationForm } from "./activation-form";
@@ -31,7 +33,13 @@ export default async function ActivationPage({ searchParams }: PageProps<"/aktyw
     );
   }
 
-  const legal = await getSettings("legal");
+  // Consents given at the counter (staff phone) show as they are, so pressing
+  // "Aktywuj konto" keeps them instead of recording a withdrawal.
+  const [legal, business, consents] = await Promise.all([
+    getSettings("legal"),
+    getSettings("business"),
+    getConsents(activation.user.id),
+  ]);
   return (
     <div className="space-y-8">
       <div className="space-y-3">
@@ -44,6 +52,8 @@ export default async function ActivationPage({ searchParams }: PageProps<"/aktyw
         firstName={activation.user.firstName}
         lastName={activation.user.lastName}
         privacyNotice={legal.privacyNoticePl}
+        contactEmail={business.email}
+        current={toggleState(consents)}
       />
     </div>
   );

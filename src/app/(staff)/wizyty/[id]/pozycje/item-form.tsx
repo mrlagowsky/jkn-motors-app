@@ -6,10 +6,12 @@ import { SubmitButton } from "@/components/ui/button";
 import { Field, Select, TextArea, Toggle } from "@/components/ui/field";
 import { Notice } from "@/components/ui/layout";
 import { ServerForm, useServerForm } from "@/components/ui/server-form";
-import { nextSeasonStart } from "@/lib/calendar";
 import { formatMoney } from "@/lib/format";
 import { grossOf, parseMoneyInput } from "@/lib/money";
 import { saveItemAction } from "./actions";
+import { draftKey, dueFrom, nextDueAfterDateChange, purgeOldDrafts, readDraft, restorable, sameValues, storedDraft, type ItemDraft } from "./item-logic";
+
+export type { ItemDraft } from "./item-logic";
 
 export type CatalogAction = {
   id: string;
@@ -23,42 +25,16 @@ export type CatalogAction = {
   requiresTorque: boolean;
 };
 
-export type ItemDraft = {
-  serviceActionId: string;
-  name: string;
-  kind: string;
-  component: string;
-  description: string;
-  parts: { name: string; brand: string; partNo: string; qty: string }[];
-  labourHours: string;
-  labourNet: string;
-  partsNet: string;
-  vatRate: string;
-  performedBy: string;
-  performedAt: string;
-  torqueConfirmed: boolean;
-  extraMethod: string;
-  extraAt: string;
-  extraNote: string;
-  nextDueDate: string;
-  nextDueKm: string;
-  visibleToCustomer: boolean;
-  resolvesRecommendationId: string;
-  editReason: string;
-};
-
 const KINDS = ["replaced", "repaired", "inspected", "adjusted", "cleaned_protected", "other"] as const;
-
-function addMonths(isoDate: string, months: number) {
-  const d = new Date(`${isoDate}T12:00:00Z`);
-  d.setUTCMonth(d.getUTCMonth() + months);
-  return d.toISOString().slice(0, 10);
-}
 
 export function ItemForm({
   visitId,
   itemId,
+  prefill,
   initial,
+  today,
+  backfill,
+  visitItems,
   catalog,
   categories,
   staff,
@@ -71,7 +47,15 @@ export function ItemForm({
 }: {
   visitId: string;
   itemId: string | null;
+  /** A new item pre-filled from the catalogue ("a-<action>") or a duplicate ("z-<item>"). */
+  prefill: string | null;
   initial: ItemDraft;
+  /** YYYY-MM-DD in Warsaw. */
+  today: string;
+  /** A past record; `external`: the other workshop's name. */
+  backfill: { external: string | null } | null;
+  /** The visit's items now, to tell whether an interrupted save went through. */
+  visitItems: { id: string; name: string }[];
   catalog: CatalogAction[];
   categories: { id: string; name: string }[];
   staff: { id: string; firstName: string; lastName: string }[];
@@ -90,60 +74,90 @@ export function ItemForm({
   const { state, formProps } = useServerForm(saveItemAction, { resetOnSuccess: false });
   const [d, setD] = useState<ItemDraft>(initial);
   const [restored, setRestored] = useState(false);
-  const key = `jkn-draft-item-${visitId}-${itemId ?? "new"}`;
-  const loaded = useRef(false);
+  const key = draftKey(visitId, itemId, prefill);
+  // Only what the user typed is a draft: opening the form and leaving stores nothing.
+  const touched = useRef(false);
+  const restoredFor = useRef<string | null>(null);
   const f = state.fieldErrors ?? {};
 
   // Visit drafts autosave, so a dropped connection never loses work (spec §13).
   useEffect(() => {
-    if (loaded.current) return;
-    loaded.current = true;
-    try {
-      const raw = localStorage.getItem(key);
-      if (raw) {
-        const draft = JSON.parse(raw) as ItemDraft;
-        if (JSON.stringify(draft) !== JSON.stringify(initial)) {
-          const id = window.setTimeout(() => {
-            setD(draft);
-            setRestored(true);
-          }, 0);
-          return () => window.clearTimeout(id);
-        }
+    if (restoredFor.current === key) return;
+    const draft = ((): ItemDraft | null => {
+      try {
+        purgeOldDrafts(localStorage, Date.now());
+        const stored = readDraft(localStorage.getItem(key));
+        if (stored && restorable(stored, { initial, itemId, visitItems })) return stored.draft;
+        // Stale (saved since, changed elsewhere) or nothing new: gone for good.
+        if (stored) localStorage.removeItem(key);
+      } catch {
+        // Storage unavailable (private mode): drafts are a convenience only.
       }
-    } catch {
-      // Storage unavailable (private mode): drafts are a convenience only.
+      return null;
+    })();
+    if (!draft) {
+      restoredFor.current = key;
+      return;
     }
-  }, [key, initial]);
+    // Deferred, so a Strict Mode re-run (which clears this timer) restores it too.
+    const id = window.setTimeout(() => {
+      restoredFor.current = key;
+      touched.current = true;
+      setD(draft);
+      setRestored(true);
+    }, 0);
+    return () => window.clearTimeout(id);
+  }, [key, initial, itemId, visitItems]);
+
   useEffect(() => {
+    if (!touched.current) return;
     try {
-      localStorage.setItem(key, JSON.stringify(d));
+      // Back to the starting values: nothing to keep.
+      if (sameValues(d, initial)) localStorage.removeItem(key);
+      else localStorage.setItem(key, storedDraft(initial, d, Date.now()));
     } catch {
       // ignore
     }
-  }, [key, d]);
+  }, [key, d, initial]);
 
-  const set = <K extends keyof ItemDraft>(k: K, v: ItemDraft[K]) => setD((prev) => ({ ...prev, [k]: v }));
+  function discardDraft() {
+    touched.current = false;
+    try {
+      localStorage.removeItem(key);
+    } catch {
+      // ignore
+    }
+    setD(initial);
+    setRestored(false);
+  }
+
+  const edit = (next: (prev: ItemDraft) => ItemDraft) => {
+    touched.current = true;
+    setD(next);
+  };
+  const set = <K extends keyof ItemDraft>(k: K, v: ItemDraft[K]) => edit((prev) => ({ ...prev, [k]: v }));
   const selected = catalog.find((a) => a.id === d.serviceActionId) ?? null;
 
   function pickAction(id: string) {
     const a = catalog.find((x) => x.id === id) ?? null;
-    setD((prev) => {
+    edit((prev) => {
       const prevAction = catalog.find((x) => x.id === prev.serviceActionId);
-      const base = prev.performedAt || new Date().toISOString().slice(0, 10);
       return {
         ...prev,
         serviceActionId: id,
         name: !prev.name || prev.name === prevAction?.namePl ? a?.namePl ?? "" : prev.name,
         kind: a?.defaultKind ?? prev.kind,
-        nextDueDate: a?.seasonStart
-          ? nextSeasonStart(base, a.seasonStart)
-          : a?.intervalMonths
-            ? addMonths(base, a.intervalMonths)
-            : a
-              ? ""
-              : prev.nextDueDate,
+        nextDueDate: a ? (dueFrom(prev.performedAt || today, a) ?? "") : prev.nextDueDate,
         nextDueKm: a?.intervalKm && mileageInKm != null ? String(mileageInKm + a.intervalKm) : a ? "" : prev.nextDueKm,
       };
+    });
+  }
+
+  /** Another date: the next date follows it, unless it was set by hand. */
+  function pickPerformedAt(day: string) {
+    edit((prev) => {
+      const a = catalog.find((x) => x.id === prev.serviceActionId) ?? null;
+      return { ...prev, performedAt: day, nextDueDate: nextDueAfterDateChange(prev, day, a, today) };
     });
   }
 
@@ -164,14 +178,26 @@ export function ItemForm({
       form={formProps}
       className="space-y-6"
       onSubmit={() => {
+        // The draft stays until the save is known to have worked: a successful save leads away and
+        // the next visit to this form drops the draft; a failed one (or a dropped connection) keeps it.
+        if (!touched.current || sameValues(d, initial)) return;
         try {
-          localStorage.removeItem(key);
+          localStorage.setItem(key, storedDraft(initial, d, Date.now(), visitItems.map((i) => i.id)));
         } catch {
           // ignore
         }
       }}
     >
-      {restored && <Notice tone="info">{t("draftRestored")}</Notice>}
+      {restored && (
+        <Notice tone="info">
+          <span className="flex flex-wrap items-center justify-between gap-x-4">
+            <span>{t("draftRestored")}</span>
+            <button type="button" onClick={discardDraft} className="min-h-touch font-semibold underline underline-offset-4">
+              {t("discardDraft")}
+            </button>
+          </span>
+        </Notice>
+      )}
       {state.error && <Notice tone="danger">{state.error}</Notice>}
       <input type="hidden" name="visitId" value={visitId} />
       <input type="hidden" name="itemId" value={itemId ?? ""} />
@@ -243,12 +269,12 @@ export function ItemForm({
 
       <div className="grid grid-cols-2 gap-3">
         <Select id="performedBy" name="performedBy" label={t("performedBy")} value={d.performedBy} onChange={(e) => set("performedBy", e.target.value)}>
-          <option value="">{t("notPerformed")}</option>
+          <option value="">{backfill?.external ? t("performerExternal", { name: backfill.external }) : backfill ? t("performerUnknown") : t("notPerformed")}</option>
           {staff.map((s) => (
             <option key={s.id} value={s.id}>{`${s.firstName} ${s.lastName}`.trim()}</option>
           ))}
         </Select>
-        <Field id="performedAt" name="performedAt" type="date" label={t("performedAt")} value={d.performedAt} onChange={(e) => set("performedAt", e.target.value)} />
+        <Field id="performedAt" name="performedAt" type="date" label={t("performedAt")} value={d.performedAt} onChange={(e) => pickPerformedAt(e.target.value)} />
       </div>
 
       <div className={`rounded-card border p-4 ${selected?.requiresTorque && !d.torqueConfirmed ? "border-warning/70" : "border-line"}`}>

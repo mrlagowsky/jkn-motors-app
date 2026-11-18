@@ -57,6 +57,12 @@ export const ACTIVE_STATUSES: VisitStatus[] = [
 /** The customer-facing timeline in order (spec §8); quote_pending shows only on visits that had a quote. */
 export const TIMELINE: VisitStatus[] = ["checked_in", "diagnosing", "quote_pending", "in_progress", "quality_check", "ready", "delivered"];
 
+/** Hands on the car: R7 protection comes before any of these. */
+export const WORK_STATUSES: VisitStatus[] = ["diagnosing", "quote_pending", "in_progress", "waiting_parts", "quality_check"];
+
+/** Where a diagnosis leads; R3 asks for its video (or a written reason) first. */
+export const AFTER_DIAGNOSIS: VisitStatus[] = ["in_progress", "waiting_parts", "quote_pending"];
+
 export type TransitionFacts = {
   from: VisitStatus;
   to: VisitStatus;
@@ -65,7 +71,8 @@ export type TransitionFacts = {
   checkedIntake: string[];
   /** R1. */
   hasScopeApproval: boolean;
-  /** R3. */
+  /** R3: the car was in diagnosis — now, or before a stop in "Wstrzymane". */
+  diagnosed?: boolean;
   hasDiagnosisVideo: boolean;
   hasNoVideoReason: boolean;
   /** R2: items waiting for the customer's decision on an additional quote. */
@@ -74,22 +81,21 @@ export type TransitionFacts = {
   via?: "quote";
 };
 
-/** Returns the rule that blocks the transition, or null when it may happen. */
+/**
+ * Returns the rule that blocks the transition, or null when it may happen.
+ * R7 and R3 are judged from the facts, not from the status the car leaves,
+ * so a detour through "Wstrzymane" (on_hold) can't skip them.
+ */
 export function transitionBlocker(f: TransitionFacts): DomainErrorCode | null {
   if (!TRANSITIONS[f.from]?.includes(f.to)) return "transition_not_allowed";
   if (f.to === "cancelled") return null;
   if (f.to === "quote_pending" && f.via !== "quote") return "transition_not_allowed";
-  // R7: the car is protected (covers, steering-wheel film, gloves) before work starts.
-  if (f.from === "checked_in" && f.to !== "on_hold" && !f.requiredIntake.every((i) => f.checkedIntake.includes(i))) {
+  // R7: the car is protected (covers, steering-wheel film, gloves) before any work.
+  if (WORK_STATUSES.includes(f.to) && !f.requiredIntake.every((i) => f.checkedIntake.includes(i))) {
     return "rule_r7_protection";
   }
-  // R3: diagnosing closes with a video report or a written reason — also before the quote goes out.
-  if (
-    f.from === "diagnosing" &&
-    (f.to === "in_progress" || f.to === "waiting_parts" || f.to === "quote_pending") &&
-    !f.hasDiagnosisVideo &&
-    !f.hasNoVideoReason
-  ) {
+  // R3: a diagnosis closes with a video report or a written reason — also before the quote goes out.
+  if ((f.from === "diagnosing" || f.diagnosed) && AFTER_DIAGNOSIS.includes(f.to) && !f.hasDiagnosisVideo && !f.hasNoVideoReason) {
     return "rule_r3_diagnosis_video";
   }
   // R1: no repair work without the customer's approval of the scope.

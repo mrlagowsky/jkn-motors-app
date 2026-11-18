@@ -13,9 +13,10 @@ import { appointmentRequestIds, arrivalLabel, bookingConfig, customerAppointment
 import { now } from "@/server/clock";
 import { eventsForCustomer } from "@/server/events/service";
 import { openRemindersForVehicles } from "@/server/reminders/service";
-import { requestsOfCustomer } from "@/server/requests/service";
+import { canCustomerChangeDate, hasConfirmedDate, requestsOfCustomer } from "@/server/requests/service";
 import { customerGarage } from "@/server/visits/queries";
 import { cancelBookingAction, doneElsewhereAction, snoozeReminderAction } from "../engagement-actions";
+import { cancelDateAction } from "./actions";
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getTranslations("customer.appointments");
@@ -25,9 +26,10 @@ export async function generateMetadata(): Promise<Metadata> {
 const day = (d: string) => d.split("-").reverse().join(".");
 
 /**
- * Terminy (spec §8): confirmed visits ("Dodaj do kalendarza"), requests
- * waiting for a date, upcoming and overdue reminders of all cars or one car
- * with "Umów", "Przypomnij za miesiąc" and "To już zrobione", and events.
+ * Terminy (spec §8): confirmed visits ("Dodaj do kalendarza"; until the
+ * change deadline also "Zmień"/"Poproś o inny termin" and "Odwołaj"),
+ * requests waiting for a date, upcoming and overdue reminders of all cars or
+ * one car with "Umów", "Przypomnij za miesiąc" and "To już zrobione", and events.
  */
 export default async function AppointmentsPage({ searchParams }: PageProps<"/terminy">) {
   const actor = await requireCustomer();
@@ -35,6 +37,7 @@ export default async function AppointmentsPage({ searchParams }: PageProps<"/ter
   const only = typeof sp.auto === "string" ? sp.auto : null;
   const highlight = typeof sp.wizyta === "string" ? sp.wizyta : null;
   const justBooked = typeof sp.rezerwacja === "string" ? sp.rezerwacja : null;
+  const askedAgain = typeof sp.prosba === "string" ? sp.prosba : null;
   const t = await getTranslations("customer.appointments");
   const tc = await getTranslations("car");
   const te = await getTranslations("events");
@@ -55,9 +58,9 @@ export default async function AppointmentsPage({ searchParams }: PageProps<"/ter
     const c = cars.find((x) => x.id === id);
     return c ? c.nickname || `${c.make} ${c.model}` : "";
   };
-  // Dates confirmed on a request; those that took a bay are listed with the bookings.
+  // Dates confirmed on a request (not cancelled since); those that took a bay are listed with the bookings.
   const confirmed = requests
-    .filter((r) => r.type === "appointment" && r.appointmentAt && r.appointmentAt > now() && !withBooking.has(r.id))
+    .filter((r) => hasConfirmedDate(r) && r.appointmentAt! > now() && !withBooking.has(r.id))
     .sort((a, b) => a.appointmentAt!.getTime() - b.appointmentAt!.getTime());
   const waiting = requests.filter((r) => r.type === "appointment" && r.status !== "closed");
 
@@ -77,6 +80,7 @@ export default async function AppointmentsPage({ searchParams }: PageProps<"/ter
 
       <div className="space-y-6">
         {justBooked && bookings.some((b) => b.appointment.id === justBooked) && <Notice tone="success">{t("bookedNow")}</Notice>}
+        {askedAgain && waiting.some((r) => r.id === askedAgain) && <Notice tone="success">{t("newDateSent")}</Notice>}
         {(confirmed.length > 0 || shownBookings.length > 0) && (
           <section>
             <Eyebrow className="mb-3">{t("booked")}</Eyebrow>
@@ -104,13 +108,30 @@ export default async function AppointmentsPage({ searchParams }: PageProps<"/ter
                   )}
                 </Card>
               ))}
-              {confirmed.map((r) => (
-                <Card as="li" key={r.id} className={highlight === r.id ? "border-red/70" : ""}>
-                  <p className="display text-2xl">{formatDateTime(r.appointmentAt!)}</p>
-                  <p className="mt-1">{[carName(r.vehicleId), describeJob(r.payload.services ?? [], r.payload.what, (k) => ts(k))].filter(Boolean).join(" · ")}</p>
-                  <a href={`/terminy/ics/${r.id}`} className={`${buttonClass("secondary")} mt-3`}>{t("addToCalendar")}</a>
-                </Card>
-              ))}
+              {confirmed.map((r) => {
+                const canChange = canCustomerChangeDate(r, booking.changeUntilHours);
+                return (
+                  <Card as="li" key={r.id} className={highlight === r.id ? "border-red/70" : ""}>
+                    <p className="display text-2xl">{formatDateTime(r.appointmentAt!)}</p>
+                    <p className="mt-1">{[carName(r.vehicleId), describeJob(r.payload.services ?? [], r.payload.what, (k) => ts(k))].filter(Boolean).join(" · ")}</p>
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      <a href={`/terminy/ics/${r.id}`} className={buttonClass("secondary")}>{t("addToCalendar")}</a>
+                      {canChange && <Link href={`/terminy/inny-termin/${r.id}` as Route} className={buttonClass("secondary")}>{t("askNewDate")}</Link>}
+                      {canChange && (
+                        <ActionForm action={cancelDateAction} submitLabel={t("cancel")} variant="ghost" block={false} confirm={t("cancelConfirm")} className="contents">
+                          <input type="hidden" name="id" value={r.id} />
+                        </ActionForm>
+                      )}
+                    </div>
+                    {!canChange && (
+                      <p className="mt-3 text-[15px] text-muted">
+                        {t("tooLate")}{" "}
+                        <Link href={`/wiadomosci?auto=${r.vehicleId}` as Route} className="font-semibold text-ink underline underline-offset-4">{t("writeToUs")}</Link>
+                      </p>
+                    )}
+                  </Card>
+                );
+              })}
             </ul>
           </section>
         )}
@@ -122,7 +143,8 @@ export default async function AppointmentsPage({ searchParams }: PageProps<"/ter
               {waiting.map((r) => (
                 <li key={r.id} className="py-3">
                   <p className="font-semibold">{describeJob(r.payload.services ?? [], r.payload.what, (k) => ts(k))}</p>
-                  <p className="text-[15px] text-muted">{carName(r.vehicleId)} · {t("waitingHint")}</p>
+                  {/* Asked to move a confirmed date: that date is released. */}
+                  <p className="text-[15px] text-muted">{carName(r.vehicleId)} · {r.appointmentAt ? t("waitingNewDateHint") : t("waitingHint")}</p>
                 </li>
               ))}
             </ul>

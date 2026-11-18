@@ -1,8 +1,9 @@
 import { and, asc, eq, ne, sql, type SQL } from "drizzle-orm";
 import { recordAudit } from "../audit/log";
-import { assertAdmin, auditContext, type Actor } from "../authz/actor";
+import { assertAdmin, assertRecentMfa, auditContext, type Actor } from "../authz/actor";
 import { db } from "../db/client";
 import { customerProfiles, users } from "../db/schema";
+import { getSettings } from "../settings/service";
 
 /**
  * Klienci (spec §9 admin tools): customer list with filters — VIP, no
@@ -13,8 +14,7 @@ export type CustomerListFilter = { q?: string | null; vip?: boolean; noConsent?:
 const latest = (type: string) =>
   sql<boolean>`coalesce((select c.granted from consents c where c.user_id = ${users.id} and c.type = ${type} order by c.at desc, c.created_at desc limit 1), false)`;
 
-export async function listCustomers(actor: Actor, f: CustomerListFilter, limit = 200) {
-  assertAdmin(actor);
+function listWhere(f: CustomerListFilter) {
   const conds: SQL[] = [eq(users.role, "customer"), ne(users.status, "deactivated")];
   if (f.vip) conds.push(eq(customerProfiles.vip, true));
   if (f.notActivated) conds.push(ne(customerProfiles.inviteStatus, "activated"));
@@ -23,6 +23,22 @@ export async function listCustomers(actor: Actor, f: CustomerListFilter, limit =
     const q = `%${f.q.trim().replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
     conds.push(sql`(jkn_fold(${users.firstName} || ' ' || ${users.lastName}) like jkn_fold(${q}) or coalesce(${users.phone}, '') like ${q.replace(/\s/g, "")} or coalesce(${users.email}, '') ilike ${q})`);
   }
+  return and(...conds);
+}
+
+/** How many customers match (the list itself is paged). */
+export async function countCustomers(actor: Actor, f: CustomerListFilter) {
+  assertAdmin(actor);
+  const [{ n }] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(users)
+    .innerJoin(customerProfiles, eq(customerProfiles.userId, users.id))
+    .where(listWhere(f));
+  return n;
+}
+
+export async function listCustomers(actor: Actor, f: CustomerListFilter, limit = 200, offset = 0) {
+  assertAdmin(actor);
   return db
     .select({
       id: users.id,
@@ -43,13 +59,18 @@ export async function listCustomers(actor: Actor, f: CustomerListFilter, limit =
     })
     .from(users)
     .innerJoin(customerProfiles, eq(customerProfiles.userId, users.id))
-    .where(and(...conds))
-    .orderBy(asc(users.lastName), asc(users.firstName))
-    .limit(limit);
+    .where(listWhere(f))
+    .orderBy(asc(users.lastName), asc(users.firstName), asc(users.id))
+    .limit(limit)
+    .offset(offset);
 }
 
 /** CSV of the filtered list (UTF-8 BOM, ";"); the export is audited. */
 export async function customersCsv(actor: Actor, f: CustomerListFilter) {
+  assertAdmin(actor);
+  // A bulk copy of personal data: 2FA again, here as well as in the route.
+  const { stepUpMinutes } = await getSettings("auth");
+  assertRecentMfa(actor, stepUpMinutes);
   const rows = await listCustomers(actor, f, 10_000);
   const cell = (v: unknown) => {
     let s = v == null ? "" : v instanceof Date ? v.toISOString() : String(v);

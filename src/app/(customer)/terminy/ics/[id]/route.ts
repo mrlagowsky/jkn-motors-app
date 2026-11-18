@@ -38,7 +38,8 @@ async function findDate(id: string, customerId: string) {
     .leftJoin(vehicles, eq(vehicles.id, customerRequests.vehicleId))
     .where(and(eq(customerRequests.id, id), eq(customerRequests.customerId, customerId), eq(customerRequests.type, "appointment")))
     .limit(1);
-  if (!row?.request.appointmentAt) return null;
+  // A date called off (or given up for another) is no longer in the calendar.
+  if (!row?.request.appointmentAt || row.request.status !== "closed" || row.request.outcome !== "booked") return null;
   const t = await getTranslations({ locale: "pl", namespace: "bookingServices" });
   return { start: row.request.appointmentAt, end: null, vehicle: row.vehicle, what: describeJob(row.request.payload.services ?? [], row.request.payload.what, (k) => t(k)) || null };
 }

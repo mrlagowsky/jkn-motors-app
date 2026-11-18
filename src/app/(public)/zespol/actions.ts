@@ -11,6 +11,7 @@ import {
 } from "@/server/auth/staff-flows";
 import {
   clearFlowCookie,
+  clearSessionCookie,
   dynamicRoute,
   getRequestMeta,
   MFA_COOKIE,
@@ -81,7 +82,12 @@ export async function acceptInviteAction(_prev: FormState, form: FormData): Prom
 export async function stepUpAction(_prev: FormState, form: FormData): Promise<FormState> {
   const actor = await requireStaff();
   const t = await getTranslations("auth.stepUp");
-  const ok = await staffStepUp(actor.sessionId, actor.user.id, str(form, "code"), await getRequestMeta());
-  if (!ok) return { ok: false, error: t("invalid") };
+  const result = await staffStepUp(actor.sessionId, actor.user.id, str(form, "code"), await getRequestMeta());
+  if (result === "locked") {
+    // The session is revoked on the server; drop the cookie too.
+    await clearSessionCookie();
+    return { ok: false, error: t("locked") };
+  }
+  if (result !== true) return { ok: false, error: t("invalid") };
   redirect(safeNext(str(form, "next"), "/szukaj"));
 }

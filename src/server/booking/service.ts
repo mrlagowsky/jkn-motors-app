@@ -209,6 +209,28 @@ async function pickBay(
 /** One booking at a time, so two customers can't take the last bay together. */
 const lockBooking = (tx: Tx) => tx.execute(sql`select pg_advisory_xact_lock(hashtext('jkn:booking'))`);
 
+/**
+ * One car, one booking for the same days: a second one (a double tap, two
+ * devices, staff and the customer at once) would hold two bays and send two
+ * sets of messages. The existing booking is the one to move. Under lockBooking.
+ */
+async function assertCarNotBooked(tx: Tx, vehicleId: string, slots: HalfDay[], excludeId?: string) {
+  const [other] = await tx
+    .select({ id: appointments.id })
+    .from(appointments)
+    .where(
+      and(
+        eq(appointments.vehicleId, vehicleId),
+        eq(appointments.status, "scheduled"),
+        lte(appointments.day, slots[slots.length - 1].day),
+        gte(appointments.endDay, slots[0].day),
+        excludeId ? ne(appointments.id, excludeId) : undefined,
+      ),
+    )
+    .limit(1);
+  if (other) throw new DomainError("validation", { issues: [{ field: "day", code: "already_booked" }], appointmentId: other.id });
+}
+
 export type BookingInput = {
   vehicleId: string;
   /** BOOKING_SERVICES keys, one or more. */
@@ -257,6 +279,7 @@ export async function bookAppointment(actor: Actor, input: BookingInput) {
     // A customer books only their own cars; anyone else's is "not found".
     if (!vehicle || vehicle.status === "archived" || (!staff && vehicle.currentOwnerId !== actor.user.id)) throw new DomainError("not_found");
     const slots = span({ day: arrival.day, part }, halfDays, c.days);
+    await assertCarNotBooked(tx, vehicle.id, slots);
     const bayId = await pickBay(tx, { staff, choice: input.bay, type: need.type, slots });
 
     const reminderIds: string[] = [];
@@ -426,6 +449,7 @@ export async function rescheduleAppointment(actor: Actor, id: string, input: { a
     await lockBooking(tx);
     const need = await needOf(tx, c, a);
     const slots = span({ day: arrival.day, part }, need.halfDays, c.days);
+    await assertCarNotBooked(tx, a.vehicleId, slots, a.id);
     const bayId = await pickBay(tx, { staff, choice: input.bay, type: need.type, slots, excludeId: a.id });
     const last = slots[slots.length - 1];
     const [row] = await tx
@@ -510,6 +534,45 @@ export async function markNoShow(actor: Actor, id: string) {
     await cancelAppointmentReminders(tx, a.customerId, appointmentPath(a));
     await recordAudit(tx, auditContext(actor), { entity: "appointment", entityId: a.id, action: "no_show", before: { status: a.status }, after: { status: "no_show" } });
   });
+}
+
+/**
+ * Anonymisation (RODO, spec §14), inside its transaction: the customer's own
+ * words leave every booking, and bookings still ahead are cancelled — their
+ * bays free up and the reminders they covered open again. The queued
+ * messages are cancelled by the caller with the rest of the customer's.
+ */
+export async function releaseCustomerAppointments(tx: Tx, customerId: string) {
+  const ahead = await tx
+    .select()
+    .from(appointments)
+    .where(and(eq(appointments.customerId, customerId), eq(appointments.status, "scheduled")))
+    .for("update");
+  await tx.update(appointments).set({ what: "", note: null, cancelReason: null }).where(eq(appointments.customerId, customerId));
+  for (const a of ahead) {
+    await tx.update(appointments).set({ status: "cancelled", cancelledAt: now(), cancelReason: "anonymised" }).where(eq(appointments.id, a.id));
+    await releaseLinked(tx, a);
+  }
+  return ahead.length;
+}
+
+/**
+ * A car moved to another customer, inside that transaction: the previous
+ * owner's bookings for it still ahead are cancelled, with their day-before
+ * messages, and free their bays.
+ */
+export async function cancelVehicleBookings(tx: Tx, vehicleId: string, customerId: string, reason: string) {
+  const ahead = await tx
+    .select()
+    .from(appointments)
+    .where(and(eq(appointments.vehicleId, vehicleId), eq(appointments.customerId, customerId), eq(appointments.status, "scheduled")))
+    .for("update");
+  for (const a of ahead) {
+    await tx.update(appointments).set({ status: "cancelled", cancelledAt: now(), cancelReason: reason }).where(eq(appointments.id, a.id));
+    await releaseLinked(tx, a);
+    await cancelAppointmentReminders(tx, a.customerId, appointmentPath(a));
+  }
+  return ahead.length;
 }
 
 /** Check-in from a booking ("Przyjmij auto" in the Terminarz). Called inside checkIn's transaction. */

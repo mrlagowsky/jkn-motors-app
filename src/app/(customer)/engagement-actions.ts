@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { auditContext } from "@/server/authz/actor";
 import { dynamicRoute, requireCustomer } from "@/server/auth/next";
+import { limitCustomerAction } from "@/server/auth/rate-limit";
 import { bookAppointment, cancelAppointment, rescheduleAppointment } from "@/server/booking/service";
 import { recordConsents } from "@/server/consents/service";
 import { db } from "@/server/db/client";
@@ -31,16 +32,18 @@ export async function bookAction(_prev: FormState, form: FormData): Promise<Form
   const actor = await requireCustomer();
   try {
     const slots = [0, 1, 2].map((i) => ({ date: str(form, `slot${i}`), time: str(form, `time${i}`) || null }));
-    await createAppointmentRequest(actor, {
-      vehicleId: str(form, "vehicleId"),
-      services: all(form, "services"),
-      what: str(form, "what"),
-      reminderId: str(form, "reminderId") || null,
-      recommendationId: str(form, "recommendationId") || null,
-      campaignId: str(form, "campaignId") || null,
-      slots: slots.filter((s) => s.date),
-      note: str(form, "note") || null,
-    });
+    await limitCustomerAction(actor, "request", () =>
+      createAppointmentRequest(actor, {
+        vehicleId: str(form, "vehicleId"),
+        services: all(form, "services"),
+        what: str(form, "what"),
+        reminderId: str(form, "reminderId") || null,
+        recommendationId: str(form, "recommendationId") || null,
+        campaignId: str(form, "campaignId") || null,
+        slots: slots.filter((s) => s.date),
+        note: str(form, "note") || null,
+      }),
+    );
   } catch (err) {
     return formError(err);
   }
@@ -52,15 +55,17 @@ export async function bookOnlineAction(_prev: FormState, form: FormData): Promis
   const actor = await requireCustomer();
   let id: string;
   try {
-    const row = await bookAppointment(actor, {
-      vehicleId: str(form, "vehicleId"),
-      services: all(form, "services"),
-      what: str(form, "what"),
-      note: str(form, "note") || null,
-      arrival: arrivalOf(form),
-      reminderId: str(form, "reminderId") || null,
-      recommendationId: str(form, "recommendationId") || null,
-    });
+    const row = await limitCustomerAction(actor, "booking", () =>
+      bookAppointment(actor, {
+        vehicleId: str(form, "vehicleId"),
+        services: all(form, "services"),
+        what: str(form, "what"),
+        note: str(form, "note") || null,
+        arrival: arrivalOf(form),
+        reminderId: str(form, "reminderId") || null,
+        recommendationId: str(form, "recommendationId") || null,
+      }),
+    );
     id = row.id;
   } catch (err) {
     return formError(err);
@@ -72,7 +77,7 @@ export async function rescheduleOnlineAction(_prev: FormState, form: FormData): 
   const actor = await requireCustomer();
   const id = str(form, "id");
   try {
-    await rescheduleAppointment(actor, id, { arrival: arrivalOf(form) });
+    await limitCustomerAction(actor, "reschedule", () => rescheduleAppointment(actor, id, { arrival: arrivalOf(form) }));
   } catch (err) {
     return formError(err);
   }
@@ -106,7 +111,7 @@ export async function snoozeReminderAction(_prev: FormState, form: FormData): Pr
 export async function doneElsewhereAction(_prev: FormState, form: FormData): Promise<FormState> {
   const actor = await requireCustomer();
   try {
-    await reportDoneElsewhere(actor, str(form, "reminderId"), str(form, "note") || null);
+    await limitCustomerAction(actor, "request", () => reportDoneElsewhere(actor, str(form, "reminderId"), str(form, "note") || null));
     revalidatePath("/terminy");
     const t = await getTranslations("customer.appointments");
     return { ok: true, message: t("doneReported") };
@@ -119,7 +124,9 @@ export async function doneElsewhereAction(_prev: FormState, form: FormData): Pro
 export async function askAction(_prev: FormState, form: FormData): Promise<FormState> {
   const actor = await requireCustomer();
   try {
-    await askQuestion(actor, { question: str(form, "question"), vehicleId: str(form, "vehicleId") || null });
+    await limitCustomerAction(actor, "question", () =>
+      askQuestion(actor, { question: str(form, "question"), vehicleId: str(form, "vehicleId") || null }),
+    );
     revalidatePath("/wiadomosci");
     const t = await getTranslations("customer.messages");
     return { ok: true, message: t("asked") };

@@ -2,13 +2,26 @@
  * Demo helper: the code a tester needs to sign in.
  *   npm run demo:code -- kuba@demo.jkn.test     staff: current 2FA (TOTP) code
  *   npm run demo:code -- 600000101              customer: latest sign-in code "sent" by the fake SMS/e-mail provider
- * Refuses in production unless DEMO_MODE=on (demo installations only).
+ * Refuses on a live installation (see liveInstall); demo installations set DEMO_MODE=on.
  */
 import { and, desc, eq, inArray, or } from "drizzle-orm";
 import { generate } from "otplib";
 import { decryptSecret } from "@/server/auth/crypto";
 import { closeDb, db } from "@/server/db/client";
 import { outboundMessages, users } from "@/server/db/schema";
+import { env, isLive } from "@/server/env";
+
+/**
+ * NODE_ENV=production without DEMO_MODE=on, or a public https address in
+ * case the server's .env lacks NODE_ENV: real customers' sign-in codes and
+ * staff 2FA codes must not be one command away there.
+ */
+function liveInstall() {
+  const e = env();
+  if (e.DEMO_MODE === "on") return false;
+  const url = new URL(e.APP_URL);
+  return isLive() || (url.protocol === "https:" && !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname));
+}
 
 function phoneOf(input: string) {
   const digits = input.replace(/\D/g, "");
@@ -18,7 +31,7 @@ function phoneOf(input: string) {
 }
 
 async function main() {
-  if (process.env.NODE_ENV === "production" && process.env.DEMO_MODE !== "on") throw new Error("demo:code is for demo installations only");
+  if (liveInstall()) throw new Error("demo:code is for demo installations only (DEMO_MODE=on)");
   const arg = process.argv[2]?.trim().toLowerCase();
   if (!arg) throw new Error("Usage: npm run demo:code -- <staff e-mail | customer e-mail or phone>");
   const phone = phoneOf(arg);

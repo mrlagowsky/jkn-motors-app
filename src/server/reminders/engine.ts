@@ -17,11 +17,13 @@ import {
   users,
   vehicles,
 } from "../db/schema";
+import { channelLive } from "../messaging/channels";
 import { queueMessage } from "../messaging/outbound";
 import { channelAllowed, type Channel } from "../notify/prefs";
 import { createShortLink } from "../notify/short-links";
 import type { Settings } from "../settings/registry";
 import { getSettings } from "../settings/service";
+import { releaseStaleBookings } from "./lifecycle";
 
 /**
  * Reminder engine (spec §5): projects mileage, moves reminders between
@@ -29,7 +31,8 @@ import { getSettings } from "../settings/service";
  * (T−7), overdue (T+14) — once per reminder and step. One message per car
  * bundles everything due within 30 days; one reminder message per customer
  * per 7 days; quiet hours; service_reminders consent; VIPs go to the call
- * list first. Every decision is logged in reminder_notifications.
+ * list first. Every decision is logged in reminder_notifications, per cycle:
+ * a new due date (a renewed inspection) starts its notices afresh.
  */
 
 export const OPEN_STATES = ["upcoming", "due_soon", "due", "overdue"] as const;
@@ -73,12 +76,16 @@ export function projectionFrom(readings: { valueKm: number; readAt: Date }[], to
   return { kmPerDay, measured, latestKm: latest.valueKm, latestDay: warsawDay(latest.readAt) };
 }
 
+/** Further ahead than this the mileage says nothing (a car that barely moves): the date alone counts. */
+export const MAX_PROJECTION_DAYS = 3650;
+
 /** The day the car is projected to reach `km`, or null when it can't be projected. */
 export function projectDay(km: number | null, p: Projection): string | null {
   if (km == null || p.latestKm == null || p.latestDay == null) return null;
   if (p.latestKm >= km) return p.latestDay;
-  if (p.kmPerDay <= 0) return null;
-  return addDaysToDay(p.latestDay, Math.ceil((km - p.latestKm) / p.kmPerDay));
+  if (!(p.kmPerDay > 0)) return null;
+  const days = Math.ceil((km - p.latestKm) / p.kmPerDay);
+  return Number.isFinite(days) && days <= MAX_PROJECTION_DAYS ? addDaysToDay(p.latestDay, days) : null;
 }
 
 export type Timeline = { due: string; projected: string | null; byMileage: boolean; first: string; second: string; overdue: string };
@@ -113,9 +120,10 @@ export function stepFor(t: Timeline, today: string): Step | null {
 
 // ---------------------------------------------------------------- engine
 
-export type RunStats = { vehicles: number; sent: number; skipped: number; callList: number; deferred: number; states: number };
+/** `errors`: cars the daily run could not process (logged, the run goes on); `released`: stale bookings opened again. */
+export type RunStats = { vehicles: number; sent: number; skipped: number; callList: number; deferred: number; states: number; errors: number; released: number };
 
-const emptyStats = (): RunStats => ({ vehicles: 0, sent: 0, skipped: 0, callList: 0, deferred: 0, states: 0 });
+const emptyStats = (): RunStats => ({ vehicles: 0, sent: 0, skipped: 0, callList: 0, deferred: 0, states: 0, errors: 0, released: 0 });
 
 async function lastReminderMessageAt(tx: Tx, customerId: string): Promise<Date | null> {
   const [row] = await tx
@@ -155,12 +163,17 @@ export async function runRemindersForVehicle(vehicleId: string): Promise<RunStat
       .where(and(eq(reminders.vehicleId, vehicleId), inArray(reminders.state, [...OPEN_STATES])));
     if (rows.length === 0) return;
 
-    const notes = await tx.select().from(reminderNotifications).where(inArray(reminderNotifications.reminderId, rows.map((r) => r.reminder.id)));
+    // Only the current cycle's decisions count: a new due date starts the notices afresh.
+    const cycleOf = new Map(rows.map((r) => [r.reminder.id, r.reminder.cycle]));
+    const notes = (await tx.select().from(reminderNotifications).where(inArray(reminderNotifications.reminderId, [...cycleOf.keys()]))).filter(
+      (n) => n.cycle === cycleOf.get(n.reminderId),
+    );
     const noted = (id: string, step: string) => notes.find((n) => n.reminderId === id && n.step === step);
     const record = async (reminderId: string, step: Step | "vip_call", decision: "sent" | "skipped" | "call_list", extra: Partial<typeof reminderNotifications.$inferInsert> = {}) => {
+      const cycle = cycleOf.get(reminderId) ?? 1;
       // The VIP wait counts working days from this time: the app clock, not the database's.
-      await tx.insert(reminderNotifications).values({ reminderId, step, decision, createdAt: at, ...extra }).onConflictDoNothing();
-      notes.push({ reminderId, step, decision, createdAt: at } as (typeof notes)[number]);
+      await tx.insert(reminderNotifications).values({ reminderId, cycle, step, decision, createdAt: at, ...extra }).onConflictDoNothing();
+      notes.push({ reminderId, cycle, step, decision, createdAt: at } as (typeof notes)[number]);
       if (decision === "skipped") stats.skipped++;
       if (decision === "call_list") stats.callList++;
     };
@@ -182,6 +195,8 @@ export async function runRemindersForVehicle(vehicleId: string): Promise<RunStat
           serviceActionId: action.id,
           title: r.title,
           dueDate: nextSeasonStart(today, action.seasonStart),
+          // Work done from now on covers it (src/server/reminders/lifecycle.ts): the app clock, not the database's.
+          createdAt: at,
         });
         stats.states++;
         continue;
@@ -249,7 +264,12 @@ export async function runRemindersForVehicle(vehicleId: string): Promise<RunStat
     if (sendable.length === 0) return;
 
     const [{ n: subs }] = await tx.select({ n: count() }).from(pushSubscriptions).where(eq(pushSubscriptions.userId, owner.user.id));
-    const reachable: Record<Channel, boolean> = { sms: !!owner.user.phone, email: !!owner.user.email, push: subs > 0 };
+    // A channel without a real provider on a live install reaches nobody: with none left, the customer is on the call list.
+    const reachable: Record<Channel, boolean> = {
+      sms: !!owner.user.phone && channelLive("sms"),
+      email: !!owner.user.email && channelLive("email"),
+      push: subs > 0 && channelLive("push"),
+    };
     const allowed = (c: Channel) => reachable[c] && channelAllowed(owner.profile.notificationPrefs, "reminders", c);
 
     // One message per step for this car; everything else falling due within the bundle window rides along with the first notice.
@@ -306,14 +326,18 @@ export async function runRemindersForVehicle(vehicleId: string): Promise<RunStat
         przebieg: primary.r.dueKm != null ? primary.r.dueKm.toLocaleString("pl-PL") : "",
       };
       const ids: string[] = [];
-      for (const [i, channel] of channels.entries()) {
+      for (const channel of channels) {
         const to = channel === "sms" ? owner.user.phone! : channel === "email" ? owner.user.email! : "push";
-        ids.push(
-          await queueMessage(
-            { userId: owner.user.id, channel, to, templateKey: key, vars: { ...vars, link: channel === "push" ? "" : link }, inInbox: i === 0, sendAfter, url: path },
-            tx,
-          ),
+        // null: the admin switched this template off (Szablony); the first message that does go out is the inbox copy.
+        const id = await queueMessage(
+          { userId: owner.user.id, channel, to, templateKey: key, vars: { ...vars, link: channel === "push" ? "" : link }, inInbox: ids.length === 0, sendAfter, url: path },
+          tx,
         );
+        if (id) ids.push(id);
+      }
+      if (ids.length === 0) {
+        for (const d of items) await record(d.r.id, step, "skipped", { reason: "template_off" });
+        continue;
       }
       for (const d of items) {
         await record(d.r.id, step, "sent", {
@@ -329,23 +353,39 @@ export async function runRemindersForVehicle(vehicleId: string): Promise<RunStat
   return stats;
 }
 
-/** The daily run (spec §5: 08:00 Europe/Warsaw) over every car with an open reminder. */
+const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+/**
+ * The daily run (spec §5: 08:00 Europe/Warsaw) over every car with an open
+ * reminder. One car that fails is logged and counted; the others still get
+ * their reminders (and the jobs after this one still run).
+ */
 export async function runDailyReminders(): Promise<RunStats> {
   const [run] = await db.insert(jobRuns).values({ name: "reminders.daily", startedAt: now() }).returning();
   const total = emptyStats();
+  const failures: string[] = [];
   try {
+    // Bookings the car never came for open again first, so this run picks them up.
+    total.released = (await releaseStaleBookings(now())).length;
     const cars = await db
       .selectDistinct({ id: reminders.vehicleId })
       .from(reminders)
       .innerJoin(vehicles, eq(vehicles.id, reminders.vehicleId))
       .where(and(inArray(reminders.state, [...OPEN_STATES]), eq(vehicles.status, "active")));
     for (const c of cars) {
-      const r = await runRemindersForVehicle(c.id);
-      for (const k of Object.keys(total) as (keyof RunStats)[]) total[k] += r[k];
+      try {
+        const r = await runRemindersForVehicle(c.id);
+        for (const k of Object.keys(total) as (keyof RunStats)[]) total[k] += r[k];
+      } catch (err) {
+        total.errors++;
+        failures.push(`${c.id}: ${errorText(err)}`);
+        console.error(`[reminders.daily] car ${c.id} failed:`, err);
+      }
     }
-    await db.update(jobRuns).set({ finishedAt: now(), stats: total }).where(eq(jobRuns.id, run.id));
+    const error = failures.length ? `${failures.length} car(s) failed — ${failures.slice(0, 5).join("; ")}`.slice(0, 2000) : null;
+    await db.update(jobRuns).set({ finishedAt: now(), stats: total, error }).where(eq(jobRuns.id, run.id));
   } catch (err) {
-    await db.update(jobRuns).set({ finishedAt: now(), error: err instanceof Error ? err.message : String(err) }).where(eq(jobRuns.id, run.id));
+    await db.update(jobRuns).set({ finishedAt: now(), stats: total, error: errorText(err) }).where(eq(jobRuns.id, run.id));
     throw err;
   }
   return total;

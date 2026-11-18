@@ -245,6 +245,37 @@ describe("online booking (phase 3, US-C03, US-S01; owner's changes 02.11.2026)",
     expect(list.find((p) => p.id === later.id)?.missed).toBe(false);
   });
 
+  it("one car, one booking for the same days: a second tap, a second device or staff at the same time is refused", async () => {
+    const { S, people } = await world();
+    const confirmations = async () =>
+      (await db.select().from(outboundMessages).where(and(eq(outboundMessages.userId, people[0].user.id), eq(outboundMessages.templateKey, "appointment_confirmed")))).length;
+    const first = await book(people[0], SERWIS, THU, "08:00");
+    const sent = await confirmations();
+    await expect(book(people[0], SERWIS, THU, "08:00")).rejects.toMatchObject({
+      code: "validation",
+      details: { issues: [{ field: "day", code: "already_booked" }], appointmentId: first.id },
+    });
+    await expect(book(people[0], ["ogledziny"], THU, "14:00")).rejects.toMatchObject({ details: { issues: [{ field: "day", code: "already_booked" }] } });
+    await expect(bookAppointment(S, { vehicleId: people[0].vehicle.id, services: SERWIS, what: "", arrival: { day: THU, time: "09:00" } })).rejects.toMatchObject({
+      details: { issues: [{ field: "day", code: "already_booked" }] },
+    });
+    expect(await db.select().from(appointments).where(eq(appointments.vehicleId, people[0].vehicle.id))).toHaveLength(1);
+    // No second confirmation either.
+    expect(sent).toBeGreaterThan(0);
+    expect(await confirmations()).toBe(sent);
+
+    // Another week is another booking; moving it onto the first one's days is refused.
+    const later = await book(people[0], SERWIS, "2027-02-11", "08:00");
+    await expect(rescheduleAppointment(people[0].C, later.id, { arrival: { day: THU, time: "13:00" } })).rejects.toMatchObject({
+      details: { issues: [{ field: "day", code: "already_booked" }] },
+    });
+    // Moving within its own days is fine.
+    expect(await rescheduleAppointment(people[0].C, later.id, { arrival: { day: "2027-02-11", time: "13:00" } })).toMatchObject({ part: "afternoon" });
+    // Once cancelled, that day is free for the car again.
+    await cancelAppointment(people[0].C, first.id);
+    expect(await book(people[0], SERWIS, THU, "08:00")).toMatchObject({ day: THU, status: "scheduled" });
+  });
+
   it("with booking on, a request confirmed by staff also takes a bay — the bodywork one for an accident repair", async () => {
     const { S, people } = await world();
     const req = await createAppointmentRequest(people[0].C, { vehicleId: people[0].vehicle.id, services: ["powypadkowa"], slots: [{ date: THU, time: null }] });

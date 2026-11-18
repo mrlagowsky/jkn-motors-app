@@ -6,8 +6,13 @@ import { cache } from "react";
 import type { Actor } from "../authz/actor";
 import { hasCapability, type Capability } from "../authz/capabilities";
 import { env } from "../env";
+import { clientIp } from "./client-ip";
 import type { RequestMeta } from "./customer-flows";
+import { PATH_HEADER } from "./proxy-rules";
+import { safeNext } from "./safe-next";
 import { SESSION_COOKIE, validateSessionToken, type ValidSession } from "./sessions";
+
+export { safeNext };
 
 /** Short-lived cookies for multi-step sign-in. */
 export const CHALLENGE_COOKIE = "jkn_challenge";
@@ -15,17 +20,18 @@ export const MFA_COOKIE = "jkn_mfa";
 /** Non-httpOnly flag read once by the client to play the sign-in curtain. */
 export const CURTAIN_COOKIE = "jkn_curtain";
 
+/**
+ * Cookies are Secure whenever the public address is https. Plain-http
+ * requests from other machines are redirected to that address first
+ * (src/proxy.ts), so the cookies always arrive over https or on localhost.
+ */
 function secure() {
   return env().APP_URL.startsWith("https://");
 }
 
 export async function getRequestMeta(): Promise<RequestMeta> {
   const h = await headers();
-  const forwarded = h.get("x-forwarded-for")?.split(",")[0]?.trim();
-  return {
-    ip: forwarded || h.get("x-real-ip") || null,
-    userAgent: h.get("user-agent"),
-  };
+  return { ip: clientIp(h), userAgent: h.get("user-agent")?.slice(0, 300) ?? null };
 }
 
 /** The current session, read once per request. */
@@ -46,17 +52,23 @@ export function homeFor(role: Actor["user"]["role"]) {
   return role === "customer" ? "/garaz" : "/szukaj";
 }
 
+/** Sign-in, then back to the page being opened (expired or revoked sessions too, not only a missing cookie). */
+async function toSignIn(page: "/logowanie" | "/zespol/logowanie"): Promise<never> {
+  const back = safeNext((await headers()).get(PATH_HEADER), "");
+  redirect(dynamicRoute(back && back !== "/" ? `${page}?next=${encodeURIComponent(back)}` : page));
+}
+
 /** Customer-only screens. Staff are sent to their own home; anonymous visitors to sign-in. */
 export async function requireCustomer(): Promise<Actor> {
   const actor = await getActor();
-  if (!actor) redirect("/logowanie");
+  if (!actor) return toSignIn("/logowanie");
   if (actor.user.role !== "customer") redirect(homeFor(actor.user.role));
   return actor;
 }
 
 export async function requireStaff(): Promise<Actor> {
   const actor = await getActor();
-  if (!actor) redirect("/zespol/logowanie");
+  if (!actor) return toSignIn("/zespol/logowanie");
   if (actor.user.role === "customer") redirect("/garaz");
   return actor;
 }
@@ -104,12 +116,6 @@ export async function readFlowCookie(name: typeof CHALLENGE_COOKIE | typeof MFA_
 
 export async function clearFlowCookie(name: typeof CHALLENGE_COOKIE | typeof MFA_COOKIE) {
   (await cookies()).delete(name);
-}
-
-/** Only allow same-site relative redirects after sign-in (no open redirects). */
-export function safeNext(next: string | null | undefined, fallback: string): Route {
-  if (!next || !next.startsWith("/") || next.startsWith("//") || next.includes("\\")) return fallback as Route;
-  return next as Route;
 }
 
 /** A path built at runtime (query strings, ids) for redirect(); typed routes can't see it. */

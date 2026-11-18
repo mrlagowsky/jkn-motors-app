@@ -1,13 +1,15 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, isNull } from "drizzle-orm";
 import { isBookingService, TIME_RE } from "@/lib/booking";
 import { addDaysToDay, warsawDay, warsawTime } from "@/lib/calendar";
+import { vehicleLabel } from "@/lib/vehicle";
 import { recordAudit } from "../audit/log";
 import { assertStaff, auditContext, type Actor } from "../authz/actor";
-import { sendAppointmentMessages } from "../booking/messages";
-import { appointmentFromRequest } from "../booking/service";
+import { appointmentVars, cancelAppointmentReminders, sendAppointmentMessages } from "../booking/messages";
+import { appointmentFromRequest, bookingConfig } from "../booking/service";
 import { now } from "../clock";
 import { db, type Tx } from "../db/client";
 import {
+  appointments,
   campaigns,
   contactLogs,
   customerRequests,
@@ -33,8 +35,34 @@ import { getSettings } from "../settings/service";
 const UUID = /^[0-9a-f-]{36}$/i;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
+type CustomerRequest = typeof customerRequests.$inferSelect;
+
 function assertCustomer(actor: Actor) {
   if (actor.user.role !== "customer") throw new DomainError("forbidden");
+}
+
+/** Where messages about a request's date point (a booking made from it keeps the same link). */
+const requestPath = (id: string) => `/terminy?wizyta=${id}`;
+
+/** A date staff confirmed on an appointment request (outcome "booked"; "cancelled" once called off). */
+export function hasConfirmedDate(r: Pick<CustomerRequest, "type" | "status" | "outcome" | "appointmentAt">) {
+  return r.type === "appointment" && r.status === "closed" && r.outcome === "booked" && !!r.appointmentAt;
+}
+
+/** Customers cancel or move a confirmed date up to `changeUntilHours` before it, as with bookings; later, they call. */
+export function canCustomerChangeDate(r: Pick<CustomerRequest, "type" | "status" | "outcome" | "appointmentAt">, changeUntilHours: number) {
+  return hasConfirmedDate(r) && r.appointmentAt!.getTime() - now().getTime() >= changeUntilHours * 3_600_000;
+}
+
+/** Up to 3 preferred days from today on, each with an hour or none; errors attach to the first day field of the form. */
+function validSlots(input: { date: string; time?: string | null }[], issues: FieldIssue[]): RequestSlot[] {
+  const today = warsawDay(now());
+  const slots: RequestSlot[] = input.filter((s) => s.date).map((s) => ({ date: s.date, time: s.time || null }));
+  if (slots.length === 0) issues.push({ field: "slot0", code: "slot_required" });
+  if (slots.length > 3 || slots.some((s) => !DATE.test(s.date) || s.date < today || (s.time != null && !TIME_RE.test(s.time)))) {
+    issues.push({ field: "slot0", code: "invalid_date" });
+  }
+  return slots;
 }
 
 async function ownVehicle(tx: Tx, customerId: string, vehicleId: string) {
@@ -88,17 +116,11 @@ export type AppointmentInput = {
 /** "Umów wizytę" (spec §8): car, what for, up to 3 preferred days with an hour or none, note. */
 export async function createAppointmentRequest(actor: Actor, input: AppointmentInput) {
   assertCustomer(actor);
-  const today = warsawDay(now());
   const issues: FieldIssue[] = [];
   const what = input.what?.trim() ?? "";
   const services = [...new Set((input.services ?? []).filter(isBookingService))];
   if (!what && services.length === 0) issues.push({ field: "services", code: "services_required" });
-  const slots: RequestSlot[] = input.slots.filter((s) => s.date).map((s) => ({ date: s.date, time: s.time || null }));
-  // Errors attach to the first day field of the form.
-  if (slots.length === 0) issues.push({ field: "slot0", code: "slot_required" });
-  if (slots.length > 3 || slots.some((s) => !DATE.test(s.date) || s.date < today || (s.time != null && !TIME_RE.test(s.time)))) {
-    issues.push({ field: "slot0", code: "invalid_date" });
-  }
+  const slots = validSlots(input.slots, issues);
   if (issues.length) throw validationError(issues);
   return db.transaction(async (tx) => {
     const vehicle = await ownVehicle(tx, actor.user.id, input.vehicleId);
@@ -233,6 +255,19 @@ export async function requestsOfCustomer(actor: Actor) {
   return db.select().from(customerRequests).where(eq(customerRequests.customerId, actor.user.id));
 }
 
+/** One of the customer's own requests ("Poproś o inny termin"); anyone else's is "not found". */
+export async function requestOfCustomer(actor: Actor, id: string) {
+  assertCustomer(actor);
+  if (!UUID.test(id)) throw new DomainError("not_found");
+  const [row] = await db
+    .select()
+    .from(customerRequests)
+    .where(and(eq(customerRequests.id, id), eq(customerRequests.customerId, actor.user.id)))
+    .limit(1);
+  if (!row) throw new DomainError("not_found");
+  return row;
+}
+
 // ------------------------------------------------------------------ staff
 
 async function lockRequest(tx: Tx, id: string) {
@@ -253,7 +288,14 @@ export async function getRequestForStaff(actor: Actor, id: string) {
     .limit(1);
   if (!row) throw new DomainError("not_found");
   const vehicle = row.request.vehicleId ? (await db.select().from(vehicles).where(eq(vehicles.id, row.request.vehicleId)).limit(1))[0] ?? null : null;
-  return { ...row, vehicle };
+  // With online booking on, a confirmed date also took a bay: the Terminarz shows it as a booking.
+  const [booking] = await db
+    .select({ id: appointments.id, status: appointments.status })
+    .from(appointments)
+    .where(eq(appointments.requestId, id))
+    .orderBy(desc(appointments.createdAt))
+    .limit(1);
+  return { ...row, vehicle, booking: booking ?? null };
 }
 
 export async function assignRequest(actor: Actor, id: string, employeeId: string | null) {
@@ -272,19 +314,81 @@ export async function assignRequest(actor: Actor, id: string, employeeId: string
   });
 }
 
+/** Bookings made from a request that still hold a bay, or whose car came in on them. */
+async function heldBookings(tx: Tx, requestId: string) {
+  return tx
+    .select()
+    .from(appointments)
+    .where(and(eq(appointments.requestId, requestId), inArray(appointments.status, ["scheduled", "checked_in"])))
+    .for("update");
+}
+
+/** Their bays free up; a car already in on one keeps its date. */
+async function cancelBookings(tx: Tx, actor: Actor, held: (typeof appointments.$inferSelect)[], reason: string | null) {
+  if (held.some((a) => a.status === "checked_in")) throw new DomainError("invalid_state");
+  for (const a of held) {
+    await tx
+      .update(appointments)
+      .set({ status: "cancelled", cancelledAt: now(), cancelledBy: actor.user.id, cancelReason: reason })
+      .where(eq(appointments.id, a.id));
+    await recordAudit(tx, auditContext(actor), { entity: "appointment", entityId: a.id, action: "cancel", before: { status: a.status }, after: { status: "cancelled" }, reason });
+  }
+}
+
+/**
+ * The confirmed date is off: a booking made from it frees its bay, the
+ * day-before SMS is withdrawn, and the reminders it booked and its
+ * recommendation open again (the engine recomputes them).
+ */
+async function releaseDate(tx: Tx, actor: Actor, r: CustomerRequest, reason: string | null) {
+  const held = await heldBookings(tx, r.id);
+  await cancelBookings(tx, actor, held, reason);
+  const holds = [`request:${r.id}`, ...held.map((a) => `appointment:${a.id}`)];
+  const reopened = await tx
+    .update(reminders)
+    .set({ state: "upcoming", closedReason: null })
+    .where(and(eq(reminders.state, "booked"), inArray(reminders.closedReason, holds)))
+    .returning({ vehicleId: reminders.vehicleId });
+  if (r.payload.recommendationId) {
+    // Not one an item on a visit has scheduled.
+    await tx
+      .update(recommendations)
+      .set({ status: "open" })
+      .where(and(eq(recommendations.id, r.payload.recommendationId), eq(recommendations.status, "scheduled"), isNull(recommendations.resolvedByItemId)));
+  }
+  for (const vehicleId of new Set(reopened.map((x) => x.vehicleId))) await scheduleReminderRun(tx, vehicleId);
+  await cancelAppointmentReminders(tx, r.customerId, requestPath(r.id));
+}
+
+export type ConfirmResult = "confirmed" | "moved" | "unchanged";
+
 /**
  * Confirm a date for an appointment request (spec §8): the customer gets the
  * date with an "Add to calendar" link, the reminders it covers are booked,
  * and a reminder goes out the day before at 10:00 (quiet hours apply).
+ * On a date already confirmed it moves it ("Przesuń termin"): its booking and
+ * day-before SMS are replaced; the same date again (a second click, a
+ * colleague at the same time) changes and sends nothing. A cancelled date can
+ * be confirmed anew; a request closed any other way stays closed.
  */
-export async function confirmAppointment(actor: Actor, id: string, input: { day: string; time: string }) {
+export async function confirmAppointment(actor: Actor, id: string, input: { day: string; time: string }): Promise<ConfirmResult> {
   assertStaff(actor);
   if (!DATE.test(input.day) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(input.time)) throw validationError([{ field: "appointmentAt", code: "invalid_date" }]);
   const at = warsawTime(input.day, input.time);
   if (at < now()) throw validationError([{ field: "appointmentAt", code: "invalid_date" }]);
-  await db.transaction(async (tx) => {
+  return db.transaction(async (tx): Promise<ConfirmResult> => {
     const before = await lockRequest(tx, id);
     if (before.type !== "appointment" || !before.vehicleId) throw new DomainError("invalid_state");
+    const moving = hasConfirmedDate(before);
+    if (before.status === "closed" && !moving && before.outcome !== "cancelled") throw new DomainError("invalid_state");
+    if (moving && before.appointmentAt!.getTime() === at.getTime()) return "unchanged";
+    if (moving) {
+      const held = await heldBookings(tx, id);
+      // Online booking switched off since the date took a bay: the booking can't be moved (nor in the Terminarz).
+      if (held.length && !(await bookingConfig(tx)).enabled) throw new DomainError("invalid_state");
+      // The new date takes a bay of its own.
+      await cancelBookings(tx, actor, held, null);
+    }
     const [vehicle] = await tx.select().from(vehicles).where(eq(vehicles.id, before.vehicleId)).limit(1);
     // With online booking on, the date also takes a bay in the Terminarz.
     await appointmentFromRequest(
@@ -308,21 +412,118 @@ export async function confirmAppointment(actor: Actor, id: string, input: { day:
       .where(eq(customerRequests.id, id));
     const reminderIds = before.payload.reminderIds ?? [];
     if (reminderIds.length) {
-      await tx.update(reminders).set({ state: "booked", closedReason: `request:${id}` }).where(inArray(reminders.id, reminderIds));
+      // Not those closed meanwhile (done, dismissed): a date doesn't bring them back.
+      await tx
+        .update(reminders)
+        .set({ state: "booked", closedReason: `request:${id}` })
+        .where(and(inArray(reminders.id, reminderIds), inArray(reminders.state, ["upcoming", "due_soon", "due", "overdue", "booked"])));
     }
     if (before.payload.recommendationId) {
-      await tx.update(recommendations).set({ status: "scheduled" }).where(eq(recommendations.id, before.payload.recommendationId));
+      await tx
+        .update(recommendations)
+        .set({ status: "scheduled" })
+        .where(and(eq(recommendations.id, before.payload.recommendationId), eq(recommendations.status, "open")));
     }
+    // A moved date replaces the earlier day-before SMS (same link).
     await sendAppointmentMessages(tx, {
       customerId: before.customerId,
       vehicleId: before.vehicleId,
       day: input.day,
       time: input.time,
-      path: `/terminy?wizyta=${id}`,
+      path: requestPath(id),
       senderId: actor.user.id,
     });
-    await recordAudit(tx, auditContext(actor), { entity: "request", entityId: id, action: "confirm", after: { appointmentAt: at.toISOString() } });
+    await recordAudit(tx, auditContext(actor), {
+      entity: "request",
+      entityId: id,
+      action: moving ? "reschedule" : "confirm",
+      before: before.appointmentAt ? { appointmentAt: before.appointmentAt.toISOString(), outcome: before.outcome } : undefined,
+      after: { appointmentAt: at.toISOString() },
+    });
     if (vehicle) await scheduleReminderRun(tx, vehicle.id);
+    return moving ? "moved" : "confirmed";
+  });
+}
+
+/**
+ * "Odwołaj termin" — by staff (the customer called, the workshop can't make
+ * it, the car never came) or by the customer in Terminy up to
+ * `changeUntilHours` before the date. The request stays closed as
+ * "cancelled" (staff can confirm a new date on it). Staff choose whether the
+ * customer is told; a date already past is never announced.
+ */
+export async function cancelConfirmedDate(actor: Actor, id: string, input: { reason?: string | null; notify?: boolean } = {}) {
+  const customer = actor.user.role === "customer";
+  if (!customer) assertStaff(actor);
+  const why = input.reason?.trim().slice(0, 500) || null;
+  await db.transaction(async (tx) => {
+    const before = await lockRequest(tx, id);
+    // Customers only ever see their own requests.
+    if (customer && before.customerId !== actor.user.id) throw new DomainError("not_found");
+    if (!hasConfirmedDate(before)) throw new DomainError("invalid_state");
+    if (customer && !canCustomerChangeDate(before, (await getSettings("booking", tx)).changeUntilHours)) throw new DomainError("too_late_to_change");
+    await releaseDate(tx, actor, before, why);
+    await tx.update(customerRequests).set({ outcome: "cancelled", closedAt: now(), closedBy: actor.user.id }).where(eq(customerRequests.id, id));
+    const notify = !customer && input.notify !== false && before.appointmentAt! > now();
+    if (notify) {
+      const [person] = await tx.select({ firstName: users.firstName }).from(users).where(eq(users.id, before.customerId)).limit(1);
+      const [vehicle] = before.vehicleId ? await tx.select().from(vehicles).where(eq(vehicles.id, before.vehicleId)).limit(1) : [];
+      await notifyCustomer(tx, {
+        customerId: before.customerId,
+        templateKey: "appointment_cancelled",
+        vars: { imię: person?.firstName ?? "", data: appointmentVars(before.appointmentAt!).data, pojazd: vehicle ? vehicleLabel(vehicle) : "", powód: why },
+        path: "/umow",
+        scope: { type: "garage" },
+        choice: "auto",
+        senderId: actor.user.id,
+      });
+    }
+    await recordAudit(tx, auditContext(actor), {
+      entity: "request",
+      entityId: id,
+      action: "cancel_date",
+      before: { appointmentAt: before.appointmentAt!.toISOString(), outcome: before.outcome },
+      after: { outcome: "cancelled", notified: notify },
+      reason: why,
+    });
+  });
+}
+
+/**
+ * "Poproś o inny termin" (Terminy, up to `changeUntilHours` before the date):
+ * the confirmed date is released and the request waits in "Do kontaktu"
+ * again with the new preferred days; the old date stays on it for staff. A
+ * date that took a bay is changed as a booking instead.
+ */
+export async function askForNewDate(actor: Actor, id: string, input: { slots: { date: string; time?: string | null }[]; note?: string | null }) {
+  assertCustomer(actor);
+  const issues: FieldIssue[] = [];
+  const slots = validSlots(input.slots, issues);
+  if (issues.length) throw validationError(issues);
+  const note = input.note?.trim().slice(0, 2000) || null;
+  await db.transaction(async (tx) => {
+    const before = await lockRequest(tx, id);
+    if (before.customerId !== actor.user.id) throw new DomainError("not_found");
+    if (!hasConfirmedDate(before) || (await heldBookings(tx, id)).length) throw new DomainError("invalid_state");
+    if (!canCustomerChangeDate(before, (await getSettings("booking", tx)).changeUntilHours)) throw new DomainError("too_late_to_change");
+    await releaseDate(tx, actor, before, null);
+    await tx
+      .update(customerRequests)
+      .set({
+        status: before.assignedTo ? "in_progress" : "new",
+        outcome: null,
+        closedAt: null,
+        closedBy: null,
+        payload: { ...before.payload, slots, note: note ?? before.payload.note ?? null },
+      })
+      .where(eq(customerRequests.id, id));
+    await recordAudit(tx, auditContext(actor), {
+      entity: "request",
+      entityId: id,
+      action: "ask_new_date",
+      before: { appointmentAt: before.appointmentAt!.toISOString(), slots: before.payload.slots ?? [], note: before.payload.note ?? null },
+      after: { slots, note },
+    });
   });
 }
 
@@ -364,7 +565,8 @@ export async function closeRequest(actor: Actor, id: string, outcome: string) {
       .set({ status: "closed", outcome: text, closedAt: now(), closedBy: actor.user.id })
       .where(eq(customerRequests.id, id));
     if (before.type === "done_elsewhere" && before.payload.reminderIds?.length) {
-      await tx.update(reminders).set({ state: "done", closedReason: `done_elsewhere:${id}` }).where(inArray(reminders.id, before.payload.reminderIds));
+      // Only while it still carries the customer's report: a due date renewed since (new inspection date) stays open.
+      await tx.update(reminders).set({ state: "done", closedReason: `done_elsewhere:${id}` }).where(and(inArray(reminders.id, before.payload.reminderIds), isNotNull(reminders.customerReportedDoneAt)));
     }
     await recordAudit(tx, auditContext(actor), { entity: "request", entityId: id, action: "close", after: { outcome: text } });
   });

@@ -1,7 +1,8 @@
 /**
  * Seed data (build spec §11).
- *   npm run db:seed              reference data: categories, catalogue, templates (idempotent, never overwrites admin edits)
- *   npm run db:seed:demo         + demo team and customers for local testing
+ *   npm run db:seed              reference data: categories, the catalogue (into an empty catalogue only)
+ *                                and templates (adds missing ones). Safe to re-run: never overwrites admin edits.
+ *   npm run db:seed:demo         + demo team and customers for local testing (refused on a live install)
  *   npm run db:demo:remove       remove all demo data in one command
  *
  * Demo accounts use the reserved .test domain and are marked by it. Their
@@ -16,9 +17,10 @@ import { hashPassword } from "@/server/auth/password";
 import { newTotpSecret } from "@/server/auth/totp";
 import { DEFAULT_EMPLOYEE_CAPABILITIES, CAPABILITIES, NO_COSTS_CAPABILITIES } from "@/server/authz/capabilities";
 import { closeDb, db } from "@/server/db/client";
-import { consents, customerProfiles, outboundMessages, serviceActions, serviceCategories, users, vehicles } from "@/server/db/schema";
-import { CATALOG_SEED } from "@/server/seed/catalog";
+import { consents, customerProfiles, outboundMessages, users, vehicles } from "@/server/db/schema";
+import { isLive } from "@/server/env";
 import { seedDemoWorkshop } from "@/server/seed/demo";
+import { seedCategories, seedServiceActions } from "@/server/seed/reference";
 import { seedTemplates } from "@/server/seed/templates";
 import { stopProducer } from "@/server/jobs/boss";
 
@@ -30,27 +32,14 @@ function readJson<T>(file: string): T {
 }
 
 async function seedReference() {
-  const services = readJson<{ categories: { id: string; name: string; items: { id: string; name: string; desc: string }[] }[] }>(
-    "services.json",
-  );
-  for (const [i, c] of services.categories.entries()) {
-    await db
-      .insert(serviceCategories)
-      .values({ id: c.id, name: c.name, sortOrder: i, items: c.items })
-      .onConflictDoUpdate({ target: serviceCategories.id, set: { name: c.name, sortOrder: i, items: c.items } });
-  }
-  console.log(`✓ ${services.categories.length} service categories`);
+  console.log(`✓ ${await seedCategories()} service categories`);
 
-  let added = 0;
-  for (const a of CATALOG_SEED) {
-    const res = await db
-      .insert(serviceActions)
-      .values({ ...a })
-      .onConflictDoNothing({ target: serviceActions.namePl })
-      .returning({ id: serviceActions.id });
-    added += res.length;
+  const actions = await seedServiceActions();
+  if (actions.added > 0) console.log(`✓ service actions: ${actions.added} added`);
+  else console.log("✓ service actions: catalogue already set up — left as it is (Administracja → Katalog)");
+  if (actions.notInCatalogue.length > 0) {
+    console.log(`  built-in actions not in the catalogue by name (renamed, archived under a new name, or new): ${actions.notInCatalogue.join("; ")}`);
   }
-  console.log(`✓ service actions: ${added} added, ${CATALOG_SEED.length - added} already present`);
 
   const t = await seedTemplates();
   console.log(`✓ message templates: ${t.added} added, ${t.upgraded} upgraded, ${t.present} already present`);
@@ -196,14 +185,16 @@ async function removeDemo() {
 
 async function main() {
   const args = process.argv.slice(2);
+  // Demo staff include an admin with a shared password: never on a live install
+  // (NODE_ENV=production in .env without DEMO_MODE=on). Checked before anything is written.
+  if (args.includes("--demo") && isLive()) {
+    throw new Error("Demo data is not allowed on a live install (NODE_ENV=production without DEMO_MODE=on). Nothing was changed.");
+  }
   if (args.includes("--remove-demo")) {
     await removeDemo();
   } else {
     await seedReference();
-    if (args.includes("--demo")) {
-      if (process.env.NODE_ENV === "production") throw new Error("Demo data is not allowed in production");
-      await seedDemo();
-    }
+    if (args.includes("--demo")) await seedDemo();
   }
   await stopProducer();
   await closeDb();

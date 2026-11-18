@@ -10,8 +10,9 @@ import { Tabs } from "@/components/ui/tabs";
 import { formatDate, formatDateTime, formatKm } from "@/lib/format";
 import { describeJob } from "@/lib/booking";
 import { formatPhone } from "@/lib/identity";
+import { vehicleLabel } from "@/lib/vehicle";
 import { requireStaff } from "@/server/auth/next";
-import { callList, openRequests, problems, type CallRow } from "@/server/requests/queries";
+import { callList, confirmedDates, openRequests, problems, type CallRow } from "@/server/requests/queries";
 import { staffDirectory } from "@/server/visits/queries";
 import { assignAction, dismissAction, handledAction, logContactAction, snoozeAction } from "./actions";
 
@@ -26,8 +27,9 @@ const day = (d: string) => d.split("-").reverse().join(".");
 
 /**
  * Do kontaktu (spec §5, §9): the call list (due and overdue reminders, VIP
- * calls first, urgent recommendations), customer requests, failed messages
- * and bounced invites. Rows can be assigned and closed with an outcome.
+ * calls first, urgent recommendations), customer requests (and the dates
+ * confirmed on them, to move or cancel), failed messages and bounced invites.
+ * Rows can be assigned and closed with an outcome.
  */
 export default async function ToContactPage({ searchParams }: PageProps<"/do-kontaktu">) {
   const actor = await requireStaff();
@@ -37,7 +39,13 @@ export default async function ToContactPage({ searchParams }: PageProps<"/do-kon
   const t = await getTranslations("staff.toContact");
   const tl = await getTranslations("labels");
   const ts = await getTranslations("bookingServices");
-  const [calls, requests, issues, staff] = await Promise.all([callList(actor, { mine }), openRequests(actor, { mine }), problems(actor), staffDirectory()]);
+  const [calls, requests, issues, staff, dates] = await Promise.all([
+    callList(actor, { mine }),
+    openRequests(actor, { mine }),
+    problems(actor),
+    staffDirectory(),
+    tab === "prosby" ? confirmedDates(actor, { mine }) : Promise.resolve([]),
+  ]);
   const nameOf = (id: string | null) => staff.find((s) => s.id === id)?.firstName ?? null;
   const tabQuery = tab !== "telefony" ? `tab=${tab}` : "";
   const mineToggle = `/do-kontaktu${mine ? (tabQuery ? `?${tabQuery}` : "") : `?${tabQuery ? `${tabQuery}&` : ""}moje=1`}`;
@@ -72,35 +80,67 @@ export default async function ToContactPage({ searchParams }: PageProps<"/do-kon
           </ul>
         ))}
 
-      {tab === "prosby" &&
-        (requests.length === 0 ? (
-          <EmptyState>{t("requestsEmpty")}</EmptyState>
-        ) : (
-          <ul className="divide-y divide-line border-y border-line">
-            {requests.map(({ request: r, customer, vehicle }) => (
-              <li key={r.id}>
-                <Link href={`/do-kontaktu/prosby/${r.id}` as Route} className="flex min-h-touch items-center justify-between gap-3 py-3 hover:text-red2">
-                  <span className="min-w-0">
-                    <span className="label block text-muted">
-                      {t(`types.${r.type}`)} · {formatDateTime(r.createdAt)}
-                      {r.assignedTo ? ` · ${nameOf(r.assignedTo)}` : ""}
+      {tab === "prosby" && (
+        <div className="space-y-8">
+          {requests.length === 0 ? (
+            <EmptyState>{t("requestsEmpty")}</EmptyState>
+          ) : (
+            <ul className="divide-y divide-line border-y border-line">
+              {requests.map(({ request: r, customer, vehicle }) => (
+                <li key={r.id}>
+                  <Link href={`/do-kontaktu/prosby/${r.id}` as Route} className="flex min-h-touch items-center justify-between gap-3 py-3 hover:text-red2">
+                    <span className="min-w-0">
+                      <span className="label block text-muted">
+                        {t(`types.${r.type}`)} · {formatDateTime(r.createdAt)}
+                        {r.assignedTo ? ` · ${nameOf(r.assignedTo)}` : ""}
+                      </span>
+                      <span className="block font-bold">{`${customer.firstName} ${customer.lastName}`.trim()}</span>
+                      {/* A confirmed date the customer asked to move. */}
+                      {r.type === "appointment" && r.appointmentAt && <span className="block text-[15px] font-semibold text-warning">{t("reopenedShort")}</span>}
+                      <span className="block truncate text-[15px] text-muted">
+                        {[
+                          vehicle?.make ? `${vehicle.make} ${vehicle.model}` : null,
+                          describeJob(r.payload.services ?? [], r.payload.what, (k) => ts(k)) || r.payload.question || (r.type === "quote" ? r.payload.note : null),
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </span>
                     </span>
-                    <span className="block font-bold">{`${customer.firstName} ${customer.lastName}`.trim()}</span>
-                    <span className="block truncate text-[15px] text-muted">
-                      {[
-                        vehicle?.make ? `${vehicle.make} ${vehicle.model}` : null,
-                        describeJob(r.payload.services ?? [], r.payload.what, (k) => ts(k)) || r.payload.question || (r.type === "quote" ? r.payload.note : null),
-                      ]
-                        .filter(Boolean)
-                        .join(" · ")}
-                    </span>
-                  </span>
-                  <ChevronRightIcon className="shrink-0 text-muted" />
-                </Link>
-              </li>
-            ))}
-          </ul>
-        ))}
+                    <ChevronRightIcon className="shrink-0 text-muted" />
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          {dates.length > 0 && (
+            <section>
+              <h2 className="label mb-1 text-muted">{t("datesTitle")}</h2>
+              <p className="mb-2 text-[15px] text-muted">{t("datesHint")}</p>
+              <ul className="divide-y divide-line border-y border-line">
+                {dates.map(({ request: r, customer, vehicle, at, missed }) => (
+                  <li key={r.id}>
+                    <Link href={`/do-kontaktu/prosby/${r.id}` as Route} className="flex min-h-touch items-center justify-between gap-3 py-3 hover:text-red2">
+                      <span className="min-w-0">
+                        <span className={`label block ${missed ? "text-danger" : "text-muted"}`}>
+                          {formatDateTime(at)}
+                          {missed ? ` · ${t("missedDate")}` : ""}
+                          {r.assignedTo ? ` · ${nameOf(r.assignedTo)}` : ""}
+                        </span>
+                        <span className="block font-bold">{`${customer.firstName} ${customer.lastName}`.trim()}</span>
+                        <span className="block truncate text-[15px] text-muted">
+                          {[vehicleLabel(vehicle), vehicle.plate, describeJob(r.payload.services ?? [], r.payload.what, (k) => ts(k))].filter(Boolean).join(" · ")}
+                        </span>
+                      </span>
+                      <ChevronRightIcon className="shrink-0 text-muted" />
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+        </div>
+      )}
 
       {tab === "problemy" && (
         <div className="space-y-6">

@@ -2,16 +2,17 @@
 
 import { getTranslations } from "next-intl/server";
 import { redirect } from "next/navigation";
+import { readConsentChoices } from "@/lib/consents";
 import { completeActivation, completeActivationSignedIn } from "@/server/auth/customer-flows";
 import { getRequestMeta, requireCustomer, setSessionCookie } from "@/server/auth/next";
-import { CUSTOMER_TOGGLES, type CustomerToggle } from "@/server/consents/service";
-import { bool, str, type FormState } from "@/server/actions";
+import { str, type FormState } from "@/server/actions";
 
 function readInput(form: FormData) {
   return {
     firstName: str(form, "firstName"),
     lastName: str(form, "lastName"),
-    consents: Object.fromEntries(CUSTOMER_TOGGLES.map((c) => [c, bool(form, c)])) as Record<CustomerToggle, boolean>,
+    // Only the toggles the form showed; anything else stays as it is.
+    consents: readConsentChoices(form),
   };
 }
 

@@ -5,6 +5,7 @@ import { Page, ScreenHeader } from "@/components/ui/layout";
 import { requireAdmin } from "@/server/auth/next";
 import { DEFAULT_EMPLOYEE_CAPABILITIES } from "@/server/authz/capabilities";
 import { addMinutes, now } from "@/server/clock";
+import { channelLive } from "@/server/messaging/channels";
 import { getSettings } from "@/server/settings/service";
 import { inviteEmployeeAction } from "../actions";
 import { EmployeeForm } from "../employee-form";
@@ -24,7 +25,11 @@ export default async function NewEmployeePage() {
   const t = await getTranslations("admin.team");
   return (
     <Page>
-      <ScreenHeader eyebrow={t("title")} title={t("addTitle")} lead={t("addLead")} />
+      <ScreenHeader
+        eyebrow={t("title")}
+        title={t("addTitle")}
+        lead={channelLive("email") ? `${t("addLead")} ${t("addLeadEmail")}` : t("addLead")}
+      />
       <EmployeeForm
         mode="invite"
         action={inviteEmployeeAction}

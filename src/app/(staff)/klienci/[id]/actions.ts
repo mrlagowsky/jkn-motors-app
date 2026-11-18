@@ -4,12 +4,13 @@ import { getTranslations } from "next-intl/server";
 import { redirect } from "next/navigation";
 import { formatPhone } from "@/lib/identity";
 import { dynamicRoute, requireAdmin, requireStaff } from "@/server/auth/next";
-import { isDomainError } from "@/server/errors";
+import { DomainError, isDomainError } from "@/server/errors";
 import { anonymiseCustomer } from "@/server/rodo/service";
 import { recordConsentsOnStaffDevice, resendInvite, setVip, updateCustomer } from "@/server/customers/service";
 import { readConsents, readCustomerInput, readVehicleInput } from "@/server/form-input";
 import { sendCustomSms } from "@/server/messaging/custom-sms";
 import { createVehicle } from "@/server/vehicles/service";
+import { transferVehicle } from "@/server/vehicles/transfer";
 import { bool, formError, str, type FormState } from "@/server/actions";
 
 export async function setVipAction(_prev: FormState, form: FormData): Promise<FormState> {
@@ -27,6 +28,7 @@ export async function resendInviteAction(_prev: FormState, form: FormData): Prom
   try {
     const r = await resendInvite(actor, str(form, "id"));
     const t = await getTranslations("customerCard");
+    if (!r.channel) return { ok: false, error: t("inviteNotSent") };
     return { ok: true, message: t("inviteResent", { to: r.channel === "sms" ? formatPhone(r.to) : r.to }) };
   } catch (err) {
     return formError(err);
@@ -85,6 +87,21 @@ export async function anonymiseAction(_prev: FormState, form: FormData): Promise
     return formError(err);
   }
   redirect(dynamicRoute(`/klienci/${id}?anonimizacja=1`));
+}
+
+/** "Przejmij auto po VIN" (admin, 2FA again, reason required): the car moves to this customer with its history. */
+export async function transferVehicleAction(_prev: FormState, form: FormData): Promise<FormState> {
+  const actor = await requireAdmin();
+  const id = str(form, "id");
+  let vehicleId: string;
+  try {
+    if (!/^[0-9a-f-]{36}$/i.test(id)) throw new DomainError("not_found");
+    ({ vehicleId } = await transferVehicle(actor, id, { vin: str(form, "vin"), reason: str(form, "reason") }));
+  } catch (err) {
+    if (isDomainError(err) && err.code === "step_up_required") redirect(`/zespol/potwierdz?next=${encodeURIComponent(`/klienci/${id}`)}`);
+    return formError(err);
+  }
+  redirect(dynamicRoute(`/pojazdy/${vehicleId}`));
 }
 
 export async function addVehicleAction(_prev: FormState, form: FormData): Promise<FormState> {

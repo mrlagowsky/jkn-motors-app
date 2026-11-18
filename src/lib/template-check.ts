@@ -1,6 +1,10 @@
 import { fillPlaceholders } from "./placeholders";
 
-/** Example values for template previews in admin (spec §9 "preview and placeholder checks"). */
+/**
+ * Example values for template previews in admin (spec §9 "preview and
+ * placeholder checks"), shaped like the real ones so the SMS part count is
+ * right. Every placeholder a built-in template uses has one (unit test).
+ */
 export const SAMPLE_VARS: Record<string, string> = {
   imię: "Anna",
   pojazd: "Porsche 911",
@@ -14,6 +18,17 @@ export const SAMPLE_VARS: Record<string, string> = {
   status: "Naprawa w toku",
   pozycje: "wymiana oleju",
   przebieg: "60 000",
+  /** Booking reminders (dayPhrase). */
+  dzień: "W poniedziałek 26.10",
+  /** Cancelled booking; extra work found during a repair. */
+  powód: "luz na wahaczu",
+  odpowiedź: "Tak, zrobimy to przy tej samej wizycie — wycenę dostaniesz w aplikacji.",
+  /** Quotes: formatMoney of the gross total, valid until. */
+  kwota: "1 234,56 zł",
+  termin: "31.10.2026",
+  /** Events: title and eventDateLabel. */
+  wydarzenie: "Dzień otwarty JKN Motors",
+  data_wydarzenia: "sobota, 14.11.2026, 10:00",
 };
 
 /**

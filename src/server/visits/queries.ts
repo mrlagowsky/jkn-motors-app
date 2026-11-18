@@ -211,7 +211,11 @@ export async function staffCounts(actor: Actor) {
       .select({ status: visits.status })
       .from(visits)
       .where(and(inArray(visits.status, ACTIVE_STATUSES), eq(visits.isBackfill, false))),
-    db.selectDistinct({ visitId: quotes.visitId }).from(quotes).where(eq(quotes.status, "sent")),
+    db
+      .selectDistinct({ visitId: quotes.visitId })
+      .from(quotes)
+      .innerJoin(visits, eq(visits.id, quotes.visitId))
+      .where(and(eq(quotes.status, "sent"), isNull(visits.lockedAt))),
   ]);
   return { inWorkshop: rows.length, ready: rows.filter((r) => r.status === "ready").length, awaitingDecision: open.length };
 }
@@ -341,8 +345,11 @@ export async function visitViewForCustomer(
   const team = await namesFor([...visit.assignedEmployeeIds, ...items.map((i) => i.performedBy)]);
   // Quotes are prices: read-only links only say one is waiting (to decide, sign in).
   const today = warsawDay(now());
+  // A cancelled or closed visit has nothing left to decide: a quote still marked waiting isn't offered.
+  const visitOpen = !visit.lockedAt && ACTIVE_STATUSES.includes(visit.status);
+  const shownQuotes = visitOpen ? quoteRows : quoteRows.filter((q) => q.status !== "sent");
   const customerQuotes = opts.withCosts
-    ? quoteRows.map((q) => ({
+    ? shownQuotes.map((q) => ({
         id: q.id,
         version: q.version,
         type: q.type,
@@ -370,7 +377,7 @@ export async function visitViewForCustomer(
         decidedAt: q.decidedAt,
       }))
     : [];
-  const quoteWaiting = quoteRows.some((q) => q.status === "sent" && q.validUntil >= today);
+  const quoteWaiting = shownQuotes.some((q) => q.status === "sent" && q.validUntil >= today);
   const qcBy = visit.qualityCheck?.checkedBy ? (await namesFor([visit.qualityCheck.checkedBy])).get(visit.qualityCheck.checkedBy) : null;
   const customerItems = items.map((i) => ({
     id: i.id,

@@ -5,6 +5,7 @@ import { sumTotals } from "@/lib/money";
 import { vehicleLabel } from "@/lib/vehicle";
 import { recordAudit } from "../audit/log";
 import { assertCapability, assertStaff, auditContext, type Actor } from "../authz/actor";
+import { hasCapability } from "../authz/capabilities";
 import { now } from "../clock";
 import { db, type Tx } from "../db/client";
 import {
@@ -20,11 +21,12 @@ import {
 } from "../db/schema";
 import { DomainError, validationError } from "../errors";
 import { notifyCustomer } from "../notify/service";
+import { syncVisitReminders } from "../reminders/lifecycle";
 import { removeSourceReminder } from "../reminders/service";
 import { getSettings } from "../settings/service";
 import { syncItemReminder } from "../visits/items";
-import { transitionBlocker } from "../visits/rules";
-import { customerVisitPath, hasDiagnosisVideo, lockVisit, writeChange } from "../visits/service";
+import { ACTIVE_STATUSES, transitionBlocker } from "../visits/rules";
+import { customerVisitPath, diagnosisFacts, lockVisit, writeChange, type Visit } from "../visits/service";
 
 /**
  * Online quotes (phase 3, package US-C06/C07, US-S04).
@@ -87,9 +89,17 @@ async function candidates(tx: Tx, visitId: string, type: QuoteType) {
   return { items: items.filter((i) => i.approvalStatus === "pending" && !inOpen.has(i.id)), hiddenWithCost: 0 };
 }
 
-/** Staff preview of the next quote of each type, and every quote of the visit. */
+/** A line without its money, for staff without costs.view (spec §2). */
+const maskLine = (l: QuoteLine): QuoteLine => ({ ...l, labourNetGrosze: 0, partsNetGrosze: 0, vatRate: 0, grossGrosze: 0 });
+
+/**
+ * Staff preview of the next quote of each type, and every quote of the visit.
+ * A quote is prices: without costs.view the amounts are blanked here, not
+ * only hidden on the screen (`canSeeCosts` tells the panel to leave them out).
+ */
 export async function quotesForStaff(actor: Actor, visitId: string) {
   assertStaff(actor);
+  const canSeeCosts = hasCapability(actor.user, "costs.view");
   return db.transaction(async (tx) => {
     // Sequential: one connection.
     const initial = await candidates(tx, visitId, "initial");
@@ -99,12 +109,15 @@ export async function quotesForStaff(actor: Actor, visitId: string) {
     const names = deciders.length
       ? new Map((await tx.select({ id: users.id, firstName: users.firstName, role: users.role }).from(users).where(inArray(users.id, deciders))).map((u) => [u.id, u]))
       : new Map<string, { id: string; firstName: string; role: string }>();
+    const lines = (items: Item[]) => (canSeeCosts ? items.map(toLine) : items.map((i) => maskLine(toLine(i))));
+    const totals = (items: Item[]) => (canSeeCosts ? sumTotals(items) : null);
     return {
+      canSeeCosts,
       next: {
-        initial: { lines: initial.items.map(toLine), totals: sumTotals(initial.items), hiddenWithCost: initial.hiddenWithCost },
-        additional: { lines: additional.items.map(toLine), totals: sumTotals(additional.items) },
+        initial: { lines: lines(initial.items), totals: totals(initial.items), hiddenWithCost: initial.hiddenWithCost },
+        additional: { lines: lines(additional.items), totals: totals(additional.items) },
       },
-      quotes: all,
+      quotes: canSeeCosts ? all : all.map((q) => ({ ...q, netGrosze: 0, grossGrosze: 0, lines: q.lines.map(maskLine) })),
       names,
     };
   });
@@ -127,7 +140,7 @@ export async function sendQuote(actor: Actor, visitId: string, input: SendQuoteI
       if (visit.scopeApproval) throw new DomainError("invalid_state");
       if (open.some((q) => q.type === "initial")) throw new DomainError("quote_open_locked");
       if (!SENDABLE_INITIAL.includes(visit.status)) throw new DomainError("invalid_state");
-      // The same checks as moving on from diagnosis: R7 protection, R3 video or reason.
+      // The same checks as moving on from diagnosis: R7 protection, R3 video or reason (also from "Wstrzymane").
       if (visit.status !== "quote_pending") {
         const { intake } = await getSettings("checklists", tx);
         const blocker = transitionBlocker({
@@ -136,7 +149,7 @@ export async function sendQuote(actor: Actor, visitId: string, input: SendQuoteI
           requiredIntake: intake,
           checkedIntake: visit.intakeChecklist?.checked ?? [],
           hasScopeApproval: false,
-          hasDiagnosisVideo: visit.status === "diagnosing" ? await hasDiagnosisVideo(tx, visitId) : false,
+          ...(await diagnosisFacts(tx, visit)),
           hasNoVideoReason: !!visit.diagnosisNoVideoReason?.trim(),
           via: "quote",
         });
@@ -210,13 +223,16 @@ export async function sendQuote(actor: Actor, visitId: string, input: SendQuoteI
 
 type DecisionInput = { accept: boolean; note?: string | null };
 
+/** A quote can be decided only on a visit still in the workshop (not cancelled, not handed over). */
+const decidable = (visit: Visit) => !visit.lockedAt && ACTIVE_STATUSES.includes(visit.status);
+
 /**
  * The decision itself, shared by the customer (in the app) and staff
  * (recording a phone or in-person decision — the R1 exception in the package).
+ * The caller holds both locks (lockQuote).
  */
-async function applyDecision(tx: Tx, quote: Quote, input: DecisionInput, decision: QuoteDecision, actor: Actor) {
-  const { visit } = await lockVisit(tx, quote.visitId);
-  if (quote.status !== "sent") throw new DomainError("quote_not_open");
+async function applyDecision(tx: Tx, visit: Visit, quote: Quote, input: DecisionInput, decision: QuoteDecision, actor: Actor) {
+  if (quote.status !== "sent" || !decidable(visit)) throw new DomainError("quote_not_open");
   if (quote.validUntil < warsawDay(now())) throw new DomainError("quote_expired");
   const approval: Approval = {
     method: decision.method,
@@ -255,6 +271,8 @@ async function applyDecision(tx: Tx, quote: Quote, input: DecisionInput, decisio
       else await removeSourceReminder(tx, "item", item.id);
     }
   }
+  // Agreed or declined work: the car's reminders (and recommendations its items resolve) follow.
+  await syncVisitReminders(tx, visit.id, decision.by);
 
   const [saved] = await tx
     .update(quotes)
@@ -283,11 +301,18 @@ async function applyDecision(tx: Tx, quote: Quote, input: DecisionInput, decisio
   return saved;
 }
 
-async function loadQuote(tx: Tx, quoteId: string) {
+/**
+ * The visit first, then the quote: the same order as every visit change
+ * (scope approval, cancelling, sending), so two of them never deadlock.
+ */
+async function lockQuote(tx: Tx, quoteId: string) {
   if (!UUID.test(quoteId)) throw new DomainError("not_found");
+  const [ref] = await tx.select({ visitId: quotes.visitId }).from(quotes).where(eq(quotes.id, quoteId)).limit(1);
+  if (!ref) throw new DomainError("not_found");
+  const { visit } = await lockVisit(tx, ref.visitId);
   const [quote] = await tx.select().from(quotes).where(eq(quotes.id, quoteId)).for("update").limit(1);
   if (!quote) throw new DomainError("not_found");
-  return quote;
+  return { visit, quote };
 }
 
 /** "Akceptuję" / "Odrzucam" by the customer in the app (US-C06): who, when, IP and device. */
@@ -295,12 +320,11 @@ export async function decideQuote(actor: Actor, quoteId: string, input: Decision
   if (actor.user.role !== "customer") throw new DomainError("forbidden");
   const note = input.note?.trim().slice(0, 1000) || null;
   return db.transaction(async (tx) => {
-    const quote = await loadQuote(tx, quoteId);
-    const { visit } = await lockVisit(tx, quote.visitId);
+    const { visit, quote } = await lockQuote(tx, quoteId);
     // Only the customer of that visit; anyone else sees nothing.
     if (visit.customerId !== actor.user.id) throw new DomainError("not_found");
     const decision: QuoteDecision = { by: actor.user.id, at: now().toISOString(), method: "app", note, ip: actor.ip, userAgent: actor.userAgent };
-    return applyDecision(tx, quote, { accept: input.accept, note }, decision, actor);
+    return applyDecision(tx, visit, quote, { accept: input.accept, note }, decision, actor);
   });
 }
 
@@ -314,9 +338,9 @@ export async function recordQuoteDecision(
   if (!["phone", "in_person", "sms"].includes(input.method)) throw validationError([{ field: "method", code: "invalid" }]);
   const note = input.note?.trim() || null;
   return db.transaction(async (tx) => {
-    const quote = await loadQuote(tx, quoteId);
+    const { visit, quote } = await lockQuote(tx, quoteId);
     const decision: QuoteDecision = { by: actor.user.id, at: now().toISOString(), method: input.method, note };
-    return applyDecision(tx, quote, { accept: input.accept, note }, decision, actor);
+    return applyDecision(tx, visit, quote, { accept: input.accept, note }, decision, actor);
   });
 }
 
@@ -324,8 +348,7 @@ export async function recordQuoteDecision(
 export async function withdrawQuote(actor: Actor, quoteId: string) {
   assertStaff(actor);
   await db.transaction(async (tx) => {
-    const quote = await loadQuote(tx, quoteId);
-    const { visit } = await lockVisit(tx, quote.visitId);
+    const { visit, quote } = await lockQuote(tx, quoteId);
     if (quote.status !== "sent") throw new DomainError("quote_not_open");
     await tx.update(quotes).set({ status: "withdrawn" }).where(eq(quotes.id, quote.id));
     if (quote.type === "initial" && visit.status === "quote_pending") {

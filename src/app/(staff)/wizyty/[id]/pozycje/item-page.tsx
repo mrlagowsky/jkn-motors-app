@@ -2,17 +2,19 @@ import { asc, eq } from "drizzle-orm";
 import { getTranslations } from "next-intl/server";
 import { notFound } from "next/navigation";
 import { Page, ScreenHeader } from "@/components/ui/layout";
-import { nextSeasonStart } from "@/lib/calendar";
+import { warsawDay } from "@/lib/calendar";
 import { moneyToInput } from "@/lib/money";
 import { requireStaff } from "@/server/auth/next";
 import { hasCapability } from "@/server/authz/capabilities";
+import { now } from "@/server/clock";
 import { db } from "@/server/db/client";
 import { serviceActions, serviceCategories, serviceItems } from "@/server/db/schema";
 import { isDomainError } from "@/server/errors";
 import { getSettings } from "@/server/settings/service";
 import { getVisitForStaff, staffDirectory } from "@/server/visits/queries";
 import { needsExtraApproval } from "@/server/visits/rules";
-import { ItemForm, type ItemDraft } from "./item-form";
+import { ItemForm } from "./item-form";
+import { dueFrom, newItemDefaults, type ItemDraft } from "./item-logic";
 
 /** Shared by "new item" (optionally pre-filled from a catalogue action or a duplicated item) and "edit item". */
 export async function ItemPage({ visitId, itemId, actionId, duplicateOf }: { visitId: string; itemId?: string; actionId?: string; duplicateOf?: string }) {
@@ -35,15 +37,12 @@ export async function ItemPage({ visitId, itemId, actionId, duplicateOf }: { vis
   const [source] = sourceId ? await db.select().from(serviceItems).where(eq(serviceItems.id, sourceId)).limit(1) : [];
   if (itemId && (!source || source.visitId !== visitId)) notFound();
   const canEditCosts = hasCapability(actor.user, "costs.edit");
-  const today = new Date().toISOString().slice(0, 10);
-  // Before the customer agrees to the scope the work is only proposed (a quote): nobody has done it yet.
-  const proposed = !data.visit.isBackfill && !data.visit.scopeApproval;
+  const today = warsawDay(now());
+  const visit = data.visit;
+  const defaults = newItemDefaults({ isBackfill: visit.isBackfill, scopeApproved: !!visit.scopeApproval, checkedInAt: visit.checkedInAt }, actor.user.id, today);
   const action = actionId ? catalog.find((a) => a.id === actionId) : null;
-  const addMonths = (months: number) => {
-    const d = new Date();
-    d.setMonth(d.getMonth() + months);
-    return d.toISOString().slice(0, 10);
-  };
+  // The next date counts from the day the work was done (a past record's own date).
+  const dueBase = defaults.performedAt || today;
 
   const initial: ItemDraft = source
     ? {
@@ -57,8 +56,8 @@ export async function ItemPage({ visitId, itemId, actionId, duplicateOf }: { vis
         labourNet: canEditCosts && source.labourNetGrosze ? moneyToInput(source.labourNetGrosze) : "",
         partsNet: canEditCosts && source.partsNetGrosze ? moneyToInput(source.partsNetGrosze) : "",
         vatRate: String(source.vatRate ?? pricing.defaultVatRate),
-        performedBy: itemId ? source.performedBy ?? "" : proposed ? "" : actor.user.id,
-        performedAt: itemId ? source.performedAt?.toISOString().slice(0, 10) ?? "" : proposed ? "" : today,
+        performedBy: itemId ? source.performedBy ?? "" : defaults.performedBy,
+        performedAt: itemId ? (source.performedAt ? warsawDay(source.performedAt) : "") : defaults.performedAt,
         torqueConfirmed: itemId ? source.torqueConfirmed : false,
         extraMethod: "",
         extraAt: "",
@@ -80,14 +79,14 @@ export async function ItemPage({ visitId, itemId, actionId, duplicateOf }: { vis
         labourNet: "",
         partsNet: "",
         vatRate: String(pricing.defaultVatRate),
-        performedBy: proposed ? "" : actor.user.id,
-        performedAt: proposed ? "" : today,
+        performedBy: defaults.performedBy,
+        performedAt: defaults.performedAt,
         torqueConfirmed: false,
         extraMethod: "",
         extraAt: "",
         extraNote: "",
-        nextDueDate: action?.seasonStart ? nextSeasonStart(today, action.seasonStart) : action?.intervalMonths ? addMonths(action.intervalMonths) : "",
-        nextDueKm: action?.intervalKm && data.visit.mileageInKm != null ? String(data.visit.mileageInKm + action.intervalKm) : "",
+        nextDueDate: dueFrom(dueBase, action ?? null) ?? "",
+        nextDueKm: action?.intervalKm && visit.mileageInKm != null ? String(visit.mileageInKm + action.intervalKm) : "",
         visibleToCustomer: true,
         resolvesRecommendationId: "",
         editReason: "",
@@ -95,19 +94,24 @@ export async function ItemPage({ visitId, itemId, actionId, duplicateOf }: { vis
 
   return (
     <Page>
-      <ScreenHeader eyebrow={`${data.visit.number} · ${data.vehicle.make} ${data.vehicle.model}`} title={itemId ? t("editTitle") : t("newTitle")} />
+      <ScreenHeader eyebrow={`${visit.number} · ${data.vehicle.make} ${data.vehicle.model}`} title={itemId ? t("editTitle") : t("newTitle")} />
       <ItemForm
         visitId={visitId}
         itemId={itemId ?? null}
+        // A catalogue pre-fill or a duplicate keeps its own draft, apart from the blank form's.
+        prefill={itemId ? null : action ? `a-${action.id}` : source ? `z-${source.id}` : null}
         initial={initial}
+        today={today}
+        backfill={visit.isBackfill ? { external: visit.externalWorkshopName } : null}
+        visitItems={data.items.map((i) => ({ id: i.id, name: i.name }))}
         catalog={catalog.map((a) => ({ id: a.id, namePl: a.namePl, categoryId: a.categoryId, defaultKind: a.defaultKind, intervalMonths: a.intervalMonths, intervalKm: a.intervalKm, seasonStart: a.seasonStart, requiresTorque: a.requiresTorque }))}
         categories={categories}
         staff={staff}
         canEditCosts={canEditCosts}
         labourRateGrosze={pricing.labourRateNetGrosze}
-        needsExtraApproval={!itemId && needsExtraApproval({ scopeApproved: !!data.visit.scopeApproval, isBackfill: data.visit.isBackfill })}
-        locked={!!data.visit.lockedAt}
-        mileageInKm={data.visit.mileageInKm}
+        needsExtraApproval={!itemId && needsExtraApproval({ scopeApproved: !!visit.scopeApproval, isBackfill: visit.isBackfill })}
+        locked={!!visit.lockedAt}
+        mileageInKm={visit.mileageInKm}
         recommendations={data.recommendations.filter((r) => r.status === "open" || r.status === "scheduled").map((r) => ({ id: r.id, title: r.title }))}
       />
     </Page>

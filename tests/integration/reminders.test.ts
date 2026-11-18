@@ -11,7 +11,7 @@ import { callList } from "@/server/requests/queries";
 import { logContact, snoozeReminder } from "@/server/requests/service";
 import { createVehicle, customerUpdateMileage } from "@/server/vehicles/service";
 import { addItem } from "@/server/visits/items";
-import { checkIn } from "@/server/visits/service";
+import { checkIn, recordScopeApproval } from "@/server/visits/service";
 import { actorFor, createCustomerRow, createStaff, resetDb, seedCatalog } from "../helpers/db";
 
 beforeEach(async () => {
@@ -38,6 +38,8 @@ async function oilChange(opts: { consent?: boolean; vip?: boolean; contactPerson
   const { vehicle } = await createVehicle(actorFor(kuba), customer.id, { make: "Porsche", model: "911", origin: "eu" });
   const visit = await checkIn(actorFor(mechanic), vehicle.id, { mileage: { value: 50000, unit: "km" } });
   await addItem(actorFor(mechanic), visit.id, { name: "Olej silnikowy i filtr", kind: "replaced", serviceActionId: action("Olej silnikowy i filtr").id });
+  // Agreed work only: the reminder starts when the customer approves the scope.
+  await recordScopeApproval(actorFor(mechanic), visit.id, { method: "phone" });
   const [reminder] = await db.select().from(reminders).where(eq(reminders.vehicleId, vehicle.id));
   return { customer, vehicle, reminder, mechanic, kuba };
 }

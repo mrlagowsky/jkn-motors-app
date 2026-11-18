@@ -2,6 +2,7 @@ import { and, desc, eq, inArray } from "drizzle-orm";
 import { mediaUrlMac, safeEqual } from "../auth/crypto";
 import { recordAudit } from "../audit/log";
 import { assertStaff, auditContext, type Actor } from "../authz/actor";
+import { hasCapability } from "../authz/capabilities";
 import { now } from "../clock";
 import { hasConsent } from "../consents/service";
 import { db, type DbOrTx } from "../db/client";
@@ -198,15 +199,46 @@ export async function uploadFinished(uploadId: string) {
 
 // ---- Flags and editing ----
 
+const UUID = /^[0-9a-f-]{36}$/i;
+
+async function lockAsset(tx: DbOrTx, assetId: string) {
+  if (!UUID.test(assetId)) throw new DomainError("not_found");
+  const [asset] = await tx.select().from(mediaAssets).where(eq(mediaAssets.id, assetId)).for("update").limit(1);
+  if (!asset) throw new DomainError("not_found");
+  return asset;
+}
+
+/**
+ * Photos and videos of a closed (locked) visit are part of its record — the
+ * R3 diagnosis video, the R6 parts photos: changing what they show or
+ * deleting them needs records.edit_closed and a reason, kept in the audit
+ * (spec §4), like any edit of a closed visit. Returns the reason to record.
+ */
+async function closedVisitReason(tx: DbOrTx, actor: Actor, asset: MediaAsset, reason: string | null | undefined) {
+  if (!asset.visitId) return null;
+  const [visit] = await tx.select({ lockedAt: visits.lockedAt }).from(visits).where(eq(visits.id, asset.visitId)).limit(1);
+  if (!visit?.lockedAt) return null;
+  if (!hasCapability(actor.user, "records.edit_closed")) throw new DomainError("visit_locked");
+  if (!reason?.trim()) throw new DomainError("reason_required");
+  return reason.trim();
+}
+
 export async function updateMedia(
   actor: Actor,
   assetId: string,
-  input: { caption?: string | null; stage?: MediaStage | null; visibleToCustomer?: boolean; platesBlurred?: boolean; marketingOk?: boolean },
+  input: {
+    caption?: string | null;
+    stage?: MediaStage | null;
+    visibleToCustomer?: boolean;
+    platesBlurred?: boolean;
+    marketingOk?: boolean;
+    /** Required when the visit is closed (records.edit_closed). */
+    editReason?: string | null;
+  },
 ) {
   assertStaff(actor);
   await db.transaction(async (tx) => {
-    const [asset] = await tx.select().from(mediaAssets).where(eq(mediaAssets.id, assetId)).for("update").limit(1);
-    if (!asset) throw new DomainError("not_found");
+    const asset = await lockAsset(tx, assetId);
     const next = {
       caption: input.caption !== undefined ? input.caption?.trim().slice(0, 500) || null : asset.caption,
       stage: input.stage !== undefined ? input.stage : asset.stage,
@@ -214,6 +246,9 @@ export async function updateMedia(
       platesBlurred: input.platesBlurred ?? asset.platesBlurred,
       marketingOk: input.marketingOk ?? asset.marketingOk,
     };
+    // The marketing flags (R8, with its own consent check) aren't the visit's record; the rest is.
+    const recordChanged = next.caption !== asset.caption || next.stage !== asset.stage || next.visibleToCustomer !== asset.visibleToCustomer;
+    const reason = recordChanged ? await closedVisitReason(tx, actor, asset, input.editReason) : null;
     if (next.marketingOk && !asset.marketingOk && asset.vehicleId) {
       // R8: never in marketing without the customer's consent, plates blurred first.
       const [vehicle] = await tx.select({ ownerId: vehicles.currentOwnerId }).from(vehicles).where(eq(vehicles.id, asset.vehicleId));
@@ -234,17 +269,26 @@ export async function updateMedia(
         marketingOk: asset.marketingOk,
       },
       after: next,
+      reason,
     });
   });
 }
 
-export async function deleteMedia(actor: Actor, assetId: string) {
+/** Delete a photo or video with its files; on a closed visit only with records.edit_closed and a reason. */
+export async function deleteMedia(actor: Actor, assetId: string, editReason?: string | null) {
   assertStaff(actor);
   const asset = await db.transaction(async (tx) => {
+    const found = await lockAsset(tx, assetId);
+    const reason = await closedVisitReason(tx, actor, found, editReason);
     const [row] = await tx.delete(mediaAssets).where(eq(mediaAssets.id, assetId)).returning();
-    if (!row) throw new DomainError("not_found");
     await tx.update(vehicles).set({ coverPhotoId: null }).where(eq(vehicles.coverPhotoId, assetId));
-    await recordAudit(tx, auditContext(actor), { entity: "media", entityId: assetId, action: "delete", before: { caption: row.caption, visitId: row.visitId } });
+    await recordAudit(tx, auditContext(actor), {
+      entity: "media",
+      entityId: assetId,
+      action: "delete",
+      before: { type: row.type, stage: row.stage, caption: row.caption, visitId: row.visitId, uploadedBy: row.uploadedBy, createdAt: row.createdAt },
+      reason,
+    });
     return row;
   });
   await removeKey(assetDirKey(asset.id));

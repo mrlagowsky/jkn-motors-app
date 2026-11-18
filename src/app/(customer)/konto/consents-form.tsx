@@ -1,31 +1,32 @@
 "use client";
 
 import { useTranslations } from "next-intl";
-import { useActionState } from "react";
+import { Fragment, useActionState } from "react";
 import { SubmitButton } from "@/components/ui/button";
 import { Toggle } from "@/components/ui/field";
 import { Notice } from "@/components/ui/layout";
+import { CONSENTS_SHOWN, CUSTOMER_TOGGLES, type CustomerToggle } from "@/lib/consents";
 import type { FormState } from "@/server/actions";
 import { updateConsentsAction } from "./actions";
 
-const TOGGLES = ["service_reminders", "marketing_sms", "marketing_email", "media_use"] as const;
-
-export function ConsentsForm({ current }: { current: Record<(typeof TOGGLES)[number], boolean> }) {
+export function ConsentsForm({ current }: { current: Record<CustomerToggle, boolean> }) {
   const t = useTranslations("customer.account");
   const tc = useTranslations("consents");
   const [state, action] = useActionState<FormState, FormData>(updateConsentsAction, {});
   return (
     <form action={action} className="space-y-4">
       <div className="divide-y divide-line">
-        {TOGGLES.map((key) => (
-          <Toggle
-            key={key}
-            id={`consent-${key}`}
-            name={key}
-            label={tc(`${key}.label`)}
-            hint={tc(`${key}.hint`)}
-            defaultChecked={current[key]}
-          />
+        {CUSTOMER_TOGGLES.map((key) => (
+          <Fragment key={key}>
+            <input type="hidden" name={CONSENTS_SHOWN} value={key} />
+            <Toggle
+              id={`consent-${key}`}
+              name={key}
+              label={tc(`${key}.label`)}
+              hint={tc(`${key}.hint`)}
+              defaultChecked={current[key]}
+            />
+          </Fragment>
         ))}
       </div>
       {state.message && <Notice tone="success">{state.message}</Notice>}

@@ -10,20 +10,23 @@ import type { Quote } from "@/server/quotes/service";
 import { quoteDecisionAction, sendQuoteAction, withdrawQuoteAction } from "./actions";
 
 type Media = { id: string; type: string; stage: string | null; thumbUrl: string | null; caption: string | null; visibleToCustomer: boolean; status: string };
-type Next = { lines: QuoteLine[]; totals: { net: number; vat: number; gross: number }; hiddenWithCost?: number };
+/** `totals` is null for staff without costs.view (quotesForStaff blanks the money). */
+type Next = { lines: QuoteLine[]; totals: { net: number; vat: number; gross: number } | null; hiddenWithCost?: number };
 
 const day = (d: string) => d.split("-").reverse().join(".");
 
 /**
  * "Wycena dla klienta" on the Pozycje tab (phase 3, US-S04): send the items
  * as a quote, watch the customer's decision, record one given by phone,
- * withdraw to change it, and the history of every version.
+ * withdraw to change it, and the history of every version. Amounts only for
+ * staff with costs.view (spec §2).
  */
 export async function QuotePanel({
   visitId,
   canSendInitial,
   canSendAdditional,
   canEdit,
+  canSeeCosts,
   next,
   quotes,
   names,
@@ -34,6 +37,8 @@ export async function QuotePanel({
   canSendAdditional: boolean;
   /** costs.edit: sending a quote is pricing. */
   canEdit: boolean;
+  /** costs.view: the amounts are shown. */
+  canSeeCosts: boolean;
   next: { initial: Next; additional: Next };
   quotes: Quote[];
   names: Map<string, { firstName: string; role: string }>;
@@ -54,11 +59,21 @@ export async function QuotePanel({
             <span className="font-semibold">{l.name}</span>
             {l.component ? <span className="text-muted"> · {l.component}</span> : null}
           </span>
-          <span className="shrink-0 tabular-nums">{formatMoney(l.grossGrosze)}</span>
+          {canSeeCosts && <span className="shrink-0 tabular-nums">{formatMoney(l.grossGrosze)}</span>}
         </li>
       ))}
     </ul>
   );
+
+  const total = (totals: Next["totals"]) =>
+    totals ? (
+      <p className="display flex justify-between text-2xl">
+        <span>{tl("gross")}</span>
+        <span>{formatMoney(totals.gross)}</span>
+      </p>
+    ) : (
+      <p className="text-[15px] text-muted">{t("amountsHidden")}</p>
+    );
 
   const mediaPicker = (preselect: (m: Media) => boolean) =>
     shareable.length > 0 && (
@@ -79,7 +94,9 @@ export async function QuotePanel({
   const openCard = (q: Quote) => (
     <div key={q.id} className="space-y-3">
       <Notice tone="info">
-        {t("waiting", { date: formatDateTime(q.sentAt), name: names.get(q.sentBy)?.firstName ?? "", until: day(q.validUntil), amount: formatMoney(q.grossGrosze) })}
+        {canSeeCosts
+          ? t("waiting", { date: formatDateTime(q.sentAt), name: names.get(q.sentBy)?.firstName ?? "", until: day(q.validUntil), amount: formatMoney(q.grossGrosze) })
+          : t("waitingNoAmount", { date: formatDateTime(q.sentAt), name: names.get(q.sentBy)?.firstName ?? "", until: day(q.validUntil) })}
       </Notice>
       {q.reason && <p className="text-[15px]"><span className="text-muted">{t("reason")}: </span>{q.reason}</p>}
       {lineList(q.lines)}
@@ -119,10 +136,7 @@ export async function QuotePanel({
             <div className="space-y-4">
               <p className="text-[15px] text-muted">{t("initialLead")}</p>
               {lineList(next.initial.lines)}
-              <p className="display flex justify-between text-2xl">
-                <span>{tl("gross")}</span>
-                <span>{formatMoney(next.initial.totals.gross)}</span>
-              </p>
+              {total(next.initial.totals)}
               {(next.initial.hiddenWithCost ?? 0) > 0 && <Notice tone="warning">{t("hiddenWithCost", { n: next.initial.hiddenWithCost ?? 0 })}</Notice>}
               {canEdit ? (
                 <ActionForm action={sendQuoteAction} submitLabel={t("send")} variant="primary">
@@ -148,10 +162,7 @@ export async function QuotePanel({
               <div className="space-y-4">
                 <p className="text-[15px] text-muted">{t("additionalLead")}</p>
                 {lineList(next.additional.lines)}
-                <p className="display flex justify-between text-2xl">
-                  <span>{tl("gross")}</span>
-                  <span>{formatMoney(next.additional.totals.gross)}</span>
-                </p>
+                {total(next.additional.totals)}
                 {canEdit ? (
                   <ActionForm action={sendQuoteAction} submitLabel={t("sendAdditional")} variant="primary">
                     <input type="hidden" name="id" value={visitId} />
@@ -179,7 +190,7 @@ export async function QuotePanel({
                   <span className="font-semibold">
                     {t("versionLine", { version: q.version, type: t(`type_${q.type}`) })} · {t(`status_${q.status}`)}
                   </span>
-                  <span className="tabular-nums">{formatMoney(q.grossGrosze)}</span>
+                  {canSeeCosts && <span className="tabular-nums">{formatMoney(q.grossGrosze)}</span>}
                 </p>
                 <p className="text-muted">{t("sentLine", { date: formatDateTime(q.sentAt), name: names.get(q.sentBy)?.firstName ?? "", until: formatDate(new Date(`${q.validUntil}T12:00:00Z`)) })}</p>
                 {q.decision && (

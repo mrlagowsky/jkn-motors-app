@@ -37,7 +37,6 @@ export default async function MorePage() {
       <ScreenHeader title={t("title")} />
       <ul className="mb-8">
         <Row href="/profil">{t("profile")}</Row>
-        {outboxEnabled() && <Row href="/admin/wiadomosci">{t("outbox")}</Row>}
       </ul>
       {isAdmin && (
         <>
@@ -52,6 +51,9 @@ export default async function MorePage() {
             <Row href="/admin/katalog">{t("catalog")}</Row>
             <Row href="/admin/szablony">{t("templates")}</Row>
             <Row href="/admin/dziennik">{t("audit")}</Row>
+            <Row href="/admin/system">{t("system")}</Row>
+            {/* Development and demo only: what the fake providers "sent" (sign-in codes, invites). */}
+            {outboxEnabled() && <Row href="/admin/wiadomosci">{t("outbox")}</Row>}
           </ul>
         </>
       )}

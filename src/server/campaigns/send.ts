@@ -139,20 +139,26 @@ async function finishRun(tx: Tx, c: Campaign) {
   await tx.update(campaigns).set({ status: "sent" }).where(eq(campaigns.id, c.id));
 }
 
-/** Called after each campaign message is delivered or fails. */
+/**
+ * Called after each campaign message is delivered, fails or is withdrawn
+ * (opt-out, anonymisation): with nothing left queued, the run is finished.
+ * True when it finished the run.
+ */
 export async function refreshCampaignStatus(campaignId: string) {
-  await db.transaction(async (tx) => {
+  return db.transaction(async (tx) => {
     const [c] = await tx.select().from(campaigns).where(eq(campaigns.id, campaignId)).for("update").limit(1);
-    if (!c || c.status !== "sending") return;
+    if (!c || c.status !== "sending") return false;
     const [{ n }] = await tx
       .select({ n: count() })
       .from(outboundMessages)
       .where(and(eq(outboundMessages.campaignId, campaignId), eq(outboundMessages.status, "queued")));
-    if (n === 0) await finishRun(tx, c);
+    if (n > 0) return false;
+    await finishRun(tx, c);
+    return true;
   });
 }
 
-/** Safety net in the daily run: scheduled campaigns whose time has passed get their run job. */
+/** Scheduled campaigns whose time has passed get their run job (a no-op when it is still waiting). */
 export async function enqueueDueCampaigns() {
   const due = await db
     .select()
@@ -160,4 +166,18 @@ export async function enqueueDueCampaigns() {
     .where(and(eq(campaigns.status, "scheduled"), lte(campaigns.nextRunAt, now())));
   for (const c of due) await enqueueRun(c, c.nextRunAt!);
   return due.length;
+}
+
+/**
+ * Safety net in the daily run: a run job that failed its retries is queued
+ * again, and a campaign left "sending" with nothing queued — its last sends
+ * withdrawn without a delivery attempt — is finished (a yearly one is
+ * scheduled for next year).
+ */
+export async function campaignSafetyNet() {
+  const enqueued = await enqueueDueCampaigns();
+  const sending = await db.select({ id: campaigns.id }).from(campaigns).where(eq(campaigns.status, "sending"));
+  let finished = 0;
+  for (const c of sending) if (await refreshCampaignStatus(c.id)) finished++;
+  return { campaignsRequeued: enqueued, campaignsFinished: finished };
 }

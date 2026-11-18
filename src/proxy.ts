@@ -1,32 +1,17 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { httpsRedirectTarget, PATH_HEADER, signInPageFor } from "@/server/auth/proxy-rules";
 
 /**
  * Runs before every page request:
- * 1. Strict, nonce-based Content Security Policy plus security headers (spec §14).
- * 2. Optimistic redirect to sign-in when there is no session cookie at all.
+ * 1. Plain http from another machine goes to the public https address, when
+ *    there is one: the Secure session cookies don't survive plain http.
+ * 2. Strict, nonce-based Content Security Policy plus security headers (spec §14).
+ * 3. Optimistic redirect to sign-in when there is no session cookie at all.
  *    This is only a fast path: every page and action still checks the session
- *    on the server (src/server/auth/next.ts).
+ *    on the server (src/server/auth/next.ts), which also gets the path being
+ *    opened (PATH_HEADER) to come back to after sign-in.
  */
 const SESSION_COOKIE = "jkn_session";
-
-const CUSTOMER_PREFIXES = ["/garaz", "/terminy", "/wiadomosci", "/konto", "/umow", "/witaj", "/wydarzenia", "/kampania"];
-const STAFF_PREFIXES = [
-  "/szukaj",
-  "/warsztat",
-  "/do-kontaktu",
-  "/wiecej",
-  "/profil",
-  "/admin",
-  "/nowy-klient",
-  "/klienci",
-  "/pojazdy",
-  "/wizyty",
-  "/szybkie-zdjecie",
-];
-
-function matches(pathname: string, prefixes: string[]) {
-  return prefixes.some((p) => pathname === p || pathname.startsWith(`${p}/`));
-}
 
 function contentSecurityPolicy(nonce: string, isDev: boolean, https: boolean) {
   return [
@@ -52,24 +37,32 @@ function contentSecurityPolicy(nonce: string, isDev: boolean, https: boolean) {
 
 export function proxy(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
-  const hasSession = request.cookies.has(SESSION_COOKIE);
+  // Production runs behind TLS (directly or at a proxy that says so); HTTPS-only headers go out only then.
+  const https = request.nextUrl.protocol === "https:" || !!request.headers.get("x-forwarded-proto")?.includes("https");
 
-  if (!hasSession && (matches(pathname, CUSTOMER_PREFIXES) || matches(pathname, STAFF_PREFIXES))) {
-    const signIn = matches(pathname, STAFF_PREFIXES) ? "/zespol/logowanie" : "/logowanie";
+  const publicUrl = httpsRedirectTarget({
+    appUrl: process.env.APP_URL,
+    https,
+    host: request.headers.get("host"),
+    path: `${pathname}${search}`,
+  });
+  if (publicUrl) return NextResponse.redirect(publicUrl, 308);
+
+  const signIn = signInPageFor(pathname);
+  if (signIn && !request.cookies.has(SESSION_COOKIE)) {
     const url = new URL(signIn, request.url);
     url.searchParams.set("next", `${pathname}${search}`);
     return NextResponse.redirect(url);
   }
 
   const isDev = process.env.NODE_ENV === "development";
-  // Production runs behind TLS (directly or at a proxy that says so); HTTPS-only headers go out only then.
-  const https = request.nextUrl.protocol === "https:" || request.headers.get("x-forwarded-proto") === "https";
   const nonce = Buffer.from(crypto.randomUUID()).toString("base64");
   const csp = contentSecurityPolicy(nonce, isDev, https);
 
   const requestHeaders = new Headers(request.headers);
   requestHeaders.set("x-nonce", nonce);
   requestHeaders.set("Content-Security-Policy", csp);
+  requestHeaders.set(PATH_HEADER, `${pathname}${search}`);
 
   const response = NextResponse.next({ request: { headers: requestHeaders } });
   response.headers.set("Content-Security-Policy", csp);
