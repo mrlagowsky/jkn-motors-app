@@ -88,6 +88,8 @@ export function smsProvider(): SmsProvider {
   switch (env().SMS_PROVIDER) {
     case "fake":
       return fakeSms;
+    default:
+      throw new Error(`SMS provider ${env().SMS_PROVIDER} is not implemented yet`);
   }
 }
 
@@ -95,6 +97,8 @@ export function emailProvider(): EmailProvider {
   switch (env().EMAIL_PROVIDER) {
     case "fake":
       return fakeEmail;
+    default:
+      throw new Error(`E-mail provider ${env().EMAIL_PROVIDER} is not implemented yet`);
   }
 }
 

@@ -1,6 +1,6 @@
 {
   "name": "jkn-motors-app",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "engines": {
     "node": ">=24"
@@ -23,7 +23,12 @@
     "db:seed": "tsx --env-file-if-exists=.env scripts/seed.ts",
     "db:seed:demo": "tsx --env-file-if-exists=.env scripts/seed.ts --demo",
     "db:demo:remove": "tsx --env-file-if-exists=.env scripts/seed.ts --remove-demo",
+    "db:backup": "tsx --env-file-if-exists=.env scripts/backup.ts",
+    "db:restore": "tsx --env-file-if-exists=.env scripts/restore.ts",
+    "db:check": "tsx scripts/check-migrations.ts",
+    "serve": "tsx scripts/serve.ts",
     "admin:create": "tsx --env-file-if-exists=.env scripts/create-admin.ts",
+    "admin:reset": "tsx --env-file-if-exists=.env scripts/admin-reset.ts",
     "dev:totp": "tsx --env-file-if-exists=.env scripts/dev-totp.ts",
     "demo:setup": "npm run db:migrate && npm run db:seed:demo",
     "demo:code": "tsx --env-file-if-exists=.env scripts/demo-code.ts",
@@ -42,6 +47,7 @@
     "libphonenumber-js": "^1.13.15",
     "next": "16.4.3",
     "next-intl": "^4.14.9",
+    "nodemailer": "^10.6.0",
     "otplib": "^13.5.0",
     "pg": "^8.23.1",
     "pg-boss": "^12.38.0",
@@ -50,6 +56,7 @@
     "react-dom": "19.3.0",
     "server-only": "^0.0.1",
     "sharp": "^0.35.5",
+    "tsx": "^4.23.15",
     "tus-js-client": "^4.3.1",
     "web-push": "^3.6.7",
     "zod": "^4.6.7"
@@ -58,6 +65,7 @@
     "@playwright/test": "^1.64.0",
     "@tailwindcss/turbopack": "^4",
     "@types/node": "^24",
+    "@types/nodemailer": "^8.0.2",
     "@types/pg": "^8.23.1",
     "@types/qrcode": "^1.5.6",
     "@types/react": "^19",
@@ -68,7 +76,6 @@
     "eslint": "^9",
     "eslint-config-next": "16.4.3",
     "tailwindcss": "^4",
-    "tsx": "^4.23.15",
     "typescript": "^5",
     "vitest": "^5.0.4"
   }
