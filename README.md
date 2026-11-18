@@ -88,7 +88,11 @@ Sends a staff invite (and prints the link). The admin sets a password (≥ 12 ch
 | `npm run db:generate` | new migration from schema changes in `src/server/db/schema` |
 | `npm run db:migrate` | apply migrations + job queue schema |
 | `npm run db:seed[:demo]`, `db:demo:remove` | seed data |
-| `npm run admin:create` | bootstrap the first admin |
+| `npm run admin:create` | bootstrap the first admin (or `--role employee`) |
+| `npm run admin:reset -- --email <e-mail>` | new password + 2FA link for a locked-out staff member |
+| `npm run serve` | production: web + worker, restarted when they stop, logs in `logs/` |
+| `npm run db:backup` / `npm run db:restore -- <file>` | backup / restore of the database and media |
+| `npm run db:check` | schema and migrations agree (also in CI) |
 | `npm run dev:totp -- <email>` | current 2FA code for a seeded staff account (disabled in production) |
 | `npm run demo:setup` | migrations + reference data + demo workshop (demo installations, [`docs/DEMO.md`](docs/DEMO.md)) |
 | `npm run demo:start` | production server + worker together (after `npm run build`) |
@@ -135,14 +139,14 @@ tests/                  unit/, integration/, e2e/
 
 **Where rules are enforced:** domain services in `src/server/**` take an `Actor` and check role, capability, ownership and step-up 2FA themselves; pages and server actions call them. Hiding a button is never the only protection. Consents and the audit log are append-only at the database level (triggers).
 
-## Deployment (target)
+## Production
 
-Per build spec §12 — not yet provisioned:
+**[`docs/INSTALL.md`](docs/INSTALL.md)** — installing 1.0 on the workshop's Windows server: database, `.env`, first admin, HTTPS (Cloudflare Tunnel), automatic start, backups, restore / moving to another computer, updates, troubleshooting.
 
-- EU region (e.g. Frankfurt), managed platform or one Docker host; staging and production; `app.jknmotors.pl` [BRAK: confirm].
-- Two processes from the same build: `npm start` (web) and `npm run worker`. Run `npm run db:migrate` on deploy.
-- Managed PostgreSQL 16 with daily backups and point-in-time recovery.
-- Secrets only in environment variables (`DATABASE_URL`, `SESSION_SECRET`, provider keys). Business facts (phone, hours, legal data, labour rate, SMS price) are edited in **Administracja → Ustawienia**.
-- HTTPS only; `APP_URL` must be the public `https://` URL (cookies become `Secure`, HSTS is sent).
+- `npm run serve` runs the web server and the worker together (restarts them, logs to `logs/`); `scripts/windows/install-autostart.ps1` starts it with Windows.
+- `npm run db:backup` / `npm run db:restore` — one `.tar.gz` with the database and all media; the worker makes one every night. Restoring needs the same `SESSION_SECRET` (checked).
+- **Więcej → Administracja → Stan systemu** shows the worker, message delivery, backups, database, disk and configuration; `/api/health` is for uptime monitors.
+- Secrets only in `.env` (`DATABASE_URL`, `SESSION_SECRET`, SMTP/SMSAPI, VAPID); business facts in **Administracja → Ustawienia**. `APP_URL` must be the public `https://` URL.
+- Extending the app safely: [`docs/EXTENDING.md`](docs/EXTENDING.md).
 
 CI (`.github/workflows/ci.yml`) runs the production dependency audit, migrations, typecheck, lint, all tests and the build on every push and pull request.

@@ -39,6 +39,7 @@ export default async function ToContactPage({ searchParams }: PageProps<"/do-kon
   const t = await getTranslations("staff.toContact");
   const tl = await getTranslations("labels");
   const ts = await getTranslations("bookingServices");
+  const td = await getTranslations("deliveryErrors");
   const [calls, requests, issues, staff, dates] = await Promise.all([
     callList(actor, { mine }),
     openRequests(actor, { mine }),
@@ -167,7 +168,7 @@ export default async function ToContactPage({ searchParams }: PageProps<"/do-kon
                   <Card as="li" key={m.id}>
                     <p className="label mb-1 text-muted">{[tl(`channels.${m.channel}`), m.label, formatDateTime(m.at)].filter(Boolean).join(" · ")}</p>
                     <p className="font-semibold">{m.customer ? `${m.customer.firstName} ${m.customer.lastName}`.trim() : m.to}</p>
-                    {m.error && <p className="text-[15px] text-danger">{m.error}</p>}
+                    {m.error && <p className="text-[15px] text-danger">{td.has(m.error) ? td(m.error) : m.error}</p>}
                     {m.body && <p className="mt-1 line-clamp-2 text-[15px] text-muted">{m.body}</p>}
                     <div className="mt-3 flex flex-wrap gap-2">
                       {m.customer?.role === "customer" && (

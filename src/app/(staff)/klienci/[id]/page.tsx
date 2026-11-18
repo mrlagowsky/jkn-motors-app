@@ -50,6 +50,7 @@ export default async function CustomerCardPage({ params, searchParams }: PagePro
   const canSms = hasCapability(actor.user, "sms.send");
   const isAdmin = actor.user.role === "admin";
   const tk = await getTranslations("staff.toContact");
+  const td = await getTranslations("deliveryErrors");
   const [calls, history, staff] = await Promise.all([contactLogFor(actor, id), consentHistory(actor, id), staffDirectory()]);
 
   return (
@@ -192,7 +193,7 @@ export default async function CustomerCardPage({ params, searchParams }: PagePro
                   <p className="line-clamp-3 whitespace-pre-line text-muted">{m.hidden ? t("logHidden") : m.body}</p>
                   {m.status === "queued" && m.sendAfter && m.sendAfter > now() && <p className="text-[13px] text-info">{t("logScheduled", { at: formatDateTime(m.sendAfter) })}</p>}
                   {m.status === "cancelled" && <p className="text-[13px] text-muted">{t("logCancelled")}</p>}
-                  {m.status === "failed" && <p className="text-[13px] text-danger">{t("logFailed")}{m.error ? ` · ${m.error}` : ""}</p>}
+                  {m.status === "failed" && <p className="text-[13px] text-danger">{t("logFailed")}{m.error ? ` · ${td.has(m.error) ? td(m.error) : m.error}` : ""}</p>}
                 </li>
               ))}
             </ul>

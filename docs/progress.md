@@ -132,3 +132,15 @@ See `docs/assumptions.md` A-56 … A-71.
 ### Missing / next
 - Owner: booking weekdays (Q38) — online booking is off until set; lengths per service and the bodywork bay (Q39); rules (Q40); walk-ins and capacity (Q41); quote validity and texts (Q42, Q43); who counts as experienced for R4 (Q44).
 - Remaining Release 2 items: threaded messaging, service book PDF, ratings and Google reviews, ownership transfer, plate blurring, CSV import, win-back automation.
+
+## Release 1.0 — first production install (18.11.2026)
+
+A read-only audit in nine dimensions (database design, portability, operations, extensibility, domain/staff/customer bugs, security, unfinished work) found 122 issues; the fixes are in commits d66d3bd … (see `git log`). Verified: 317 unit/integration tests, 14 Playwright scenarios, production build, `npm run db:check`, a real backup restored into another PostgreSQL cluster, a fresh install on an empty database, `npm run serve` with a killed worker restarted.
+
+- **Install and operate:** [INSTALL.md](INSTALL.md) (Windows server, Cloudflare Tunnel, autostart), `npm run serve` supervisor, Stan systemu page, `/api/health`, staff banner, worker heartbeat and catch-up of missed daily runs.
+- **Portability:** `npm run db:backup` / `db:restore` (database incl. queued jobs + all media, manifest, `SESSION_SECRET` fingerprint check), nightly backups with retention, `db:migrate` checks UTF8, refuses a newer database and edited migrations; `npm run db:check` in CI; tests refuse a database not named `*_test`.
+- **Messaging:** SMTP and SMSAPI.pl providers; on a live install without a provider nothing is marked sent (Do kontaktu → Problemy says why), no secrets in logs, secret messages redacted after delivery, switched-off templates really off.
+- **Team:** invite link + QR shown to the admin, Reset dostępu, `npm run admin:reset`, password change in Profil.
+- **Fixes:** reminders (chronology, renewal cycles — migration 0009, booked reminders, robust daily run), backfill items dated by the visit, item draft autosave, retention no longer deletes freshly added history (and is off until the owner decides, Q17), activation keeps counter consents, confirmed request dates can be cancelled/moved, RODO export/anonymisation cover bookings and quotes, cost visibility in quotes, security (open redirect, spoofable client IP, https/LAN redirect, rate limits, media content types, push endpoints).
+- **Extensibility:** [EXTENDING.md](EXTENDING.md); exhaustiveness tests for statuses, capabilities, settings fields, booking services, error codes, queues, personal-data tables, routes.
+- **Dependencies:** Next.js 16.4.6 (security). Known: `npm audit` reports picomatch (ReDoS) through next-intl's file watcher, used only at build/dev time; no fixed version exists yet.

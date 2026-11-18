@@ -2182,5 +2182,9 @@
     "invalid": "Nieprawidłowa wartość.",
     "unsupported_type": "Ten typ pliku nie jest obsługiwany.",
     "too_large": "Plik jest za duży."
+  },
+  "deliveryErrors": {
+    "provider_not_configured": "Nie wysłano: ten kanał (SMS lub e-mail) nie jest podłączony na serwerze — zobacz Stan systemu.",
+    "no_contact": "Nie wysłano: brak numeru lub adresu."
   }
 }

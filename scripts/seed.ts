@@ -201,7 +201,8 @@ async function main() {
 }
 
 main().catch(async (err) => {
-  console.error(err);
+  // A refusal reads as a sentence; anything unexpected keeps its stack for diagnosis.
+  console.error(err instanceof Error && err.message.startsWith("Demo data is not allowed") ? err.message : err);
   await stopProducer();
   await closeDb();
   process.exit(1);

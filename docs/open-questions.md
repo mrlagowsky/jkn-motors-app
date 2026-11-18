@@ -55,3 +55,5 @@ Every `[BRAK]` the build has hit, plus the questions from build spec §16 and pa
 | Q42 | Quotes: how long a quote stays valid, and the texts of the quote messages (SMS, e-mail, push) | 7 days; builder's drafts, editable in Szablony (A-56) |
 | Q43 | Text of the message when the workshop cancels a booked visit | Builder's draft `appointment_cancelled`, editable in Szablony (A-63) |
 | Q44 | R4: who in the team counts as an experienced person for the final quality check? | Every employee who could close visits got "Kontrola jakości"; the admin unticks it for assistants in Zespół (A-69) |
+| Q45 | Public address of the app (domain, e.g. app.jknmotors.pl) and how it is published (Cloudflare Tunnel recommended, docs/INSTALL.md §7) | Needed for the install: APP_URL |
+| Q46 | Which mailbox sends e-mails (SMTP) and which SMS provider/account (SMSAPI.pl implemented) | E-mail via the workshop mailbox; SMS when the owner opens an account |
