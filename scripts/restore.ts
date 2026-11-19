@@ -7,7 +7,8 @@
  * The database must exist (UTF8, see the install guide) and SESSION_SECRET
  * must be the one the backup was made with.
  *   --replace    the database or STORAGE_DIR already holds data: replace it.
- *                The current database is saved first to BACKUP_DIR as
+ *                The current database is saved first to the backup folder
+ *                (Panel techniczny → Kopie zapasowe, else BACKUP_DIR) as
  *                jkn-before-restore-….dump and the current files are moved aside.
  *   --force-key  restore although the backup belongs to another SESSION_SECRET:
  *                every employee must set up 2FA again, everyone is signed out
@@ -25,7 +26,6 @@ import { installJobSchema } from "@/server/jobs/boss";
 import { storageRoot } from "@/server/media/storage";
 import {
   appVersion,
-  backupDir,
   copyTree,
   countRows,
   extractBackup,
@@ -38,6 +38,7 @@ import {
   type BackupManifest,
   type TreeStats,
 } from "@/server/system/backup";
+import { backupConfig, envBackupConfig } from "@/server/system/backup-config";
 import { ensureKeyCheck, keyFingerprint, replaceKeyCheck } from "@/server/system/keycheck";
 import { databaseInfo, encodingProblem, readJournal, runMigrations } from "@/server/system/migrations";
 
@@ -53,7 +54,28 @@ function freePath(base: string, ext = ""): string {
   return p;
 }
 
-type Options = { replace: boolean; forceKey: boolean; unpacked: boolean };
+type Options = { replace: boolean; forceKey: boolean; unpacked: boolean; backupFolder: string };
+
+/**
+ * The backup folder in effect for this database (Panel techniczny → Kopie
+ * zapasowe, else BACKUP_DIR), read over a short connection named like this
+ * script's own, so the "other programs are connected" check doesn't count it.
+ * A database that can't be read (a new computer, nothing restored yet) has
+ * none saved: BACKUP_DIR from .env.
+ */
+async function configuredBackupFolder(): Promise<string> {
+  const client = new Client({ connectionString: env().DATABASE_URL, application_name: "jkn-restore" });
+  try {
+    await client.connect();
+    return (await backupConfig(client)).dir;
+  } catch (err) {
+    const fallback = envBackupConfig().dir;
+    console.log(`! Could not read the backup folder set in the admin panel (${(err as Error).message}); using ${fallback} (BACKUP_DIR).`);
+    return fallback;
+  } finally {
+    await client.end().catch(() => undefined);
+  }
+}
 
 async function main() {
   const args = process.argv.slice(2);
@@ -63,12 +85,13 @@ async function main() {
   const source = path.resolve(sources[0]);
   const sourceInfo = await stat(source).catch(() => null);
   if (!sourceInfo) throw new Error(`${source} not found.\n${USAGE}`);
+  const backupFolder = await configuredBackupFolder();
 
   let folder = source;
   let unpacked: string | null = null;
   try {
     if (sourceInfo.isFile()) {
-      unpacked = path.join(backupDir(), `.jkn-restore-${stamp()}-${randomBytes(3).toString("hex")}.partial`);
+      unpacked = path.join(backupFolder, `.jkn-restore-${stamp()}-${randomBytes(3).toString("hex")}.partial`);
       console.log(`Unpacking ${source} …`);
       await extractBackup(source, unpacked);
       folder = unpacked;
@@ -78,7 +101,7 @@ async function main() {
       `Backup of ${warsaw(manifest.createdAt)} from program ${manifest.version} (schema ${manifest.lastMigration ?? "unknown"}, ` +
         `database ${manifest.database.name}, ${manifest.storage.files} files, ${formatBytes(manifest.storage.bytes)})`,
     );
-    await restore(folder, manifest, { replace: flags.includes("--replace"), forceKey: flags.includes("--force-key"), unpacked: unpacked !== null });
+    await restore(folder, manifest, { replace: flags.includes("--replace"), forceKey: flags.includes("--force-key"), unpacked: unpacked !== null, backupFolder });
   } finally {
     if (unpacked) await rm(unpacked, { recursive: true, force: true }).catch(() => undefined);
   }
@@ -163,7 +186,7 @@ async function restore(folder: string, manifest: BackupManifest, opts: Options) 
     if (existing && !opts.replace) {
       throw new Error(
         `The database ${info.name} is not empty (${existing}).\n` +
-          "To delete what is in it and restore the backup instead, add --replace (the current database is saved to BACKUP_DIR first).",
+          `To delete what is in it and restore the backup instead, add --replace (the current database is saved to ${opts.backupFolder} first).`,
       );
     }
     const storage = storageRoot();
@@ -178,8 +201,8 @@ async function restore(folder: string, manifest: BackupManifest, opts: Options) 
     // --- From here on the database and the files change. ---
     const saved: string[] = [];
     if (existing) {
-      await mkdir(backupDir(), { recursive: true });
-      const safety = freePath(path.join(backupDir(), `jkn-before-restore-${stamp()}`), ".dump");
+      await mkdir(opts.backupFolder, { recursive: true });
+      const safety = freePath(path.join(opts.backupFolder, `jkn-before-restore-${stamp()}`), ".dump");
       console.log(`Saving the current database to ${safety} …`);
       const conn = pgConnection(env().DATABASE_URL, "jkn-restore");
       await runTool(findPgTool("pg_dump"), ["--format=custom", "--no-owner", "--no-privileges", "--no-comments", `--file=${safety}`, `--dbname=${conn.dbname}`], { env: conn.env });

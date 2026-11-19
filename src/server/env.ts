@@ -57,6 +57,13 @@ const schema = z
     BIND_HOST: z.string().default("127.0.0.1"),
     PORT: z.coerce.number().int().positive().default(3000),
     /**
+     * The port `npm run serve` starts the web server (next start) on, behind its
+     * front proxy on PORT; always bound to 127.0.0.1. The supervisor refuses to
+     * start the app while it equals PORT (not checked here: next start sets
+     * PORT to this value inside the web server's own process).
+     */
+    WEB_INTERNAL_PORT: z.coerce.number().int().min(1).max(65_535).default(3001),
+    /**
      * "on" for a demo installation: the staff outbox of fake-sent messages
      * (sign-in codes, invites) stays available in a production build. Never in a live system.
      */
@@ -87,6 +94,11 @@ export function env(): Env {
     cached = parsed.data;
   }
   return cached;
+}
+
+/** Forget the validated values: the next env() reads process.env again (npm run serve re-reads .env before every start). */
+export function resetEnvCache() {
+  cached = undefined;
 }
 
 export const isProduction = () => env().NODE_ENV === "production";

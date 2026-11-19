@@ -21,17 +21,20 @@ import { BOSS_SCHEMA, declareQueues, stopProducer } from "@/server/jobs/boss";
 import type { JobPayloads, QueueName } from "@/server/jobs/queues";
 import {
   applySchedules,
+  BACKUP_CONFIG_CHECK_MS,
   CATCH_UP_AFTER_HOURS,
   CATCH_UP_QUEUES,
   DAILY_QUEUES,
   lastJobCreatedAt,
   scheduleDailyRun,
   skippedByMove,
+  syncBackupSchedule,
 } from "@/server/jobs/schedule";
 import { recoverStuckWork } from "@/server/jobs/sweep";
 import { ffmpegTools } from "@/server/media/process";
 import { storageRoot } from "@/server/media/storage";
 import { getSettings } from "@/server/settings/service";
+import { backupConfig } from "@/server/system/backup-config";
 import { APP_VERSION, HEARTBEAT_INTERVAL_MS, writeHeartbeat } from "@/server/system/heartbeat";
 import { checkKey } from "@/server/system/keycheck";
 import { HANDLERS, type QueueHandler } from "./handlers";
@@ -64,7 +67,7 @@ function logStartup() {
   const database = new URL(e.DATABASE_URL);
   log(`JKN Motors ${APP_VERSION}, Node ${process.version}, pid ${process.pid}, NODE_ENV=${e.NODE_ENV}${e.DEMO_MODE === "on" ? ", demo" : ""}`);
   log(`database ${database.hostname}:${database.port || 5432}${database.pathname}, app ${e.APP_URL}, storage ${storageRoot()}`);
-  log(`providers: sms=${e.SMS_PROVIDER}${e.SMSAPI_TEST === "on" ? " (test mode)" : ""}, email=${e.EMAIL_PROVIDER}, push=${e.PUSH_PROVIDER}; backups ${e.BACKUP_DAILY_AT}`);
+  log(`providers: sms=${e.SMS_PROVIDER}${e.SMSAPI_TEST === "on" ? " (test mode)" : ""}, email=${e.EMAIL_PROVIDER}, push=${e.PUSH_PROVIDER}`);
   for (const p of configProblems()) (p.level === "error" ? console.error : console.warn)(`[worker] configuration ${p.level}: ${p.detail}`);
 }
 
@@ -107,7 +110,14 @@ async function main() {
   }
 
   let dailyRunAt = (await getSettings("reminders")).dailyRunAt;
-  await applySchedules(boss, { dailyRunAt, backupAt: env().BACKUP_DAILY_AT });
+  // Backups as set in Panel techniczny → Kopie zapasowe (until the first save there: BACKUP_* in .env).
+  const backups = await backupConfig();
+  let backupAt = backups.dailyAt;
+  await applySchedules(boss, { dailyRunAt, backupAt });
+  log(
+    `backups ${backupAt === "off" ? "off" : `daily at ${backupAt}`} into ${backups.dir} (keep ${backups.keep})` +
+      `${backups.mirrorDir ? `, second copy into ${backups.mirrorDir} (keep ${backups.mirrorKeep})` : ", no second copy"}; set in ${backups.source === "panel" ? "the admin panel" : ".env"}`,
+  );
 
   const ffmpeg = ffmpegTools() !== null;
   const beat = () => writeHeartbeat({ startedAt, ffmpeg }).catch((err: unknown) => console.error("[worker] heartbeat not written:", err));
@@ -151,7 +161,25 @@ async function main() {
   const firstCheck = setTimeout(check, FIRST_CHECK_DELAY_MS);
   const checkTimer = setInterval(check, CHECK_INTERVAL_MS);
 
+  // The backup time changed in the panel: reschedule within a minute, without a restart.
+  let syncingBackups = false;
+  const backupTimer = setInterval(() => {
+    if (syncingBackups) return;
+    syncingBackups = true;
+    syncBackupSchedule(boss, backupAt)
+      .then((next) => {
+        if (next !== backupAt) log(`backup time changed from ${backupAt} to ${next}`);
+        backupAt = next;
+      })
+      .catch((err: unknown) => console.error("[worker] backup schedule not updated:", err))
+      .finally(() => {
+        syncingBackups = false;
+      });
+  }, BACKUP_CONFIG_CHECK_MS);
+
   log(`ready (daily run ${dailyRunAt}, maintenance and backups scheduled)`);
+  // npm run serve shows the worker as ready (run/status.json). The callback keeps a closed channel from becoming an uncaught error.
+  if (process.env.JKN_SUPERVISOR === "1" && process.send) process.send("jkn:ready", undefined, {}, () => undefined);
 
   let stopping = false;
   const shutdown = async (reason: string) => {
@@ -160,6 +188,7 @@ async function main() {
     log(`${reason}, stopping…`);
     clearInterval(heartbeatTimer);
     clearInterval(checkTimer);
+    clearInterval(backupTimer);
     clearTimeout(firstCheck);
     try {
       // Lets jobs in progress (a send, a video) finish for up to 20 s.

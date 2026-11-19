@@ -1,25 +1,29 @@
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { copyFile, mkdir, readdir, readFile, rename, rm, stat, statfs, writeFile } from "node:fs/promises";
+import { copyFile, lstat, mkdir, readdir, readFile, rename, rm, stat, statfs, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Client } from "pg";
 import { warsawClock, warsawDay, warsawTime } from "@/lib/calendar";
 import { env } from "../env";
 import { storageRoot } from "../media/storage";
+import { backupConfig, type BackupConfig } from "./backup-config";
 import { keyFingerprint } from "./keycheck";
 import { databaseInfo, describeLocale, migrationStatus, type Queryable } from "./migrations";
-import { setSystemState, type BackupLast, type InstallationState } from "./state";
+import { setSystemState, type BackupLast, type BackupMirrorResult, type InstallationState } from "./state";
 
 /**
  * Backups: `npm run db:backup`, the worker's daily run and the admin's manual
- * run all write one jkn-backup-YYYY-MM-DD_HHmm.tar.gz into BACKUP_DIR with
+ * run all write one jkn-backup-YYYY-MM-DD_HHmm.tar.gz into the backup folder with
  *   manifest.json   program version, last migration, SESSION_SECRET check, row counts
  *   database.dump   pg_dump of the whole database (public, drizzle and pgboss,
  *                   so queued messages and media jobs survive), custom format
  *   storage/        a copy of the whole STORAGE_DIR: media/ and uploads/
  *                   (videos that were never converted live only in uploads/)
- * and keep the newest BACKUP_KEEP of them. `npm run db:restore`
+ * and keep the newest `keep` of them; with a second-copy folder set, the
+ * archive is then copied there too ("Kopia dodatkowa"). Folder, retention,
+ * time and second copy come from backupConfig() (Panel techniczny → Kopie
+ * zapasowe; until the first save, BACKUP_* in .env). `npm run db:restore`
  * (scripts/restore.ts) puts one back. A backup is useless without the same
  * SESSION_SECRET, which lives in .env, not in the backup.
  */
@@ -48,6 +52,12 @@ export type BackupManifest = {
   vapidPublicKey: string | null;
 };
 
+/**
+ * BACKUP_DIR from .env only: the initial default. The folder in effect is
+ * `(await backupConfig()).dir` (src/server/system/backup-config.ts), which the
+ * admin may have changed in Panel techniczny.
+ * @deprecated Use backupConfig().
+ */
 export function backupDir(): string {
   return path.resolve(env().BACKUP_DIR);
 }
@@ -83,9 +93,30 @@ export function backupsToDelete(names: string[], keep: number): string[] {
     .map((b) => b.name);
 }
 
-/** Newest first. */
-export async function listBackups(): Promise<{ file: string; bytes: number; at: string }[]> {
-  const dir = backupDir();
+/**
+ * The full path of backup `name` in `folder`, or null unless `name` is exactly
+ * a backup file name (no folders, no "..", nothing else): safe for a name
+ * that came from a request.
+ */
+export function backupFilePath(folder: string, name: string): string | null {
+  if (!parseBackupName(name)) return null;
+  const root = path.resolve(folder);
+  const file = path.resolve(root, name);
+  return path.dirname(file) === root ? file : null;
+}
+
+/** Backup `name` in `folder` when it exists as a regular file (not a folder, not a link), else null. */
+export async function findBackupFile(folder: string, name: string): Promise<{ path: string; bytes: number } | null> {
+  const file = backupFilePath(folder, name);
+  if (!file) return null;
+  const info = await lstat(file).catch(() => null);
+  return info?.isFile() ? { path: file, bytes: info.size } : null;
+}
+
+export type BackupFile = { file: string; bytes: number; at: string };
+
+/** The backup files in `dir`, newest first (none when the folder doesn't exist). */
+export async function listBackups(dir: string): Promise<BackupFile[]> {
   const found: { file: string; bytes: number; at: string; parsed: Parsed }[] = [];
   for (const name of await fileNames(dir)) {
     const parsed = parseBackupName(name);
@@ -281,13 +312,26 @@ export async function extractBackup(archive: string, into: string) {
   await runTool(systemTar(), ["-xzf", path.relative(into, archive) || archive], { cwd: into });
 }
 
-async function freeBytes(dir: string): Promise<number | null> {
-  try {
-    const s = await statfs(dir);
-    return Number(s.bavail) * Number(s.bsize);
-  } catch {
-    return null;
+export type DiskSpace = { freeBytes: number; totalBytes: number };
+
+/** Free and total space of the disk holding `dir`, or its nearest existing parent (null: unknown). */
+export async function diskSpace(dir: string): Promise<DiskSpace | null> {
+  let current = path.resolve(dir);
+  for (;;) {
+    try {
+      const s = await statfs(current);
+      return { freeBytes: Number(s.bavail) * Number(s.bsize), totalBytes: Number(s.blocks) * Number(s.bsize) };
+    } catch {
+      // Not created yet: try the parent folder.
+    }
+    const parent = path.dirname(current);
+    if (parent === current) return null;
+    current = parent;
   }
+}
+
+async function freeBytes(dir: string): Promise<number | null> {
+  return (await diskSpace(dir))?.freeBytes ?? null;
 }
 
 const PARTIAL = /^\.?jkn-(backup|restore)-.*\.partial$/;
@@ -302,8 +346,8 @@ async function removeStalePartials(dir: string) {
   }
 }
 
-async function writeBackup(at: Date): Promise<{ file: string; bytes: number }> {
-  const dir = backupDir();
+async function writeBackup(at: Date, config: BackupConfig): Promise<{ file: string; bytes: number }> {
+  const dir = config.dir;
   const storage = storageRoot();
   const storageInfo = await stat(storage).catch(() => null);
   if (storageInfo && !storageInfo.isDirectory()) throw new Error(`STORAGE_DIR (${storage}) is not a folder`);
@@ -326,7 +370,7 @@ async function writeBackup(at: Date): Promise<{ file: string; bytes: number }> {
     const needed = 2 * (Number(size[0].bytes) + (await treeStats(storage)).bytes) + 256 * MB;
     const free = await freeBytes(dir);
     if (free !== null && free < needed) {
-      throw new Error(`not enough free space in BACKUP_DIR (${dir}): about ${formatBytes(needed)} needed, ${formatBytes(free)} free`);
+      throw new Error(`not enough free space in the backup folder (${dir}): about ${formatBytes(needed)} needed, ${formatBytes(free)} free`);
     }
     await mkdir(work);
 
@@ -388,9 +432,9 @@ async function writeBackup(at: Date): Promise<{ file: string; bytes: number }> {
     const { size: bytes } = await stat(path.join(dir, name));
 
     // Old ones go only after a good new one exists.
-    for (const old of backupsToDelete(await fileNames(dir), env().BACKUP_KEEP)) {
+    for (const old of backupsToDelete(await fileNames(dir), config.keep)) {
       await rm(path.join(dir, old), { force: true });
-      console.log(`[backup] removed ${old} (BACKUP_KEEP=${env().BACKUP_KEEP})`);
+      console.log(`[backup] removed ${old} (keeping the newest ${config.keep})`);
     }
     return { file: name, bytes };
   } finally {
@@ -404,19 +448,66 @@ function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
+/** Room kept free on the second-copy disk on top of the archive itself. */
+const MIRROR_MARGIN_BYTES = 64 * MB;
+
 /**
- * Write one backup into BACKUP_DIR. Never throws for an ordinary failure:
- * the outcome is returned and stored in system_state "backup.last" either way.
+ * The second copy ("Kopia dodatkowa"): copy a finished archive into
+ * `mirrorDir` (as .partial, renamed once complete and the same size, so a
+ * half-copied file never looks like a backup), then keep the newest `keep`
+ * backups there; other files in that folder are never touched. Never throws:
+ * a failure is returned (and must not fail the backup itself).
  */
-export async function createBackup(opts: { reason: BackupLast["reason"] }): Promise<BackupLast> {
+export async function mirrorBackup(archive: string, mirrorDir: string, keep: number): Promise<BackupMirrorResult> {
+  const name = path.basename(archive);
+  let partial: string | null = null;
+  let copied = false;
+  try {
+    await mkdir(mirrorDir, { recursive: true });
+    await removeStalePartials(mirrorDir);
+    const { size } = await stat(archive);
+    const free = await freeBytes(mirrorDir);
+    if (free !== null && free < size + MIRROR_MARGIN_BYTES) {
+      throw new Error(`not enough free space in the second-copy folder (${mirrorDir}): ${formatBytes(size + MIRROR_MARGIN_BYTES)} needed, ${formatBytes(free)} free`);
+    }
+    partial = path.join(mirrorDir, `${name}.partial`);
+    await copyFile(archive, partial);
+    const { size: written } = await stat(partial);
+    if (written !== size) throw new Error(`the copy in ${mirrorDir} is incomplete (${written} of ${size} bytes)`);
+    await rename(partial, path.join(mirrorDir, name));
+    partial = null;
+    copied = true;
+    // Old ones go only after the new copy is complete.
+    for (const old of backupsToDelete(await fileNames(mirrorDir), keep)) {
+      await rm(path.join(mirrorDir, old), { force: true });
+      console.log(`[backup] removed ${old} from the second copy (keeping the newest ${keep})`);
+    }
+    return { ok: true, dir: mirrorDir, file: name, error: null };
+  } catch (err) {
+    if (partial) await rm(partial, { force: true }).catch(() => undefined);
+    const error = copied ? `copied, but old copies could not be removed: ${errorMessage(err)}` : errorMessage(err);
+    console.error(`[backup] second copy into ${mirrorDir} failed: ${error}`);
+    return { ok: false, dir: mirrorDir, file: copied ? name : null, error };
+  }
+}
+
+/**
+ * Write one backup into the backup folder (backupConfig(), or `config`), then
+ * its second copy when one is set. Never throws for an ordinary failure: the
+ * outcome is returned and stored in system_state "backup.last" either way.
+ */
+export async function createBackup(opts: { reason: BackupLast["reason"]; config?: BackupConfig }): Promise<BackupLast> {
   const at = new Date();
   let result: BackupLast;
   try {
-    const { file, bytes } = await writeBackup(at);
-    result = { at: at.toISOString(), ok: true, reason: opts.reason, file, bytes, durationMs: Date.now() - at.getTime(), error: null };
+    const config = opts.config ?? (await backupConfig());
+    const { file, bytes } = await writeBackup(at, config);
+    const durationMs = Date.now() - at.getTime();
+    const mirror = config.mirrorDir ? await mirrorBackup(path.join(config.dir, file), config.mirrorDir, config.mirrorKeep) : null;
+    result = { at: at.toISOString(), ok: true, reason: opts.reason, file, bytes, durationMs, error: null, mirror };
   } catch (err) {
     console.error(`[backup] failed: ${errorMessage(err)}`);
-    result = { at: at.toISOString(), ok: false, reason: opts.reason, file: null, bytes: null, durationMs: Date.now() - at.getTime(), error: errorMessage(err) };
+    result = { at: at.toISOString(), ok: false, reason: opts.reason, file: null, bytes: null, durationMs: Date.now() - at.getTime(), error: errorMessage(err), mirror: null };
   }
   try {
     await setSystemState("backup.last", result);

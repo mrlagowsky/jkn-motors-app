@@ -27,6 +27,7 @@
     "db:restore": "tsx --env-file-if-exists=.env scripts/restore.ts",
     "db:check": "tsx scripts/check-migrations.ts",
     "serve": "tsx scripts/serve.ts",
+    "control": "tsx scripts/control.ts",
     "admin:create": "tsx --env-file-if-exists=.env scripts/create-admin.ts",
     "admin:reset": "tsx --env-file-if-exists=.env scripts/admin-reset.ts",
     "dev:totp": "tsx --env-file-if-exists=.env scripts/dev-totp.ts",

@@ -5,7 +5,7 @@
  * photo/video upload queue (spec §10, §13).
  */
 // Bumping it drops every cache once; the static cache also renews itself per build (checkBuild).
-const VERSION = "jkn-v4";
+const VERSION = "jkn-v5";
 // Registered as /sw.js?dev=1 by `next dev`, whose chunk URLs are not
 // content-hashed: caching them would serve stale code after every edit.
 const DEV = new URL(self.location.href).searchParams.has("dev");
@@ -13,12 +13,21 @@ const STATIC_CACHE = `${VERSION}-static`;
 const PAGES_CACHE = `${VERSION}-pages`;
 const MAX_PAGES = 40;
 const OFFLINE_URL = "/offline.html";
+// "We're updating" (bilingual): the server is restarting or being updated, or
+// the computer behind it is off. The front proxy of `npm run serve` answers
+// it at this address at any time, so it is cached here for when nothing answers.
+const MAINTENANCE_URL = "/maintenance.html";
+// Set on the maintenance answers of the front proxy and of the Cloudflare Worker (deploy/cloudflare).
+const MAINTENANCE_HEADER = "X-JKN-Maintenance";
 const PRECACHE = [
   OFFLINE_URL,
+  MAINTENANCE_URL,
   "/brand/logo/jkn-logo-bez-hasla-biale.svg",
   "/brand/logo/jkn-logo-pelne-biale.svg",
   "/icons/icon-192.png",
 ];
+// The server can't answer (502/503/504), or Cloudflare can't reach it (520–530: the computer is off or rebooting).
+const unavailable = (status) => status === 502 || status === 503 || status === 504 || (status >= 520 && status <= 530);
 
 // Build chunks are content-hashed, so each upgrade would add its own to the
 // static cache forever, and cached brand files would never change. The server
@@ -34,7 +43,11 @@ async function checkBuild() {
   lastBuildCheck = Date.now();
   try {
     const response = await fetch(BUILD_URL, { cache: "no-store" });
-    if (!response.ok) return;
+    if (!response.ok) {
+      // Restarting or being updated: the next navigation asks again.
+      lastBuildCheck = 0;
+      return;
+    }
     const { build } = await response.json();
     if (!build) return;
     const meta = await caches.open(META_CACHE);
@@ -45,7 +58,7 @@ async function checkBuild() {
       const cache = await caches.open(STATIC_CACHE);
       const keep = new Set(PRECACHE.map((p) => new URL(p, self.location.origin).href));
       for (const old of await cache.keys()) if (!keep.has(old.url)) await cache.delete(old);
-      // A new logo or offline page; the old copies stay if this fails.
+      // A new logo, offline or maintenance page; the old copies stay if this fails.
       await Promise.all(PRECACHE.map((p) => fetch(p, { cache: "no-store" }).then((r) => (r.ok ? cache.put(p, r) : undefined)).catch(() => undefined)));
     }
     await meta.put(BUILD_URL, new Response(JSON.stringify({ build }), { headers: { "Content-Type": "application/json" } }));
@@ -120,16 +133,25 @@ self.addEventListener("fetch", (event) => {
   if (request.mode === "navigate") event.waitUntil(checkBuild());
 
   // Pages: network first. Recently opened records (customers, cars, visits)
-  // stay readable offline (spec §13); everything else falls back to the
-  // offline page. The page cache is cleared at sign-out, and whenever a
-  // sign-in page opens: a session that expired or was revoked (a lost phone)
-  // ends up there, and its pages must not stay readable offline.
+  // stay readable offline (spec §13). Without one: the maintenance page when
+  // the server is down or unreachable while the phone is online, the offline
+  // page when the phone itself has no network. The page cache is cleared at
+  // sign-out, and whenever a sign-in page opens: a session that expired or was
+  // revoked (a lost phone) ends up there, and its pages must not stay readable offline.
   if (request.mode === "navigate") {
     if (/^\/(logowanie|zespol\/logowanie|aktywacja)(\/|$)/.test(url.pathname)) event.waitUntil(caches.delete(PAGES_CACHE));
     const readable = /^\/(klienci|pojazdy|wizyty|garaz|warsztat)(\/|$)/.test(url.pathname);
+    const cachedPage = async () => (readable && (await caches.match(request, { cacheName: PAGES_CACHE }))) || undefined;
     event.respondWith(
       fetch(request)
-        .then((response) => {
+        .then(async (response) => {
+          if (unavailable(response.status)) {
+            const page = await cachedPage();
+            if (page) return page;
+            // Already the maintenance page (the front proxy while restarting): show it as it came.
+            if (response.headers.get(MAINTENANCE_HEADER)) return response;
+            return (await caches.match(MAINTENANCE_URL)) || response;
+          }
           if (readable && response.ok && response.type === "basic") {
             const copy = response.clone();
             caches.open(PAGES_CACHE).then(async (cache) => {
@@ -140,7 +162,13 @@ self.addEventListener("fetch", (event) => {
           }
           return response;
         })
-        .catch(async () => (readable && (await caches.match(request, { cacheName: PAGES_CACHE }))) || caches.match(OFFLINE_URL)),
+        .catch(
+          async () =>
+            (await cachedPage()) ||
+            // Online but no answer: the server (or the computer) is restarting.
+            (self.navigator.onLine && (await caches.match(MAINTENANCE_URL))) ||
+            caches.match(OFFLINE_URL),
+        ),
     );
     return;
   }

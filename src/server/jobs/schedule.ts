@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import type { PgBoss } from "pg-boss";
 import { TZ } from "@/lib/calendar";
 import { db } from "../db/client";
+import { backupConfig } from "../system/backup-config";
 import { BOSS_SCHEMA } from "./boss";
 import { QUEUES, type JobPayloads, type QueueName } from "./queues";
 
@@ -36,12 +37,31 @@ export async function scheduleDailyRun(boss: Scheduler, dailyRunAt: string) {
   for (const queue of DAILY_QUEUES) await scheduleAt(boss, queue, dailyRunAt, null);
 }
 
+/** The daily backup at `backupAt` (Europe/Warsaw "HH:MM"), or no schedule for "off". */
+export async function scheduleBackup(boss: Scheduler, backupAt: string) {
+  if (backupAt === "off") await boss.unschedule(QUEUES.systemBackup);
+  else await scheduleAt(boss, QUEUES.systemBackup, backupAt, { reason: "scheduled" });
+}
+
 /** Every recurring job: the daily run, nightly maintenance and the backup (unless "off"). */
 export async function applySchedules(boss: Scheduler, opts: { dailyRunAt: string; backupAt: string }) {
   await scheduleDailyRun(boss, opts.dailyRunAt);
   await scheduleAt(boss, QUEUES.maintenance, MAINTENANCE_AT, null);
-  if (opts.backupAt === "off") await boss.unschedule(QUEUES.systemBackup);
-  else await scheduleAt(boss, QUEUES.systemBackup, opts.backupAt, { reason: "scheduled" });
+  await scheduleBackup(boss, opts.backupAt);
+}
+
+/** How often the worker re-reads the backup time (Panel techniczny → Kopie zapasowe). */
+export const BACKUP_CONFIG_CHECK_MS = 60_000;
+
+/**
+ * Follow the backup time saved in the panel without a restart: re-read it
+ * (src/server/system/backup-config.ts) and reschedule when it differs from
+ * `current`, the time this worker applied last. Returns the time in effect.
+ */
+export async function syncBackupSchedule(boss: Scheduler, current: string | null): Promise<string> {
+  const { dailyAt } = await backupConfig();
+  if (dailyAt !== current) await scheduleBackup(boss, dailyAt);
+  return dailyAt;
 }
 
 /**

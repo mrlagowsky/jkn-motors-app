@@ -18,7 +18,7 @@ export const QUEUES = {
   quotesExpire: "quotes.expire",
   /** One run of a campaign: audience, consent filter, caps, spread over days. */
   campaignRun: "campaign.run",
-  /** Database backup (src/server/system/backup.ts): daily at BACKUP_DAILY_AT, or "Zrób kopię teraz". */
+  /** Database backup (src/server/system/backup.ts): daily at the time set in Panel techniczny (until then BACKUP_DAILY_AT), or "Zrób kopię teraz". */
   systemBackup: "system.backup",
 } as const;
 

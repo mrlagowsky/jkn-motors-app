@@ -89,9 +89,11 @@ export const HANDLERS: { [Q in QueueName]: QueueHandler<Q> } = {
   [QUEUES.systemBackup]: {
     run: async (job) => {
       // A failed backup is recorded in system_state ("backup.last") and shown to the admin; no retry.
+      // Folder, retention and the second copy come from Panel techniczny → Kopie zapasowe at the time it runs.
       const last = await createBackup({ reason: job.data?.reason === "manual" ? "manual" : "scheduled" });
       if (!last.ok) console.error(`[worker] backup failed: ${last.error}`);
-      return { ok: last.ok, file: last.file, bytes: last.bytes, error: last.error };
+      else if (last.mirror && !last.mirror.ok) console.warn(`[worker] backup ok, second copy failed: ${last.mirror.error}`);
+      return { ok: last.ok, file: last.file, bytes: last.bytes, error: last.error, mirror: last.mirror ? { ok: last.mirror.ok, error: last.mirror.error } : null };
     },
   },
 };

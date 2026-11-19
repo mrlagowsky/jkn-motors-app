@@ -1,67 +1,33 @@
 import type { Metadata, Route } from "next";
 import Link from "next/link";
 import { getTranslations } from "next-intl/server";
-import type { ReactNode } from "react";
 import { ActionForm } from "@/components/ui/action-form";
-import { Card, Notice, Page, ScreenHeader, SectionTitle } from "@/components/ui/layout";
+import { Button, ButtonLink } from "@/components/ui/button";
+import { Notice, Page, ScreenHeader } from "@/components/ui/layout";
 import { formatDateTime } from "@/lib/format";
 import { requireAdmin } from "@/server/auth/next";
 import { systemStatus, type Level } from "@/server/system/status";
 import { backupNowAction, sendTestAction } from "./actions";
 import { agoParts, formatBytes } from "./format";
+import { BackupResult, Item, Section, SystemTabs, TONE, worst } from "./ui";
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getTranslations("admin.system");
   return { title: t("title") };
 }
 
-const DOT: Record<Level, string> = { ok: "bg-success", warning: "bg-warning", error: "bg-danger" };
-const TEXT: Record<Level, string> = { ok: "text-success", warning: "text-warning", error: "text-danger" };
-const TONE = { ok: "success", warning: "warning", error: "danger" } as const;
-
-/** One finding: a coloured dot (the level is also spelled out for screen readers), the text, and what to do. */
-function Item({ level, label, children, fix, fixLabel }: { level: Level; label: string; children: ReactNode; fix?: ReactNode; fixLabel: string }) {
-  return (
-    <li className="flex gap-3 py-2">
-      <span aria-hidden="true" className={`mt-[7px] h-2.5 w-2.5 shrink-0 rounded-full ${DOT[level]}`} />
-      <div className="min-w-0 flex-1">
-        <p className="break-words">
-          <span className="sr-only">{label}: </span>
-          {children}
-        </p>
-        {fix && level !== "ok" ? (
-          <p className="mt-1 text-[15px] text-muted">
-            <span className="font-semibold text-ink">{fixLabel}</span> {fix}
-          </p>
-        ) : null}
-      </div>
-    </li>
-  );
-}
-
-function Section({ title, level, levelLabel, children }: { title: string; level: Level; levelLabel: string; children: ReactNode }) {
-  return (
-    <Card>
-      <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-4">
-        <SectionTitle>{title}</SectionTitle>
-        <span className={`inline-flex items-center gap-2 text-[13px] font-semibold ${TEXT[level]}`}>
-          <span aria-hidden="true" className={`h-2.5 w-2.5 rounded-full ${DOT[level]}`} />
-          {levelLabel}
-        </span>
-      </div>
-      {children}
-    </Card>
-  );
-}
+const linkClass = "inline-flex min-h-touch items-center font-semibold underline underline-offset-4 hover:text-red2";
 
 /**
- * Stan systemu (admin): is the worker alive, can messages leave, is there a
- * recent backup, is the database and configuration in order, how much disk
- * is left — each with what to do in plain words (src/server/system/status.ts).
+ * Panel techniczny → Stan (admin): is the app server (supervisor) running,
+ * is the worker alive, can messages leave, is there a recent backup, is the
+ * database and configuration in order, how much disk is left — each with
+ * what to do in plain words (src/server/system/status.ts).
  */
 export default async function SystemStatusPage() {
   const actor = await requireAdmin();
   const t = await getTranslations("admin.system");
+  const ts = await getTranslations("admin.system.server");
   const ta = await getTranslations("admin");
   const s = await systemStatus(actor);
   const nowMs = s.at.getTime();
@@ -73,32 +39,69 @@ export default async function SystemStatusPage() {
   const item = { fixLabel: t("fix") };
   const hb = s.worker.heartbeat;
   const m = s.database.migrations;
-
-  const backupText = (() => {
-    const last = s.backup.last;
-    switch (s.backup.problem) {
-      case "missing":
-        return t("backupMissing");
-      case "failed":
-        return t("backupFailed", { date: formatDateTime(new Date(last!.at)), error: last!.error ?? "" });
-      case "stale":
-        return t("backupStale", { date: formatDateTime(new Date(last!.at)) });
-      case "late":
-        return t("backupLate", { date: formatDateTime(new Date(last!.at)) });
-      default:
-        return t("backupOk", { date: formatDateTime(new Date(last!.at)), size: last!.bytes != null ? formatBytes(last!.bytes) : "—" });
-    }
-  })();
+  const sup = s.supervisor;
+  const st = sup.status;
+  const stateLevel: Level = !st || st.state === "running" ? "ok" : st.state === "blocked" ? "error" : "warning";
 
   return (
     <Page>
       <ScreenHeader eyebrow={ta("title")} title={t("title")} lead={t("lead")} />
+      <SystemTabs current="stan" />
       <div className="space-y-6">
         <Notice tone={TONE[s.level]} role="status">
           <p className="font-bold">{t(`overall.${s.level}`)}</p>
           <p className="text-[15px] text-muted">{t("checkedAt", { date: formatDateTime(s.at) })}</p>
         </Notice>
         {s.demo ? <Notice tone="info">{t("demo")}</Notice> : !s.live ? <Notice tone="info">{t("dev")}</Notice> : null}
+
+        <Section title={ts("title")} level={sup.level} levelLabel={level(sup.level)} id="serwer">
+          <p className="mb-1 text-[15px] text-muted">{ts("lead")}</p>
+          <ul>
+            {st ? (
+              <>
+                <Item level={stateLevel} label={level(stateLevel)} fix={ts("stateFix")} {...item}>
+                  {ts("state", { state: ts(`states.${st.state}`) })}
+                </Item>
+                {st.detail ? <li className="pb-2 pl-[22px] text-[15px] break-words text-muted">{ts("detail", { detail: st.detail })}</li> : null}
+                <li className="pb-2 pl-[22px] text-[15px] text-muted">{ts("since", { date: formatDateTime(new Date(st.startedAt)), version: st.version })}</li>
+                <li className="pb-2 pl-[22px] text-[15px] text-muted">
+                  {ts("children", { web: ts(`childStates.${st.web.state}`), worker: ts(`childStates.${st.worker.state}`) })}
+                </li>
+                <Item
+                  level={sup.unplannedRestarts > 0 ? "warning" : "ok"}
+                  label={level(sup.unplannedRestarts > 0 ? "warning" : "ok")}
+                  fix={ts("restartsFix")}
+                  {...item}
+                >
+                  {sup.unplannedRestarts > 0 ? ts("restarts", { count: sup.unplannedRestarts }) : ts("restartsNone")}
+                </Item>
+                <li className="pb-2 pl-[22px] text-[15px] break-words text-muted">
+                  {st.lastRestartAt
+                    ? ts("lastRestart", { date: formatDateTime(new Date(st.lastRestartAt)), reason: st.lastRestartReason ?? "—" })
+                    : ts("lastRestartNone")}
+                </li>
+              </>
+            ) : (
+              <Item level={sup.level} label={level(sup.level)} fix={ts("notRunningFix")} {...item}>
+                {s.live ? ts("notRunningLive") : ts("notRunning")}
+              </Item>
+            )}
+          </ul>
+          <div className="mt-4 space-y-2">
+            {sup.alive ? (
+              <ButtonLink href="/admin/system/uruchom-ponownie" variant="secondary" block aria-describedby="restart-hint">
+                {ts("restart")}
+              </ButtonLink>
+            ) : (
+              <Button type="button" variant="secondary" block disabled aria-describedby="restart-hint">
+                {ts("restart")}
+              </Button>
+            )}
+            <p id="restart-hint" className="text-[15px] text-muted">
+              {sup.alive ? ts("restartHint") : ts("restartDisabled")}
+            </p>
+          </div>
+        </Section>
 
         <Section title={t("workerTitle")} level={s.worker.level} levelLabel={level(s.worker.level)}>
           <p className="mb-1 text-[15px] text-muted">{t("workerLead")}</p>
@@ -168,31 +171,14 @@ export default async function SystemStatusPage() {
         </Section>
 
         <Section title={t("backupTitle")} level={s.backup.level} levelLabel={level(s.backup.level)}>
-          <ul>
-            <Item level={s.backup.level} label={level(s.backup.level)} fix={t("backupFix")} {...item}>
-              {backupText}
-            </Item>
-          </ul>
-          <p className="text-[15px] text-muted">
+          <BackupResult last={s.backup.last} verdict={s.backup.verdict} mirrorDir={s.backup.config.mirrorDir} />
+          <p className="mt-2 text-[15px] text-muted">
             {s.backup.dailyAt === "off" ? t("backupScheduleOff") : t("backupSchedule", { time: s.backup.dailyAt, keep: s.backup.keep })}
           </p>
           <p className="text-[15px] break-all text-muted">{t("backupDir", { dir: s.backup.dir })}</p>
-          <h3 className="label mt-4 mb-2 text-muted">{t("backupFiles")}</h3>
-          {s.backup.files.length === 0 ? (
-            <p className="text-[15px] text-muted">{t("backupNoFiles")}</p>
-          ) : (
-            <ul className="divide-y divide-line rounded-card border border-line">
-              {s.backup.files.map((f) => (
-                <li key={f.file} className="flex flex-wrap items-baseline justify-between gap-x-4 px-4 py-2 text-[15px]">
-                  <span className="min-w-0 break-all">{f.file}</span>
-                  <span className="shrink-0 text-muted tabular-nums">
-                    {formatDateTime(new Date(f.at))} · {formatBytes(f.bytes)}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
-          <p className="mt-3 text-[15px] text-muted">{t("backupCopyHint")}</p>
+          <Link href="/admin/system/kopie" className={linkClass}>
+            {t("backupOpen")}
+          </Link>
           <div className="mt-4 space-y-2">
             {!s.worker.alive ? <p className="text-[15px] text-warning">{t("backupWorkerDown")}</p> : null}
             <ActionForm action={backupNowAction} submitLabel={t("backupNow")} />
@@ -331,8 +317,4 @@ export default async function SystemStatusPage() {
       </div>
     </Page>
   );
-}
-
-function worst(a: Level, b: Level): Level {
-  return a === "error" || b === "error" ? "error" : a === "warning" || b === "warning" ? "warning" : "ok";
 }

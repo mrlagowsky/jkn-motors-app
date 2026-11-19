@@ -9,8 +9,9 @@ type HeaderSource = { get(name: string): string | null };
  * put anything there, which would let it dodge every per-IP limit and forge
  * the IPs kept in sessions, the audit log and quote decisions.
  * - "cloudflare": CF-Connecting-IP, set by Cloudflare for every request.
- * - "proxy": the right-most X-Forwarded-For entry, the one our own reverse
- *   proxy (on this computer) appended.
+ * - "proxy": the right-most X-Forwarded-For entry, the one our own proxy on
+ *   this computer appended: under `npm run serve` its front proxy
+ *   (src/server/system/front-proxy.ts) appends the address that connected to it.
  * - "none": nothing trustworthy, so no address.
  * Anything that isn't a valid IP address gives null.
  */
