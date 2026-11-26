@@ -190,4 +190,4 @@ The owner's feedback after the first live week, with his decisions of 26.11.2026
 ### Missing / next
 - "Zmień datę wpisu" for historic entries (Q70); owner dashboard and revenue shares (Q71).
 - After the update the admin checks Zespół, Do kontaktu assignments, the mileage-question templates and cars archived as sold — see the release notes.
-- Owner questions Q58 (paper-card numbers, **before** the deploy) and Q59–Q70.
+- Owner questions Q59–Q70 (Q58 answered: no paper numbers, 2026 starts at 1/2026).

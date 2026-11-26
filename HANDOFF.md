@@ -8,8 +8,8 @@ Paste this into a new Claude Code session opened in the app folder. Project rule
 - **Production:** the workshop's Windows 11 PC, installed from `feature-builder` around 19.11.2026. It runs **1.0.0 at commit 93c7fac** with real customers, cars, zlecenia and staff. Address `https://jknmotorsapp.com` (Cloudflare DNS). The Cloudflare Tunnel public hostname points to **`http://127.0.0.1:3000`**, not `localhost`: cloudflared on Windows resolved `localhost` to `::1` and returned 502 (Q45 answered).
 - **1.1.0** is the owner's feedback of 26.11.2026, with his final decisions recorded in A-72 … A-91. It was built in two waves of parallel agents in this working tree on `feature-builder`; `package.json` says 1.1.0.
   - The build added migrations `drizzle/0010_feedback_schema.sql`, `drizzle/0011_feedback_data.sql` and their snapshots, plus new routes and files.
-  - When this was written, none of it was committed: check `git status` / `git log`.
-  - **Do not commit or push without the user's explicit OK.**
+  - Committed on `feature-builder` (release commit 9cfd074 + a docs follow-up) and pushed to `origin/feature-builder` with the user's OK on 26.11.2026. Not yet deployed on the server.
+  - **Do not push or deploy anything further without the user's explicit OK.**
 - 1.0 operations work (commit 4fc20c3) is live: supervisor with maintenance page, `npm run control`, Panel techniczny (Stan, Kopie zapasowe), Windows scripts. See progress.md, "Server operations".
 
 ## What 1.1.0 contains
@@ -38,17 +38,15 @@ Details are in progress.md and A-72 … A-94.
 
 ## What is verified
 
-- Each package ran these on its own test database, and all were green:
-  - `npm run typecheck`
-  - `npm run lint`
-  - the full vitest suite (last runs: 61 files, 529 tests; baseline 395)
-- `npm run db:check` passes (12 migrations).
+- On the final merged tree (26.11.2026): `npm run typecheck`, `npm run lint`, `npm run db:check` (12 migrations), the full vitest suite (61 files, 545 tests; baseline 395), `npm run build` and the full Playwright suite in one run (32 scenarios, incl. the new check-in-mobile, historic-entry, mileage-intervals, ownership, prices and workshop specs) — all green.
+- Upgrade rehearsal: a worktree of 93c7fac seeded demo data plus old-shape extras (historic entries that took numbers, a cancelled order, brake fluid with torque); the new `scripts/migrate.ts` migrated it in 1.7 s (numbers 1/2026 … 8/2026 gapless, historic entries NULL with previous_number, capabilities and torque fixed, audit rows), `db:seed` added 3 templates and was idempotent; the production build then ran against that database.
+- Checked by hand in the browser at 375 px on that upgraded database: `/zadania`, the order screen in the workshop view, the batch form (no layout shift, "bez ceny" footer, sticky bars), `/przyjecie`, check-in errors, the historic-entry due preview, the office car page.
 - `tests/integration/feedback-migration.test.ts` runs the shipped `0011` SQL on pre-release-shape data:
   - it changes nothing on an empty database;
   - a second run changes nothing;
   - the next check-in continues the numbering.
 - `update-app.ps1 -DryRun` passes on the dev copy, and every `scripts/windows/*.ps1` file parses in PowerShell 5.1.
-- A review's confirmed findings were fixed. These fixes are in the working tree; re-run the suite after them:
+- An adversarial review's 14 confirmed findings were fixed (covered by the runs above):
   - The batch form's chips bar keeps its height at 0 lines.
   - The footer shows "bez ceny" instead of 0,00 zł.
   - A quick-add chip no longer drops an unsent batch draft.
@@ -65,25 +63,15 @@ Details are in progress.md and A-72 … A-94.
 
 ## What is NOT verified yet (do this first)
 
-1. Run the whole suite once on one test database over the merged tree: `npm run typecheck`, `npm run lint`, `npm test`, `npm run db:check`. Then `npm run build` and `npm run test:e2e`.
-   - New specs: `check-in-mobile`, `historic-entry`, `mileage-intervals`, `ownership`, `prices`, `workshop`.
-   - Updated specs: `phase0`, `phase1`, `flows.ts`.
-   - None of these has ever run.
-2. Check in a browser at 375 px:
-   - the batch form and its sticky bars;
-   - `/zadania` and `/przyjecie`;
-   - the order screen in the workshop view;
-   - the owner card, the `/pojazdy/[id]/wlasciciel` page and the interval card;
-   - `/garaz/przebieg` and the `/s` mileage page;
-   - the centred logo;
-   - the build banner.
-   - Do a real iPhone/Android PWA pass on a production build.
-3. Rehearse the update on a restored copy of real data, on a second folder as Administrator: `-AppDir`, `-RunDir`, `-TaskName`. The new `update-app.ps1` has never had a real (non-dry) run.
-4. **Before the deploy:** ask the owner Q58. If 2026 paper cards already carry numbers, `0011` needs an offset before it runs.
+1. A real iPhone/Android pass (installed PWA) on the production build after the deploy; e2e ran on Chromium (Pixel 7 / 375 px emulation) only.
+2. Screens not opened by hand (covered only by e2e): the owner card and `/pojazdy/[id]/wlasciciel`, the interval card and `/pojazdy/[id]/interwal`, `/garaz/przebieg`, the `/s` mileage page, the build banner.
+3. The new `update-app.ps1` has never had a real (non-dry) run; its first real use is the update after 1.1.0 (this deploy runs the server's old script). Optional: a rehearsal as Administrator on a second folder (`-AppDir`, `-RunDir`, `-TaskName`).
+4. The migration was rehearsed on demo data, not on a copy of the live database.
+5. Q58 answered (no paper order numbers): `0011` runs unchanged.
 
 ## Deploying 1.1.0 (owner's steps: docs/releases/1.1.0.md, INSTALL.md §12)
 
-- Push the release to `origin/feature-builder` as a fast-forward of 93c7fac, with every untracked file (drizzle 0010/0011 + meta, new routes, components, tests). Only with the user's OK.
+- The release is on `origin/feature-builder` (pushed 26.11.2026, fast-forward of 93c7fac).
 - On the server, outside opening hours, as Administrator:
   ```powershell
   powershell -ExecutionPolicy Bypass -File scripts\windows\update-app.ps1 -Branch feature-builder

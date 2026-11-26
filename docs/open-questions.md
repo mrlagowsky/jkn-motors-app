@@ -77,7 +77,7 @@ These numbers are cited in [docs/INSTALL.md](INSTALL.md). Q51, Q53 and Q55 are n
 
 | # | Question | Default used until answered |
 |---|---|---|
-| Q58 | **Before the 1.1.0 update:** were 2026 paper cards already given order numbers? If yes, from which number should 2026 continue? | 2026 starts at 1/2026 (no offset). An offset would need a change in `drizzle/0011_feedback_data.sql` **before** it runs on the server (A-73) |
+| Q58 | **Before the 1.1.0 update:** were 2026 paper cards already given order numbers? If yes, from which number should 2026 continue? | **answered (26.11.2026): no** — paper cards had no order numbers; 2026 starts at 1/2026, `0011` runs unchanged (A-73) |
 | Q59 | Should `/zlecenia/…` addresses be added next to `/wizyty/…`? | No: addresses stay `/wizyty/…` (A-72) |
 | Q60 | May mechanics in the workshop view add a customer or a car that isn't in the system yet? | No: the screen says "Nie ma auta w systemie? Poproś biuro o dodanie klienta i auta." (A-75) |
 | Q61 | May a mechanic in the workshop view restore an archived car at check-in? | No: "Poproś biuro o przywrócenie auta z archiwum." |
