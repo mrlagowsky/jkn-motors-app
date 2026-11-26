@@ -19,6 +19,15 @@ export function sumTotals(items: { labourNetGrosze: number; partsNetGrosze: numb
   return { net, vat: gross - net, gross };
 }
 
+/** 0 grosze = price not entered (F4): never shown to the customer. */
+export const priceOrNull = (grosze: number): number | null => (grosze > 0 ? grosze : null);
+
+/** Sum of the items, or null when nothing is priced (F4: a 0 total is never shown to the customer). */
+export function pricedTotals(items: { labourNetGrosze: number; partsNetGrosze: number; grossGrosze: number }[]) {
+  const t = sumTotals(items);
+  return t.gross > 0 ? t : null;
+}
+
 /** "1 234,56" / "1234.5" / "150" → grosze, or null when empty/invalid. */
 export function parseMoneyInput(raw: string): number | null {
   const v = raw.replace(/\s/g, "").replace(/zł$/i, "").replace(",", ".");

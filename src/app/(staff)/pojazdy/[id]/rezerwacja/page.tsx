@@ -8,7 +8,7 @@ import { Notice, Page, ScreenHeader } from "@/components/ui/layout";
 import { BOOKING_SERVICES, dropOffHours } from "@/lib/booking";
 import { addDaysToDay, warsawDay } from "@/lib/calendar";
 import { formatHour } from "@/lib/format";
-import { requireStaff } from "@/server/auth/next";
+import { requireOfficeView } from "@/server/auth/next";
 import { bookingConfig, listBays } from "@/server/booking/service";
 import { now } from "@/server/clock";
 import { isDomainError } from "@/server/errors";
@@ -29,7 +29,7 @@ const LENGTHS = [1, 2, 3, 4, 6, 10, 20];
  * long it holds the bay. The customer is told at once.
  */
 export default async function StaffBookingPage({ params }: PageProps<"/pojazdy/[id]/rezerwacja">) {
-  const actor = await requireStaff();
+  const actor = await requireOfficeView();
   const { id } = await params;
   let data;
   try {
@@ -40,14 +40,23 @@ export default async function StaffBookingPage({ params }: PageProps<"/pojazdy/[
   }
   const t = await getTranslations("booking");
   const ts = await getTranslations("bookingServices");
+  const to = await getTranslations("vehicleOwner");
   const [config, bays] = await Promise.all([bookingConfig(), listBays()]);
   const { vehicle, owner } = data;
   const tomorrow = addDaysToDay(warsawDay(now()), 1);
 
   return (
     <Page narrow>
-      <ScreenHeader eyebrow={`${vehicle.make} ${vehicle.model}${vehicle.plate ? ` · ${vehicle.plate}` : ""} · ${owner.firstName} ${owner.lastName}`.trim()} title={t("newTitle")} lead={t("newLead")} />
-      {!config.enabled ? (
+      <ScreenHeader eyebrow={`${vehicle.make} ${vehicle.model}${vehicle.plate ? ` · ${vehicle.plate}` : ""}${owner ? ` · ${owner.firstName} ${owner.lastName}` : ""}`.trim()} title={t("newTitle")} lead={t("newLead")} />
+      {!owner ? (
+        // A car without an owner can't be booked (vehicle_no_owner): attach it first.
+        <Notice tone="warning">
+          {actor.user.role === "admin" ? to("bookingNoOwner") : to("bookingNoOwnerAsk")}{" "}
+          {actor.user.role === "admin" && (
+            <Link href={`/pojazdy/${vehicle.id}/wlasciciel` as Route} className="font-semibold underline underline-offset-4">{to("attach")}</Link>
+          )}
+        </Notice>
+      ) : !config.enabled ? (
         <Notice tone="warning">
           {t("disabled")}{" "}
           {actor.user.role === "admin" && (

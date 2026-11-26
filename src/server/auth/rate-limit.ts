@@ -72,7 +72,8 @@ export function perIp(ip: string | null, limit: (ip: string) => Limit): Limit[] 
   return ip ? [limit(ip)] : [];
 }
 
-export type CustomerAction = "booking" | "reschedule" | "request" | "question";
+/** "mileage": a customer's own mileage updates (they move reminder timing and can trigger a message). */
+export type CustomerAction = "booking" | "reschedule" | "request" | "question" | "mileage";
 
 const MINUTES_15 = 15 * 60;
 const DAY = 24 * 3600;
@@ -98,6 +99,8 @@ export const LIMITS = {
   inviteAcceptAll: (): Limit => ({ key: "invite:all", max: 100, windowSeconds: MINUTES_15 }),
   customerActionBurst: (action: CustomerAction, userId: string): Limit => ({ key: `cust:${action}:burst:${userId}`, max: 5, windowSeconds: 10 * 60 }),
   customerActionDaily: (action: CustomerAction, userId: string): Limit => ({ key: `cust:${action}:day:${userId}`, max: 20, windowSeconds: DAY }),
+  /** Writes through one mileage-question link without signing in (mileage or "Nie pytaj mnie więcej"). */
+  mileageLinkDaily: (linkId: string): Limit => ({ key: `mileage:link:${linkId}`, max: 10, windowSeconds: DAY }),
 };
 
 /**

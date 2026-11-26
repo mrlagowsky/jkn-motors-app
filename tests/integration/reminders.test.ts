@@ -4,9 +4,9 @@ import { warsawTime } from "@/lib/calendar";
 import { setClock } from "@/server/clock";
 import { recordConsents } from "@/server/consents/service";
 import { closeDb, db } from "@/server/db/client";
-import { customerProfiles, outboundMessages, reminderNotifications, reminders } from "@/server/db/schema";
+import { customerProfiles, outboundMessages, reminderNotifications, reminders, vehicles } from "@/server/db/schema";
 import { stopProducer } from "@/server/jobs/boss";
-import { runRemindersForVehicle } from "@/server/reminders/engine";
+import { runDailyReminders, runRemindersForVehicle } from "@/server/reminders/engine";
 import { callList } from "@/server/requests/queries";
 import { logContact, snoozeReminder } from "@/server/requests/service";
 import { createVehicle, customerUpdateMileage } from "@/server/vehicles/service";
@@ -71,6 +71,22 @@ describe("reminder engine (spec §5, scenario 4)", () => {
     const notes = await db.select().from(reminderNotifications).where(eq(reminderNotifications.reminderId, reminder.id));
     expect(notes).toHaveLength(1);
     expect(notes[0]).toMatchObject({ step: "first", decision: "sent" });
+  });
+
+  it("a car without an owner: states move on, no notice is decided or sent; once attached, the owner gets the current step", async () => {
+    const { customer, vehicle, reminder } = await oilChange();
+    await db.update(vehicles).set({ currentOwnerId: null }).where(eq(vehicles.id, vehicle.id));
+    setClock(at("2027-02-02"));
+    expect((await runDailyReminders()).vehicles).toBe(0);
+    await runRemindersForVehicle(vehicle.id);
+    const [r] = await db.select().from(reminders).where(eq(reminders.id, reminder.id));
+    expect(r.state).toBe("due_soon");
+    expect(await db.select().from(reminderNotifications)).toEqual([]);
+    expect(await reminderMessages(customer.id)).toHaveLength(0);
+
+    await db.update(vehicles).set({ currentOwnerId: customer.id }).where(eq(vehicles.id, vehicle.id));
+    await runRemindersForVehicle(vehicle.id);
+    expect((await reminderMessages(customer.id)).map((m) => m.channel).sort()).toEqual(["email", "sms"]);
   });
 
   it("without consent the customer is skipped with a reason and appears on the call list", async () => {

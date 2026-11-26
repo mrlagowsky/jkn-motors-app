@@ -28,7 +28,9 @@ export async function generateMetadata(): Promise<Metadata> {
 export default async function CarPage({ params, searchParams }: PageProps<"/garaz/[vehicleId]">) {
   const actor = await requireCustomer();
   const { vehicleId } = await params;
-  const { q } = await searchParams;
+  const { q, przebieg } = await searchParams;
+  // From a mileage question (?przebieg=1#przebieg): the mileage card stands out and its field takes the focus.
+  const askedMileage = przebieg === "1";
   let data;
   try {
     data = await customerVehiclePage(actor, vehicleId);
@@ -42,9 +44,10 @@ export default async function CarPage({ params, searchParams }: PageProps<"/gara
   const tv = await getTranslations("vehicleForm");
   const tn = await getTranslations("nav.customer");
   const ta = await getTranslations("customer.appointments");
+  const tm = await getTranslations("mileageRequest");
   const { vehicle, coverUrl, mileage, activeVisit, reminders, recommendations, history, photos, isCompany } = data;
   const query = typeof q === "string" ? q.trim().toLowerCase() : "";
-  const shownHistory = query ? history.filter((h) => h.summary.toLowerCase().includes(query) || h.number.toLowerCase().includes(query)) : history;
+  const shownHistory = query ? history.filter((h) => [h.summary, h.number, h.previousNumber].some((s) => s?.toLowerCase().includes(query))) : history;
 
   return (
     <Page>
@@ -82,9 +85,10 @@ export default async function CarPage({ params, searchParams }: PageProps<"/gara
           )}
         </Card>
 
-        <Card>
+        <Card id="przebieg" className={askedMileage ? "border-red/60" : ""}>
           <Eyebrow className="mb-3">{t("mileage")}</Eyebrow>
-          <p className="display mb-4 text-3xl">
+          {askedMileage && <p className="mb-3 text-[15px]">{tm("lead")}</p>}
+          <p className="display mb-1 text-3xl">
             {mileage ? (
               // A US car's odometer reads miles: show what the customer sees on the dash.
               mileage.unit === "mi" ? (
@@ -101,10 +105,11 @@ export default async function CarPage({ params, searchParams }: PageProps<"/gara
               "—"
             )}
           </p>
+          <p className="mb-4 text-[15px] text-muted">{mileage ? tm("lastDate", { date: formatDate(mileage.readAt) }) : tm("lastNone")}</p>
           <ActionForm action={updateMileageAction} submitLabel={t("updateMileage")}>
             <input type="hidden" name="vehicleId" value={vehicle.id} />
             <div className="grid grid-cols-[1fr_auto] gap-2">
-              <Field id="mileage" name="mileage" inputMode="numeric" label={t("mileage")} />
+              <Field id="mileage" name="mileage" inputMode="numeric" autoComplete="off" label={t("mileage")} autoFocus={askedMileage} />
               <Select id="unit" name="unit" label={t("unit")} defaultValue={vehicle.origin === "usa" ? "mi" : "km"}>
                 <option value="km">{tl("km")}</option>
                 <option value="mi">{tl("mi")}</option>
@@ -180,8 +185,9 @@ export default async function CarPage({ params, searchParams }: PageProps<"/gara
                       )}
                     </span>
                     <span className="shrink-0 text-right text-[15px]">
-                      {h.money.gross ? formatMoney(h.money.gross) : ""}
-                      {isCompany && h.money.net ? <span className="block text-[12px] text-muted">{formatMoney(h.money.net)} {tl("net")}</span> : null}
+                      {/* F4: money is null when nothing on the visit is priced — no amount at all. */}
+                      {h.money ? formatMoney(h.money.gross) : null}
+                      {isCompany && h.money?.net != null ? <span className="block text-[12px] text-muted">{formatMoney(h.money.net)} {tl("net")}</span> : null}
                     </span>
                   </Link>
                 </li>

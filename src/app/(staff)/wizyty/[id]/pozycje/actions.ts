@@ -2,8 +2,9 @@
 
 import { redirect, RedirectType } from "next/navigation";
 import { dynamicRoute, requireStaff } from "@/server/auth/next";
-import { decimalOrNull, intOrNull, moneyOrNull } from "@/server/form-input";
-import { addItem, ITEM_KINDS, updateItem, type ItemInput, type ItemKind } from "@/server/visits/items";
+import { decimalOrNull, mileageOrNull, moneyOrNull } from "@/server/form-input";
+import { addItem, addItems, ITEM_KINDS, updateItem, type ItemInput, type ItemKind } from "@/server/visits/items";
+import { readBatchLines, readBatchVat } from "./batch-input";
 import { validationError, type FieldIssue } from "@/server/errors";
 import { bool, formError, str, type FormState } from "@/server/actions";
 
@@ -21,7 +22,7 @@ function readItem(form: FormData): ItemInput {
     .map((name, i) => ({ name, brand: brands[i] || null, partNo: nos[i] || null, qty: Number((qtys[i] || "1").replace(",", ".")) }))
     .filter((p) => p.name.trim());
   const kind = str(form, "kind") as ItemKind;
-  const nextDueKm = intOrNull(str(form, "nextDueKm"));
+  const nextDueKm = mileageOrNull(str(form, "nextDueKm"));
   const input: ItemInput = {
     serviceActionId: str(form, "serviceActionId") || null,
     name: str(form, "name"),
@@ -63,5 +64,30 @@ export async function saveItemAction(_prev: FormState, form: FormData): Promise<
     return formError(err);
   }
   // Replace: "back" after saving never reopens the form (its kept draft would look unsaved).
+  redirect(dynamicRoute(`/wizyty/${visitId}?tab=pozycje`), RedirectType.replace);
+}
+
+/** "Dodaj pozycje": several at once, with one shared performer, date, VAT, visibility and R2 choice. */
+export async function saveItemsAction(_prev: FormState, form: FormData): Promise<FormState> {
+  const actor = await requireStaff();
+  const visitId = str(form, "visitId");
+  try {
+    const lines = readBatchLines(form);
+    const method = str(form, "extraMethod");
+    await addItems(actor, visitId, {
+      batchId: str(form, "batchId") || null,
+      shared: {
+        // Always explicit: empty = nobody yet (proposed work) or unknown, never the person typing.
+        performedBy: str(form, "performedBy") || null,
+        // Empty: today. Not sent for a historic entry (the domain ignores it there anyway).
+        performedAt: str(form, "performedAt") || null,
+        vatRate: readBatchVat(form),
+        extraApproval: method ? { method, at: str(form, "extraAt") || null, note: str(form, "extraNote") || null } : null,
+      },
+      lines,
+    });
+  } catch (err) {
+    return formError(err);
+  }
   redirect(dynamicRoute(`/wizyty/${visitId}?tab=pozycje`), RedirectType.replace);
 }

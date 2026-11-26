@@ -3,7 +3,7 @@ import { getTranslations } from "next-intl/server";
 import { notFound } from "next/navigation";
 import { VehicleForm } from "@/components/staff/record-forms";
 import { Page, ScreenHeader } from "@/components/ui/layout";
-import { requireStaff } from "@/server/auth/next";
+import { requireCapability } from "@/server/auth/next";
 import { getCustomerCard } from "@/server/customers/service";
 import { isDomainError } from "@/server/errors";
 import { makeModelSuggestions } from "@/server/vehicles/service";
@@ -15,7 +15,7 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default async function AddVehiclePage({ params }: PageProps<"/klienci/[id]/nowe-auto">) {
-  const actor = await requireStaff();
+  const actor = await requireCapability("customers.create");
   const { id } = await params;
   let card;
   try {

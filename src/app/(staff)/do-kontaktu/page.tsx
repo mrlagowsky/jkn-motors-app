@@ -11,7 +11,7 @@ import { formatDate, formatDateTime, formatKm } from "@/lib/format";
 import { describeJob } from "@/lib/booking";
 import { formatPhone } from "@/lib/identity";
 import { vehicleLabel } from "@/lib/vehicle";
-import { requireStaff } from "@/server/auth/next";
+import { requireOfficeView } from "@/server/auth/next";
 import { callList, confirmedDates, openRequests, problems, type CallRow } from "@/server/requests/queries";
 import { staffDirectory } from "@/server/visits/queries";
 import { assignAction, dismissAction, handledAction, logContactAction, snoozeAction } from "./actions";
@@ -32,7 +32,7 @@ const day = (d: string) => d.split("-").reverse().join(".");
  * Rows can be assigned and closed with an outcome.
  */
 export default async function ToContactPage({ searchParams }: PageProps<"/do-kontaktu">) {
-  const actor = await requireStaff();
+  const actor = await requireOfficeView();
   const sp = await searchParams;
   const tab: Tab = TABS.includes(sp.tab as Tab) ? (sp.tab as Tab) : "telefony";
   const mine = sp.moje === "1";

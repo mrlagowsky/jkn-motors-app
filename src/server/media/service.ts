@@ -250,9 +250,12 @@ export async function updateMedia(
     const recordChanged = next.caption !== asset.caption || next.stage !== asset.stage || next.visibleToCustomer !== asset.visibleToCustomer;
     const reason = recordChanged ? await closedVisitReason(tx, actor, asset, input.editReason) : null;
     if (next.marketingOk && !asset.marketingOk && asset.vehicleId) {
-      // R8: never in marketing without the customer's consent, plates blurred first.
-      const [vehicle] = await tx.select({ ownerId: vehicles.currentOwnerId }).from(vehicles).where(eq(vehicles.id, asset.vehicleId));
-      if (!vehicle || !(await hasConsent(vehicle.ownerId, "media_use", tx))) throw new DomainError("rule_r8_media_consent");
+      // R8: never in marketing without the customer's consent, plates blurred first. The consent is the
+      // holder's at the time: the visit's customer for a visit photo (an earlier owner's), else the current owner.
+      const [visit] = asset.visitId ? await tx.select({ customerId: visits.customerId }).from(visits).where(eq(visits.id, asset.visitId)) : [];
+      const [vehicle] = visit ? [] : await tx.select({ ownerId: vehicles.currentOwnerId }).from(vehicles).where(eq(vehicles.id, asset.vehicleId));
+      const holderId = visit?.customerId ?? vehicle?.ownerId ?? null;
+      if (!holderId || !(await hasConsent(holderId, "media_use", tx))) throw new DomainError("rule_r8_media_consent");
       if (!next.platesBlurred) throw new DomainError("rule_r8_plates");
     }
     if (!next.platesBlurred) next.marketingOk = false;

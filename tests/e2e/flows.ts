@@ -14,7 +14,8 @@ export async function staffSignIn(page: Page, email: string, userId: string) {
   await expect(page).toHaveURL(/\/zespol\/2fa/);
   await page.getByLabel("Kod", { exact: true }).fill(await h.totpFor(userId));
   await page.getByRole("button", { name: "Zaloguj się" }).click();
-  await expect(page).toHaveURL(/\/szukaj$/);
+  // Home by view (1.1.0): the office and admins land on /szukaj, the workshop view on /zadania.
+  await expect(page).toHaveURL(/\/(szukaj|zadania)$/);
 }
 
 export async function customerSignIn(page: Page, phoneNumber: string) {

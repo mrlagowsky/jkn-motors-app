@@ -142,7 +142,8 @@ describe("stored settings", () => {
   it("treat a list as one field and repair a wrong shape", () => {
     const lists = resolveSettings("checklists", { intake: ["Pokrowce", ""], quality: ["Jazda próbna"] });
     expect(lists.invalid).toEqual(["intake"]);
-    expect(lists.value).toEqual({ intake: settingsDefaults.checklists.intake, quality: ["Jazda próbna"] });
+    // A section saved before 1.1 (no torqueRequired) gets the new field's default.
+    expect(lists.value).toEqual({ intake: settingsDefaults.checklists.intake, quality: ["Jazda próbna"], torqueRequired: false });
     const shape = resolveSettings("business", { address: "Kasztanowa", phone: "+48600100200" });
     expect(shape.invalid).toEqual(["address"]);
     expect(shape.value.address).toEqual(settingsDefaults.business.address);

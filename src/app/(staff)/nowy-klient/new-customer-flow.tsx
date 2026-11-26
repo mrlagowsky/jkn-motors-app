@@ -10,11 +10,41 @@ import { Button, ButtonLink, SubmitButton } from "@/components/ui/button";
 import { Checkbox, Field, Select, TextArea, Toggle } from "@/components/ui/field";
 import { Notice } from "@/components/ui/layout";
 import { ServerForm, useServerForm } from "@/components/ui/server-form";
+import { onActionError } from "@/lib/action-errors";
 import { CONSENTS_SHOWN, CUSTOMER_TOGGLES } from "@/lib/consents";
 import { formatPhone } from "@/lib/identity";
-import type { SearchResult } from "@/server/search/service";
+import type { SearchResult, VehicleSearchRow } from "@/server/search/service";
+import { ownerlessVinAction } from "../pojazdy/[id]/wlasciciel/actions";
 import { duplicatesAction } from "../szukaj/actions";
 import { createCustomerFlowAction } from "./actions";
+
+/** An existing car without an owner that becomes the new customer's first car. */
+export type AttachCar = { id: string; label: string };
+
+/**
+ * The VIN typed on the car step belongs to a car without an owner (owner feedback
+ * 26.11.2026): open it, or (admin) make it this customer's first car.
+ */
+function OwnerlessMatch({ car, isAdmin, onAttach }: { car: VehicleSearchRow; isAdmin: boolean; onAttach: () => void }) {
+  const t = useTranslations("vehicleOwner");
+  const label = [`${car.make} ${car.model}`, car.plate].filter(Boolean).join(" · ");
+  return (
+    <Notice tone="warning">
+      <p className="font-bold">{t("vinOwnerless", { car: label })}</p>
+      {!isAdmin && <p className="mt-1 text-[15px]">{t("attachAdminOnly")}</p>}
+      <div className="mt-3 grid gap-3 sm:grid-cols-2">
+        {isAdmin && (
+          <Button type="button" onClick={onAttach}>
+            {t("attachThis")}
+          </Button>
+        )}
+        <ButtonLink href={`/pojazdy/${car.id}` as Route} variant="secondary">
+          {t("openCar")}
+        </ButtonLink>
+      </div>
+    </Notice>
+  );
+}
 
 const STEPS = ["search", "customer", "vehicle", "consents"] as const;
 type Step = (typeof STEPS)[number];
@@ -53,11 +83,16 @@ function Duplicates({ list }: { list: SearchResult[] }) {
  */
 export function NewCustomerFlow({
   canVip,
+  isAdmin = false,
+  attachCar = null,
   suggestions,
   privacyNotice,
   contactEmail,
 }: {
   canVip: boolean;
+  isAdmin?: boolean;
+  /** "Nowy klient z tym autem" (/nowy-klient?auto=…): the car step is this car. */
+  attachCar?: AttachCar | null;
   suggestions: { makes: string[]; models: { make: string; model: string }[] };
   /** null until the admin enters it (Ustawienia → Teksty prawne). */
   privacyNotice: string | null;
@@ -75,6 +110,9 @@ export function NewCustomerFlow({
   const [skipVehicle, setSkipVehicle] = useState(false);
   const [dupes, setDupes] = useState<SearchResult[]>([]);
   const [, startDupes] = useTransition();
+  const [attach, setAttach] = useState<AttachCar | null>(attachCar);
+  const [ownerlessMatch, setOwnerlessMatch] = useState<VehicleSearchRow | null>(null);
+  const to = useTranslations("vehicleOwner");
   const f = state.fieldErrors ?? {};
 
   // Jump to the step holding the first server-side error.
@@ -95,8 +133,20 @@ export function NewCustomerFlow({
   }, [state]);
 
   function checkDupes(field: "phone" | "email" | "vin", value: string) {
+    if (field === "vin") setOwnerlessMatch(null);
     if (!value.trim()) return;
-    startDupes(async () => setDupes(await duplicatesAction({ [field]: value })));
+    // A failure on the way (no signal, an update) only skips the hint: never replace
+    // the page with the error screen and lose what was typed.
+    startDupes(async () => {
+      const r = await duplicatesAction({ [field]: value }).catch(onActionError);
+      if (r) setDupes(r);
+    });
+    // A VIN of a car already here without an owner: offer it instead of a duplicate.
+    if (field === "vin")
+      startDupes(async () => {
+        const r = await ownerlessVinAction(value).catch(onActionError);
+        if (r !== null) setOwnerlessMatch(r);
+      });
   }
 
   if (state.ok && state.data) {
@@ -129,7 +179,18 @@ export function NewCustomerFlow({
           </li>
         ))}
       </ol>
-      {state.error && <Notice tone="danger">{state.error}</Notice>}
+      {state.error && (
+        <Notice tone="danger">
+          {state.error}
+          {state.data?.stepUp && (
+            // A new tab keeps everything typed here; then save again.
+            <a href="/zespol/potwierdz?next=%2Fszukaj" target="_blank" rel="noopener" className="mt-2 flex min-h-touch items-center font-semibold underline underline-offset-4">
+              {to("stepUpLink")}
+            </a>
+          )}
+        </Notice>
+      )}
+      {attach && step === "search" && <Notice tone="info">{to("attachedCar", { car: attach.label })}</Notice>}
 
       <div hidden={step !== "search"} className="space-y-4">
         {/* Staff only: the phone goes to the customer on the consents step. */}
@@ -187,11 +248,34 @@ export function NewCustomerFlow({
 
       <div hidden={step !== "vehicle"} className="space-y-5">
         <p className="text-muted">{t("vehicleLead")}</p>
-        <Checkbox id="skip_vehicle" name="skip_vehicle" label={t("skipVehicle")} checked={skipVehicle} onChange={(e) => setSkipVehicle(e.target.checked)} />
-        {!skipVehicle && (
-          <div onBlur={(e) => (e.target as HTMLInputElement).name === "v_vin" && checkDupes("vin", (e.target as HTMLInputElement).value)}>
-            <VehicleFields suggestions={suggestions} errors={f} />
-          </div>
+        {attach ? (
+          // An existing car without an owner: no car fields, it comes with its history.
+          <Notice tone="success">
+            <input type="hidden" name="attachVehicleId" value={attach.id} />
+            <p className="font-bold">{to("attachedCar", { car: attach.label })}</p>
+            <Button type="button" variant="secondary" block className="mt-3" onClick={() => setAttach(null)}>
+              {to("attachCancel")}
+            </Button>
+          </Notice>
+        ) : (
+          <>
+            <Checkbox id="skip_vehicle" name="skip_vehicle" label={t("skipVehicle")} checked={skipVehicle} onChange={(e) => setSkipVehicle(e.target.checked)} />
+            {!skipVehicle && (
+              <div onBlur={(e) => (e.target as HTMLInputElement).name === "v_vin" && checkDupes("vin", (e.target as HTMLInputElement).value)}>
+                <VehicleFields suggestions={suggestions} errors={f} />
+              </div>
+            )}
+            {!skipVehicle && ownerlessMatch && (
+              <OwnerlessMatch
+                car={ownerlessMatch}
+                isAdmin={isAdmin}
+                onAttach={() => {
+                  setAttach({ id: ownerlessMatch.id, label: [`${ownerlessMatch.make} ${ownerlessMatch.model}`, ownerlessMatch.plate].filter(Boolean).join(" · ") });
+                  setOwnerlessMatch(null);
+                }}
+              />
+            )}
+          </>
         )}
         <Duplicates list={dupes} />
         <div className="grid grid-cols-2 gap-3">

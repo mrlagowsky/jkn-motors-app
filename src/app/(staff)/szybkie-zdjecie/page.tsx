@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { getTranslations } from "next-intl/server";
 import { EmptyState, Page, ScreenHeader } from "@/components/ui/layout";
 import { requireStaff } from "@/server/auth/next";
+import { isWorkshopView } from "@/server/authz/capabilities";
 import { workshopBoard } from "@/server/visits/queries";
 import { QuickPhoto } from "./quick-photo";
 
@@ -16,6 +17,7 @@ export default async function QuickPhotoPage() {
   const actor = await requireStaff();
   const t = await getTranslations("quickPhoto");
   const rows = await workshopBoard(actor);
+  const workshop = isWorkshopView(actor.user);
   return (
     <Page>
       <ScreenHeader title={t("title")} lead={t("lead")} />
@@ -27,7 +29,8 @@ export default async function QuickPhotoPage() {
             visitId: r.id,
             vehicleId: r.vehicleId,
             label: `${r.make} ${r.model}`,
-            sub: [r.plate, `${r.customerFirst} ${r.customerLast}`].filter(Boolean).join(" · "),
+            // Workshop view: the plate only (no customer names on this screen).
+            sub: (workshop ? [r.plate] : [r.plate, `${r.customerFirst} ${r.customerLast}`.trim()]).filter(Boolean).join(" · "),
             stage: STAGE[r.status] ?? "in_progress",
           }))}
         />

@@ -3,7 +3,7 @@
 import { getTranslations } from "next-intl/server";
 import { redirect } from "next/navigation";
 import { formatPhone } from "@/lib/identity";
-import { dynamicRoute, requireAdmin, requireStaff } from "@/server/auth/next";
+import { dynamicRoute, requireAdmin, requireCapability, requireOfficeView } from "@/server/auth/next";
 import { DomainError, isDomainError } from "@/server/errors";
 import { anonymiseCustomer } from "@/server/rodo/service";
 import { recordConsentsOnStaffDevice, resendInvite, setVip, updateCustomer } from "@/server/customers/service";
@@ -14,7 +14,7 @@ import { transferVehicle } from "@/server/vehicles/transfer";
 import { bool, formError, str, type FormState } from "@/server/actions";
 
 export async function setVipAction(_prev: FormState, form: FormData): Promise<FormState> {
-  const actor = await requireStaff();
+  const actor = await requireOfficeView();
   try {
     await setVip(actor, str(form, "id"), bool(form, "vip"), str(form, "vipNote") || null, str(form, "contactPersonId") || null);
     return { ok: true };
@@ -24,7 +24,7 @@ export async function setVipAction(_prev: FormState, form: FormData): Promise<Fo
 }
 
 export async function resendInviteAction(_prev: FormState, form: FormData): Promise<FormState> {
-  const actor = await requireStaff();
+  const actor = await requireOfficeView();
   try {
     const r = await resendInvite(actor, str(form, "id"));
     const t = await getTranslations("customerCard");
@@ -36,7 +36,7 @@ export async function resendInviteAction(_prev: FormState, form: FormData): Prom
 }
 
 export async function updateCustomerAction(_prev: FormState, form: FormData): Promise<FormState> {
-  const actor = await requireStaff();
+  const actor = await requireOfficeView();
   const id = str(form, "id");
   try {
     const { vip: _v, vipNote: _n, ...input } = readCustomerInput(form);
@@ -49,7 +49,7 @@ export async function updateCustomerAction(_prev: FormState, form: FormData): Pr
 
 /** The customer sets their consents on the staff phone handed to them (spec §3). */
 export async function consentsHandoverAction(_prev: FormState, form: FormData): Promise<FormState> {
-  const actor = await requireStaff();
+  const actor = await requireOfficeView();
   const id = str(form, "id");
   try {
     await recordConsentsOnStaffDevice(actor, id, readConsents(form));
@@ -61,7 +61,7 @@ export async function consentsHandoverAction(_prev: FormState, form: FormData): 
 
 /** "Wyślij SMS" (spec §6): one SMS to this customer, back to the card on success. */
 export async function sendSmsAction(_prev: FormState, form: FormData): Promise<FormState> {
-  const actor = await requireStaff();
+  const actor = await requireOfficeView();
   const id = str(form, "id");
   try {
     await sendCustomSms(actor, id, {
@@ -89,14 +89,14 @@ export async function anonymiseAction(_prev: FormState, form: FormData): Promise
   redirect(dynamicRoute(`/klienci/${id}?anonimizacja=1`));
 }
 
-/** "Przejmij auto po VIN" (admin, 2FA again, reason required): the car moves to this customer with its history. */
+/** "Przypisz auto po VIN" (admin, 2FA again, reason optional): the car moves to this customer with its history. */
 export async function transferVehicleAction(_prev: FormState, form: FormData): Promise<FormState> {
   const actor = await requireAdmin();
   const id = str(form, "id");
   let vehicleId: string;
   try {
     if (!/^[0-9a-f-]{36}$/i.test(id)) throw new DomainError("not_found");
-    ({ vehicleId } = await transferVehicle(actor, id, { vin: str(form, "vin"), reason: str(form, "reason") }));
+    ({ vehicleId } = await transferVehicle(actor, id, { vin: str(form, "vin"), reason: str(form, "reason") || null }));
   } catch (err) {
     if (isDomainError(err) && err.code === "step_up_required") redirect(`/zespol/potwierdz?next=${encodeURIComponent(`/klienci/${id}`)}`);
     return formError(err);
@@ -105,7 +105,8 @@ export async function transferVehicleAction(_prev: FormState, form: FormData): P
 }
 
 export async function addVehicleAction(_prev: FormState, form: FormData): Promise<FormState> {
-  const actor = await requireStaff();
+  // Adding a car is "Zakładanie klientów i aut" (customers.create); the service checks it too.
+  const actor = await requireCapability("customers.create");
   let vehicleId: string;
   try {
     ({ vehicle: { id: vehicleId } } = await createVehicle(actor, str(form, "id"), readVehicleInput(form)));

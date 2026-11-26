@@ -3,11 +3,37 @@ import { z } from "zod";
 
 const onOff = z.enum(["on", "off"]);
 
+/**
+ * NEXT_SERVER_ACTIONS_ENCRYPTION_KEY as Next.js reads it (atob, then an AES
+ * key): standard base64, not base64url, of 16, 24 or 32 bytes. The Windows
+ * scripts check the same (Test-JknActionsKey in scripts/windows/lib/common.ps1).
+ */
+export function isServerActionsKey(value: string): boolean {
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(value)) return false;
+  if (value.includes("=") && value.length % 4 !== 0) return false;
+  if (value.replace(/=+$/, "").length % 4 === 1) return false;
+  return [16, 24, 32].includes(Buffer.from(value, "base64").length);
+}
+
 const schema = z
   .object({
     NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
     DATABASE_URL: z.string().url(),
     SESSION_SECRET: z.string().min(32, "SESSION_SECRET must be at least 32 characters"),
+    /**
+     * Optional. Next.js reads it at `next build` (the server actions' ids are
+     * derived from it and it is embedded in the build) and at runtime, so forms
+     * opened before an update keep working after it. Without it every build
+     * gets its own key. Empty counts as unset (as in Next.js). The Windows
+     * setup/update scripts add one to .env when it is missing.
+     */
+    NEXT_SERVER_ACTIONS_ENCRYPTION_KEY: z
+      .string()
+      .optional()
+      .refine(
+        (v) => v === undefined || v === "" || isServerActionsKey(v),
+        "must be standard base64 of 16, 24 or 32 bytes (generate one: node -e \"console.log(require('crypto').randomBytes(32).toString('base64'))\")",
+      ),
     APP_URL: z.string().url().default("http://localhost:3000"),
     /**
      * What sits in front of the app and sets the client address

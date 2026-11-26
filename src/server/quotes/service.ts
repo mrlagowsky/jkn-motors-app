@@ -160,6 +160,8 @@ export async function sendQuote(actor: Actor, visitId: string, input: SendQuoteI
     }
     const { items } = await candidates(tx, visitId, input.type);
     if (items.length === 0) throw new DomainError("quote_empty");
+    // F4: a quote with no amount at all never reaches the customer (nor "0,00 zł" in {kwota}).
+    if (sumTotals(items).gross === 0) throw new DomainError("quote_no_price");
 
     // Only the visit's own customer-visible, processed media.
     const wanted = [...new Set((input.mediaIds ?? []).filter((id) => UUID.test(id)))];

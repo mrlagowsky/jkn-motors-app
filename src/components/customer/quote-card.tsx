@@ -20,7 +20,8 @@ const day = (d: string) => d.split("-").reverse().join(".");
  * The quote the customer decides on (US-C06/C07): what we found (reason,
  * photos, video), the lines and the total (net and VAT for companies), until
  * when it stands, and Akceptuję / Odrzucam / Mam pytanie. Decided and expired
- * quotes stay as a short history.
+ * quotes stay as a short history. Amounts are null when not priced (F4) and
+ * are then left out, never shown as "0,00 zł".
  */
 export async function QuoteCards({ view, part }: { view: View; part: "open" | "history" }) {
   const t = await getTranslations("quotes");
@@ -29,7 +30,7 @@ export async function QuoteCards({ view, part }: { view: View; part: "open" | "h
   const past = part === "history" ? view.quotes.filter((q) => q.status !== "sent") : [];
   if (open.length === 0 && past.length === 0) return null;
   const ask = (q: Quote) =>
-    `/wiadomosci?pytanie=${encodeURIComponent(t("c_askAbout", { number: `${view.visit.number}/${q.version}` }))}&auto=${view.vehicle.id}`;
+    `/wiadomosci?pytanie=${encodeURIComponent(t("c_askAbout", { number: view.visit.number ?? "", version: q.version }))}&auto=${view.vehicle.id}`;
 
   const lines = (q: Quote) => (
     <>
@@ -38,7 +39,7 @@ export async function QuoteCards({ view, part }: { view: View; part: "open" | "h
           <li key={l.itemId} className="py-3">
             <p className="flex justify-between gap-3">
               <span className="font-semibold">{l.name}</span>
-              <span className="shrink-0 tabular-nums">{formatMoney(l.gross)}</span>
+              {l.gross != null && <span className="shrink-0 tabular-nums">{formatMoney(l.gross)}</span>}
             </p>
             <p className="text-[15px] text-muted">{[tl(`kindsPlanned.${l.kind}`), l.component].filter(Boolean).join(" · ")}</p>
             {l.description && <p className="text-[15px]">{l.description}</p>}
@@ -46,11 +47,13 @@ export async function QuoteCards({ view, part }: { view: View; part: "open" | "h
           </li>
         ))}
       </ul>
-      <div className="mt-3 border-t border-line pt-3">
-        {q.net != null && <p className="flex justify-between text-muted"><span>{tl("net")}</span><span>{formatMoney(q.net)}</span></p>}
-        {q.vat != null && <p className="flex justify-between text-muted"><span>{tl("vat")}</span><span>{formatMoney(q.vat)}</span></p>}
-        <p className="display mt-1 flex justify-between text-2xl"><span>{tl("gross")}</span><span>{formatMoney(q.gross)}</span></p>
-      </div>
+      {q.gross != null && (
+        <div className="mt-3 border-t border-line pt-3">
+          {q.net != null && <p className="flex justify-between text-muted"><span>{tl("net")}</span><span>{formatMoney(q.net)}</span></p>}
+          {q.vat != null && <p className="flex justify-between text-muted"><span>{tl("vat")}</span><span>{formatMoney(q.vat)}</span></p>}
+          <p className="display mt-1 flex justify-between text-2xl"><span>{tl("gross")}</span><span>{formatMoney(q.gross)}</span></p>
+        </div>
+      )}
     </>
   );
 
@@ -92,7 +95,7 @@ export async function QuoteCards({ view, part }: { view: View; part: "open" | "h
               <li key={q.id} className="py-3">
                 <p className="flex justify-between gap-3">
                   <span className="font-semibold">{q.type === "initial" ? t("c_historyInitial") : t("c_historyAdditional")}</span>
-                  <span className="shrink-0 tabular-nums">{formatMoney(q.gross)}</span>
+                  {q.gross != null && <span className="shrink-0 tabular-nums">{formatMoney(q.gross)}</span>}
                 </p>
                 <p className={q.status === "accepted" ? "text-success" : "text-muted"}>
                   {q.status === "accepted"

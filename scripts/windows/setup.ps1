@@ -21,8 +21,9 @@
     3. the app folder: writable by Administrators and SYSTEM only (the task runs as SYSTEM)
     4. data folders outside the app: photos/videos (STORAGE_DIR) and backups (BACKUP_DIR)
     5. npm ci
-    6. .env: generated when missing (never overwritten; missing values are reported),
-       readable by Administrators and SYSTEM only
+    6. .env: generated when missing (never overwritten; missing values are reported,
+       only a missing NEXT_SERVER_ACTIONS_ENCRYPTION_KEY is appended), readable by
+       Administrators and SYSTEM only
     7. PostgreSQL role and database (UTF8)
     8. npm run db:migrate, npm run db:seed
     9. npm run build
@@ -149,8 +150,11 @@ if (-not ($inRepo -and ($targetApp.TrimEnd("\") -ieq $scriptApp.TrimEnd("\")))) 
   & $gitExe -c "safe.directory=$($targetApp.Replace('\', '/'))" clone --branch $Branch $RepoUrl $targetApp 2>&1 | ForEach-Object { Write-Host "    | $_" -ForegroundColor DarkGray }
   $cloneCode = $LASTEXITCODE
   $ErrorActionPreference = "Stop"
-  if ($cloneCode -ne 0 -or -not (Test-Path -LiteralPath $targetSetup)) {
+  if ($cloneCode -ne 0) {
     throw "git clone nie powiódł się (kod $cloneCode). Sprawdź internet i adres repozytorium ($RepoUrl), opróżnij folder $targetApp i uruchom ponownie."
+  }
+  if (-not (Test-Path -LiteralPath $targetSetup)) {
+    throw "Gałąź `„$Branch`” repozytorium nie zawiera jeszcze aplikacji (brak scripts\windows\setup.ps1 – np. sam `„Initial commit`”). Opróżnij folder $targetApp i uruchom ponownie z gałęzią wydania, np. -Branch feature-builder (docs\INSTALL.md §3)."
   }
   & $targetSetup @forward
   exit $LASTEXITCODE
@@ -596,8 +600,10 @@ try {
   # ---- 6. .env ------------------------------------------------------------------------------------------
   Write-JknStep 6 $total "Konfiguracja (.env)"
   if ($existingEnv) {
-    Write-JknOk ".env istnieje – nie zmieniam go."
+    Write-JknOk ".env istnieje – nie zmieniam w nim żadnej wartości."
     $problems = @()
+    $existingKey = Get-JknEnvValue $existingEnv $script:JknActionsKeyName ""
+    if ($existingKey -and -not (Test-JknActionsKey $existingKey)) { $problems += "$($script:JknActionsKeyName) nie jest poprawnym kluczem (base64 z 16, 24 albo 32 bajtów) – popraw go albo usuń tę linię i uruchom setup ponownie (doda nowy)" }
     foreach ($key in @("DATABASE_URL", "SESSION_SECRET", "APP_URL", "STORAGE_DIR", "BACKUP_DIR", "PG_BIN_DIR", "TRUSTED_PROXY")) {
       if (-not (Get-JknEnvValue $existingEnv $key "")) { $problems += "brak $key" }
     }
@@ -614,6 +620,15 @@ try {
     if ($problems.Count -gt 0) { Write-JknInfo "Popraw .env w Notatniku uruchomionym jako administrator (docs\INSTALL.md §4), potem uruchom setup ponownie." }
     if (Test-OpenToOthers $envPath) {
       Invoke-JknAction "Uprawnienia .env: odczyt tylko dla Administratorów i SYSTEM (zawiera hasła)" { Set-JknAcl $envPath }
+    }
+    if (-not $existingKey) {
+      # The one exception to "never changed": a missing key is appended (no other line is touched), before the build.
+      Invoke-JknAction "Dopisuję do .env $($script:JknActionsKeyName) (nowy losowy klucz; stałe identyfikatory formularzy między wersjami)" {
+        if ((Add-JknActionsKey -EnvPath $envPath -By "setup.ps1") -eq "added") {
+          Write-JknOk "Dopisano do .env $($script:JknActionsKeyName)."
+          Write-JknWarn "Zaktualizuj kopię pliku .env w menedżerze haseł – doszła w nim nowa linia."
+        }
+      }
     }
     $db = ConvertFrom-DatabaseUrl (Get-JknEnvValue $existingEnv "DATABASE_URL" "postgres://${DbUser}:@localhost:$PgPort/$DbName")
   } else {
@@ -653,6 +668,9 @@ try {
     $lines.Add("NODE_ENV=production")
     $lines.Add("DATABASE_URL=postgres://$($db.User):$($db.Password)@localhost:$PgPort/$($db.Database)")
     $lines.Add("SESSION_SECRET=$(New-JknSecret 48)")
+    $lines.Add("# Server Actions encryption key (Next.js, read at npm run build): keeps the forms' ids")
+    $lines.Add("# stable between versions, so a form opened before an update still works after it.")
+    $lines.Add("$($script:JknActionsKeyName)=$(New-JknActionsKey)")
     $lines.Add("APP_URL=$appUrlValue")
     $lines.Add("TRUSTED_PROXY=$TrustedProxy")
     $lines.Add("")
@@ -697,7 +715,7 @@ try {
     }
     $lines.Add("# VAPID_SUBJECT=mailto:biuro@jknmotors.pl")
     $envText = ($lines -join "`r`n") + "`r`n"
-    Invoke-JknAction "Tworzę .env (NODE_ENV=production, DATABASE_URL z nowym hasłem, SESSION_SECRET, APP_URL=$appUrlValue, TRUSTED_PROXY=$TrustedProxy, PORT=$Port, WEB_INTERNAL_PORT=$InternalPort, foldery, PG_BIN_DIR, FFmpeg, klucze push; e-mail i SMS: fake) – odczyt tylko dla Administratorów i SYSTEM" {
+    Invoke-JknAction "Tworzę .env (NODE_ENV=production, DATABASE_URL z nowym hasłem, SESSION_SECRET, $($script:JknActionsKeyName), APP_URL=$appUrlValue, TRUSTED_PROXY=$TrustedProxy, PORT=$Port, WEB_INTERNAL_PORT=$InternalPort, foldery, PG_BIN_DIR, FFmpeg, klucze push; e-mail i SMS: fake) – odczyt tylko dla Administratorów i SYSTEM" {
       [System.IO.File]::WriteAllText($envPath, "", $script:JknUtf8NoBom)
       Set-JknAcl $envPath
       [System.IO.File]::WriteAllText($envPath, $envText, $script:JknUtf8NoBom)
@@ -977,7 +995,7 @@ try {
   Write-Host ""
   Write-Host "  Następne kroki:" -ForegroundColor Cyan
   Write-Host "   1. Skopiuj cały plik .env$(if (Test-Path -LiteralPath $secretsFile) { ' i plik z hasłami' }) do menedżera haseł właściciela."
-  Write-Host "   2. Adres https z internetu: Cloudflare Tunnel → docs\INSTALL.md §7 (usługa HTTP, URL localhost:$port)."
+  Write-Host "   2. Adres https z internetu: Cloudflare Tunnel → docs\INSTALL.md §7 (usługa HTTP, URL 127.0.0.1:$port – nie localhost)."
   Write-Host "   3. E-mail (SMTP) i SMS (SMSAPI) → docs\INSTALL.md §4; po zmianie .env kliknij `„JKN Motors - restart serwera`”."
   if ($adminLink) { Write-Host "   4. Otwórz link zaproszenia na telefonie właściciela, ustaw hasło i 2FA." }
   else { Write-Host "   4. Zaloguj się jako właściciel: $finalUrl/zespol/logowanie" }

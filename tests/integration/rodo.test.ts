@@ -253,7 +253,7 @@ describe("RODO tools (spec §10, §14)", () => {
     // A visit really handed over in this system three years ago, its photos as old.
     const [old] = await db
       .insert(visits)
-      .values({ number: "JKN-2023-0900", vehicleId: vehicle.id, customerId: vehicle.currentOwnerId, status: "delivered", checkedInAt: warsawTime("2023-11-02", "08:00"), deliveredAt: warsawTime("2023-11-03", "16:00"), lockedAt: warsawTime("2023-11-03", "16:00") })
+      .values({ number: "900/2023", vehicleId: vehicle.id, customerId: vehicle.currentOwnerId!, status: "delivered", checkedInAt: warsawTime("2023-11-02", "08:00"), deliveredAt: warsawTime("2023-11-03", "16:00"), lockedAt: warsawTime("2023-11-03", "16:00") })
       .returning();
     const oldPhoto = await photo(old.id, warsawTime("2023-11-02", "09:00"));
 

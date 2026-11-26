@@ -17,10 +17,11 @@ import { vehicleLabel } from "@/lib/vehicle";
 import { eventForCustomer } from "@/server/events/service";
 import { coverUrlFor } from "@/server/media/service";
 import { findShortLink, openShortLink } from "@/server/notify/short-links";
-import { visitViewForCustomer } from "@/server/visits/queries";
+import { vehicleAsSeenBy, visitViewForCustomer } from "@/server/visits/queries";
 import { ACTIVE_STATUSES } from "@/server/visits/rules";
 import { customerVisitPath } from "@/server/visits/service";
 import { optOutAction, rsvpByTokenAction } from "./actions";
+import { MileageLinkView } from "./mileage-link-view";
 
 export async function generateMetadata({ params }: PageProps<"/s/[token]">): Promise<Metadata> {
   // findShortLink does not count a click; the page itself does.
@@ -33,7 +34,9 @@ export async function generateMetadata({ params }: PageProps<"/s/[token]">): Pro
         ? (await getTranslations("events"))("eyebrow")
         : type === "campaign" || type === "garage"
           ? "JKN Motors"
-          : (await getTranslations("customerVisit"))("timeline");
+          : type === "mileage"
+            ? (await getTranslations("mileageRequest"))("title")
+            : (await getTranslations("customerVisit"))("timeline");
   return { title, robots: { index: false } };
 }
 
@@ -79,7 +82,8 @@ export default async function ShortLinkPage({ params }: PageProps<"/s/[token]">)
       .limit(1);
     // The link stays bound to the customer it was sent to.
     if (row && row.visit.customerId === link.customerId) {
-      const view = await visitViewForCustomer(row.visit, row.vehicle, link.customerId, { withCosts: false });
+      // A former owner's link: their visit, not the next owner's name or plate for the car.
+      const view = await visitViewForCustomer(row.visit, vehicleAsSeenBy(row.vehicle, link.customerId), link.customerId, { withCosts: false });
       body = (
         <>
           <Notice tone="info">{t("readOnly")}</Notice>
@@ -137,12 +141,15 @@ export default async function ShortLinkPage({ params }: PageProps<"/s/[token]">)
     if (c) body = <CampaignView campaign={c} signedIn={false} />;
   } else if (link.scope.type === "garage") {
     note = t("garageLink");
+  } else if (link.scope.type === "mileage") {
+    // The mileage question: a form per car, without signing in (F8).
+    body = await MileageLinkView({ link, token });
   }
 
   return (
     <div className="min-h-dvh">
       <header className="mx-auto max-w-3xl px-4 pt-6 pb-2">
-        <Logo variant="compact" width={110} />
+        <Logo variant="compact" width={110} className="mx-auto" />
       </header>
       <main id="main" className="mx-auto max-w-3xl space-y-6 px-4 pt-4 pb-16">
         {body ?? (note ? <Notice tone={otherCustomer ? "warning" : "info"}>{note}</Notice> : <Notice tone="warning">{t("linkInvalid")}</Notice>)}

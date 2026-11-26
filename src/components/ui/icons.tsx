@@ -87,6 +87,20 @@ export const ChevronRightIcon = (p: SVGProps<SVGSVGElement>) => (
   </Icon>
 );
 
+export const CameraIcon = (p: SVGProps<SVGSVGElement>) => (
+  <Icon {...p}>
+    <path d="M4 8h3l1.6-2.2h6.8L17 8h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z" />
+    <circle cx="12" cy="13.2" r="3.4" />
+  </Icon>
+);
+
+export const TasksIcon = (p: SVGProps<SVGSVGElement>) => (
+  <Icon {...p}>
+    <rect x="4.5" y="4" width="15" height="17" rx="2" />
+    <path d="M9 4V3h6v1M8 10l1.5 1.5L12 9M8 15.5l1.5 1.5L12 14.5M14 10.5h2.5M14 16h2.5" />
+  </Icon>
+);
+
 export const MapPinIcon = (p: SVGProps<SVGSVGElement>) => (
   <Icon {...p}>
     <path d="M12 21s7-6.2 7-11.5a7 7 0 0 0-14 0C5 14.8 12 21 12 21z" />

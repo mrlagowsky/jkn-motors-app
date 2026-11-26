@@ -77,7 +77,7 @@ export async function customersCsv(actor: Actor, f: CustomerListFilter) {
     if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
     return `"${s.replace(/"/g, '""')}"`;
   };
-  const header = ["imię", "nazwisko", "firma", "telefon", "email", "VIP", "konto", "przypomnienia", "SMS marketing", "e-mail marketing", "auta", "ostatnia wizyta"];
+  const header = ["imię", "nazwisko", "firma", "telefon", "email", "VIP", "konto", "przypomnienia", "SMS marketing", "e-mail marketing", "auta", "ostatnie zlecenie"];
   const lines = rows.map((r) =>
     [r.firstName, r.lastName, r.companyName, r.phone, r.email, r.vip ? "tak" : "", r.inviteStatus, r.serviceReminders ? "tak" : "nie", r.marketingSms ? "tak" : "nie", r.marketingEmail ? "tak" : "nie", r.cars, r.lastVisit ? new Date(r.lastVisit).toISOString().slice(0, 10) : ""]
       .map(cell)

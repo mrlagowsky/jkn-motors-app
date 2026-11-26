@@ -11,7 +11,7 @@ import { formatDateTime, formatHour } from "@/lib/format";
 import { formatPhone } from "@/lib/identity";
 import { describeJob } from "@/lib/booking";
 import { vehicleLabel } from "@/lib/vehicle";
-import { requireStaff } from "@/server/auth/next";
+import { requireOfficeView } from "@/server/auth/next";
 import { now } from "@/server/clock";
 import { isDomainError } from "@/server/errors";
 import { getRequestForStaff, hasConfirmedDate } from "@/server/requests/service";
@@ -33,7 +33,7 @@ const APP_OUTCOMES = ["booked", "answered", "cancelled"];
  * calling, a car that never came), and a cancelled one confirmed anew.
  */
 export default async function RequestPage({ params }: PageProps<"/do-kontaktu/prosby/[id]">) {
-  const actor = await requireStaff();
+  const actor = await requireOfficeView();
   const { id } = await params;
   let data;
   try {

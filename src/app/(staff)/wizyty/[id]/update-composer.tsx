@@ -19,9 +19,22 @@ const RENOVATION = ["inspection", "wash_disassembly", "cleaning", "bodywork", "p
  * choice (none / push + e-mail / SMS). Photos join the offline upload queue
  * linked to a client-generated update id, so nothing is lost without signal.
  */
-export function UpdateComposer({ visitId, vehicleId, maxVideoMinutes }: { visitId: string; vehicleId: string; maxVideoMinutes: number }) {
+export function UpdateComposer({
+  visitId,
+  vehicleId,
+  maxVideoMinutes,
+  simpleStage,
+}: {
+  visitId: string;
+  vehicleId: string;
+  maxVideoMinutes: number;
+  /** Workshop view: the stage is set from the status, and notify is none or push + e-mail (no SMS). */
+  simpleStage?: string;
+}) {
+  const simple = simpleStage !== undefined;
   const t = useTranslations("visit");
   const tl = useTranslations("labels");
+  const tw = useTranslations("workshopView.visit");
   const router = useRouter();
   const [updateId, setUpdateId] = useState(() => randomId());
   const [round, setRound] = useState(0);
@@ -56,6 +69,18 @@ export function UpdateComposer({ visitId, vehicleId, maxVideoMinutes }: { visitI
         <input type="hidden" name="updateId" value={updateId} />
         <input type="hidden" name="mediaQueued" value={queued} />
         <TextArea id="text" name="text" label={t("updatePlaceholder")} rows={3} />
+        {simple ? (
+          <>
+            <input type="hidden" name="stage" value={simpleStage} />
+            <Select id="notify" name="notify" label={tw("notify")} defaultValue="push_email">
+              {(["push_email", "none"] as const).map((n) => (
+                <option key={n} value={n}>
+                  {tl(`notify.${n}`)}
+                </option>
+              ))}
+            </Select>
+          </>
+        ) : (
         <div className="grid gap-3 sm:grid-cols-2">
           <Select id="stage" name="stage" label={t("updateStage")} defaultValue="">
             <option value="">—</option>
@@ -82,6 +107,7 @@ export function UpdateComposer({ visitId, vehicleId, maxVideoMinutes }: { visitI
             ))}
           </Select>
         </div>
+        )}
         <Checkbox id="internal" name="internal" label={t("internal")} />
         {state.error && <Notice tone="danger">{state.error}</Notice>}
         {state.ok && state.message && <Notice tone="success">{state.message}</Notice>}

@@ -8,7 +8,7 @@ import { hasCapability, type Capability } from "../authz/capabilities";
 import { env } from "../env";
 import { clientIp } from "./client-ip";
 import type { RequestMeta } from "./customer-flows";
-import { PATH_HEADER } from "./proxy-rules";
+import { homePathFor, PATH_HEADER } from "./proxy-rules";
 import { safeNext } from "./safe-next";
 import { SESSION_COOKIE, validateSessionToken, type ValidSession } from "./sessions";
 
@@ -48,8 +48,14 @@ export const getActor = cache(async (): Promise<Actor | null> => {
   return { user: session.user, sessionId: session.id, mfaAt: session.mfaAt, ...meta };
 });
 
-export function homeFor(role: Actor["user"]["role"]) {
-  return role === "customer" ? "/garaz" : "/szukaj";
+/**
+ * Home screen: customers → Garaż; the simple workshop view → Zadania
+ * (owner feedback 26.11.2026); admins and the office → Szukaj. Given only a
+ * role (no capabilities), staff go to /szukaj, whose page sends the workshop view on.
+ */
+export function homeFor(user: Pick<Actor["user"], "role" | "capabilities"> | Actor["user"]["role"]): "/garaz" | "/zadania" | "/szukaj" {
+  if (typeof user === "string") return user === "customer" ? "/garaz" : "/szukaj";
+  return homePathFor(user);
 }
 
 /** Sign-in, then back to the page being opened (expired or revoked sessions too, not only a missing cookie). */
@@ -62,7 +68,7 @@ async function toSignIn(page: "/logowanie" | "/zespol/logowanie"): Promise<never
 export async function requireCustomer(): Promise<Actor> {
   const actor = await getActor();
   if (!actor) return toSignIn("/logowanie");
-  if (actor.user.role !== "customer") redirect(homeFor(actor.user.role));
+  if (actor.user.role !== "customer") redirect(homeFor(actor.user));
   return actor;
 }
 
@@ -75,14 +81,20 @@ export async function requireStaff(): Promise<Actor> {
 
 export async function requireAdmin(): Promise<Actor> {
   const actor = await requireStaff();
-  if (actor.user.role !== "admin") redirect("/szukaj");
+  if (actor.user.role !== "admin") redirect(homeFor(actor.user));
   return actor;
 }
 
+/** Staff with a capability; everyone else goes to their own home screen. */
 export async function requireCapability(cap: Capability): Promise<Actor> {
   const actor = await requireStaff();
-  if (!hasCapability(actor.user, cap)) redirect("/szukaj");
+  if (!hasCapability(actor.user, cap)) redirect(homeFor(actor.user));
   return actor;
+}
+
+/** Office-only screens (customer data, Do kontaktu, Terminarz…): the workshop view goes to /zadania. */
+export function requireOfficeView(): Promise<Actor> {
+  return requireCapability("customers.view");
 }
 
 export async function setSessionCookie(token: string, expiresAt: Date) {

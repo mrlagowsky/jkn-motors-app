@@ -147,6 +147,30 @@ export async function syncItemReminders(tx: Tx, vehicleId: string, actorId: stri
   if (changed) await scheduleReminderRun(tx, vehicleId);
 }
 
+/**
+ * The item that keeps the open reminder for this service action on this car
+ * (the newest agreed work, by the same rules as syncItemReminders), with the
+ * check-in mileage of its visit; null when there is none.
+ */
+export async function latestAgreedItem(conn: DbOrTx, vehicleId: string, serviceActionId: string) {
+  const facts = await conn
+    .select({
+      item: serviceItems,
+      visit: {
+        status: visits.status,
+        isBackfill: visits.isBackfill,
+        scopeApproved: sql<boolean>`${visits.scopeApproval} is not null`,
+        checkedInAt: visits.checkedInAt,
+        mileageInKm: visits.mileageInKm,
+      },
+    })
+    .from(serviceItems)
+    .innerJoin(visits, eq(visits.id, serviceItems.visitId))
+    .where(and(eq(serviceItems.vehicleId, vehicleId), eq(serviceItems.serviceActionId, serviceActionId)));
+  const newest = facts.filter(agreed).sort(newerFirst)[0];
+  return newest ? { item: newest.item, mileageInKm: newest.visit.mileageInKm, performedDay: dayOf(newest) } : null;
+}
+
 /** A recommendation's reminder follows its status: open or scheduled → open; done → resolved; declined → closed. */
 export async function syncRecommendationReminder(conn: DbOrTx, rec: typeof recommendations.$inferSelect, actorId: string | null) {
   const want: ReminderWant =

@@ -3,12 +3,14 @@ import Link from "next/link";
 import { getTranslations } from "next-intl/server";
 import { Eyebrow } from "@/components/brand/speed-lines";
 import { LiveSearch } from "@/components/staff/live-search";
+import { VehicleList, VehicleSearch } from "@/components/staff/vehicle-search";
 import { CountUp } from "@/components/ui/count-up";
 import { ChevronRightIcon } from "@/components/ui/icons";
 import { Page, ScreenHeader } from "@/components/ui/layout";
 import { requireStaff } from "@/server/auth/next";
+import { isWorkshopView } from "@/server/authz/capabilities";
 import { arrivalsToday } from "@/server/booking/service";
-import { recentFor } from "@/server/search/service";
+import { recentFor, recentVehicles } from "@/server/search/service";
 import { todayCounts } from "@/server/staff/queries";
 import { staffCounts } from "@/server/visits/queries";
 import { SystemBanner } from "./system-banner";
@@ -18,11 +20,31 @@ export async function generateMetadata(): Promise<Metadata> {
   return { title: t("title") };
 }
 
-/** Staff home: one search field, recently opened, today's counts (spec §9). */
+/**
+ * Staff home: one search field, recently opened, today's counts (spec §9).
+ * The workshop view searches cars only (plate, VIN, make, order number) — no tiles.
+ */
 export default async function StaffHomePage() {
   const actor = await requireStaff();
   const t = await getTranslations("staff.search");
   const ts = await getTranslations("search");
+  if (isWorkshopView(actor.user)) {
+    const tw = await getTranslations("workshopView.search");
+    const recent = await recentVehicles(actor, 10);
+    return (
+      <Page>
+        <ScreenHeader title={t("title")} lead={tw("lead")} />
+        <VehicleSearch
+          renderEmpty={
+            <section className="mt-10">
+              <Eyebrow className="mb-4">{ts("recentTitle")}</Eyebrow>
+              {recent.length === 0 ? <p className="text-muted">{ts("recentEmpty")}</p> : <VehicleList rows={recent} checkIn={false} />}
+            </section>
+          }
+        />
+      </Page>
+    );
+  }
   const [counts, visitCounts, recent, arrivals] = await Promise.all([todayCounts(actor), staffCounts(actor), recentFor(actor), arrivalsToday(actor)]);
   const tiles = [
     { key: "arrivalsToday", value: arrivals, href: "/terminarz" },

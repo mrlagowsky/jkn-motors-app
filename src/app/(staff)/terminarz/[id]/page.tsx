@@ -3,18 +3,18 @@ import Link from "next/link";
 import { getTranslations } from "next-intl/server";
 import { notFound } from "next/navigation";
 import { ActionForm } from "@/components/ui/action-form";
-import { buttonClass } from "@/components/ui/button-styles";
+import { ButtonLink } from "@/components/ui/button";
 import { Field, Select } from "@/components/ui/field";
 import { Card, Collapsible, Notice, Page, ScreenHeader } from "@/components/ui/layout";
 import { describeJob, dropOffHours } from "@/lib/booking";
 import { warsawDay } from "@/lib/calendar";
 import { formatDateTime, formatDayLong, formatHour } from "@/lib/format";
 import { formatPhone } from "@/lib/identity";
-import { requireStaff } from "@/server/auth/next";
-import { appointmentForStaff, arrivalLabel } from "@/server/booking/service";
+import { requireOfficeView } from "@/server/auth/next";
+import { activeVisitOfVehicle, appointmentForStaff, arrivalLabel } from "@/server/booking/service";
 import { now } from "@/server/clock";
 import { isDomainError } from "@/server/errors";
-import { moveBayAction, noShowAction, staffCancelAction, staffRescheduleAction } from "../actions";
+import { linkBookingAction, moveBayAction, noShowAction, staffCancelAction, staffRescheduleAction } from "../actions";
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getTranslations("booking");
@@ -23,7 +23,7 @@ export async function generateMetadata(): Promise<Metadata> {
 
 /** One booking (US-S01): who, when, which bay; check the car in, move it, mark a no-show or cancel. */
 export default async function BookingPage({ params }: PageProps<"/terminarz/[id]">) {
-  const actor = await requireStaff();
+  const actor = await requireOfficeView();
   const { id } = await params;
   let row;
   try {
@@ -38,6 +38,8 @@ export default async function BookingPage({ params }: PageProps<"/terminarz/[id]
   const when = `${formatDayLong(a.day)}, ${a.arrivalTime ? t("atHour", { time: formatHour(a.arrivalTime) }) : t("anyHourLong", { hours: arrivalLabel(row.config, null) })}`;
   const job = describeJob(a.services, a.what, (k) => ts(k));
   const scheduled = a.status === "scheduled";
+  // Already in the workshop (checked in without this booking): link the two instead of a second check-in.
+  const inside = scheduled ? await activeVisitOfVehicle(a.vehicleId) : null;
   const bayOptions = (
     <>
       {row.bays.map((b) => (
@@ -99,11 +101,24 @@ export default async function BookingPage({ params }: PageProps<"/terminarz/[id]
               </div>
             )}
           </dl>
-          <div className="mt-4 flex flex-wrap gap-2">
-            {scheduled && <Link href={`/pojazdy/${a.vehicleId}/nowa-wizyta?rezerwacja=${a.id}` as Route} className={buttonClass("primary")}>{t("checkInNow")}</Link>}
-            {a.visitId && <Link href={`/wizyty/${a.visitId}` as Route} className={buttonClass("primary")}>{t("openVisit")}</Link>}
-            <Link href={`/terminarz?dzien=${a.day}` as Route} className={buttonClass("secondary")}>{t("backToDay")}</Link>
-          </div>
+          {inside ? (
+            <div className="mt-4 space-y-3">
+              <Notice tone="warning">{t("carInside", { number: inside.number ?? "" })}</Notice>
+              <ActionForm action={linkBookingAction} submitLabel={t("linkToVisit", { number: inside.number ?? "" })} variant="primary">
+                <input type="hidden" name="id" value={a.id} />
+              </ActionForm>
+              <div className="flex flex-wrap gap-2">
+                <ButtonLink href={`/wizyty/${inside.id}` as Route} variant="secondary">{t("openVisit")}</ButtonLink>
+                <ButtonLink href={`/terminarz?dzien=${a.day}` as Route} variant="secondary">{t("backToDay")}</ButtonLink>
+              </div>
+            </div>
+          ) : (
+            <div className="mt-4 flex flex-wrap gap-2">
+              {scheduled && <ButtonLink href={`/pojazdy/${a.vehicleId}/nowa-wizyta?rezerwacja=${a.id}` as Route}>{t("checkInNow")}</ButtonLink>}
+              {a.visitId && <ButtonLink href={`/wizyty/${a.visitId}` as Route}>{t("openVisit")}</ButtonLink>}
+              <ButtonLink href={`/terminarz?dzien=${a.day}` as Route} variant="secondary">{t("backToDay")}</ButtonLink>
+            </div>
+          )}
         </Card>
 
         {!row.config.enabled && scheduled && <Notice tone="info">{t("disabled")}</Notice>}

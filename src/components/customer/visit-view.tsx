@@ -14,7 +14,8 @@ type View = Awaited<ReturnType<typeof visitViewForCustomer>>;
  * Customer view of one visit (spec §8): status timeline, estimated ready
  * date, progress feed with photos/videos, the team, work done (gross; net and
  * VAT for companies), quality check and parts shown. Costs are omitted on
- * read-only links.
+ * read-only links. An unpriced item (0 grosze, F4) comes with gross/net null
+ * and shows no amount; "Razem" is shown only when something is priced.
  */
 export async function CustomerVisitView({ view, signInNext }: { view: View; /** Read-only link: where signing in leads. */ signInNext?: string }) {
   const t = await getTranslations("customerVisit");
@@ -31,12 +32,13 @@ export async function CustomerVisitView({ view, signInNext }: { view: View; /** 
     <div className="space-y-6">
       <header className="space-y-2">
         <p className="eyebrow flex flex-wrap items-center gap-2">
-          <span>{t("title", { number: visit.number })}</span>
+          {/* Historic entries have no order number: their title says what they are. */}
+          <span>{visit.number ? t("title", { number: visit.number }) : visit.externalWorkshopName ? tc("external") : tc("backfill")}</span>
           <StatusChip status={visit.status} audience="customer" />
         </p>
         <h1 className="display text-[clamp(1.8rem,8vw,2.6rem)]">{view.vehicle.nickname || `${view.vehicle.make} ${view.vehicle.model}`}</h1>
         {active && visit.eta && <p className="text-lg">{t("eta", { date: visit.eta.split("-").reverse().join(".") })}</p>}
-        {visit.isBackfill && <p className="text-warning">{visit.externalWorkshopName ? `${tc("external")} · ${visit.externalWorkshopName}` : tc("backfill")}</p>}
+        {visit.isBackfill && visit.externalWorkshopName && <p className="text-warning">{visit.externalWorkshopName}</p>}
       </header>
 
       <QuoteCards view={view} part="open" />

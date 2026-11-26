@@ -6,7 +6,7 @@ import { ActionForm } from "@/components/ui/action-form";
 import { Toggle } from "@/components/ui/field";
 import { Notice, Page, ScreenHeader } from "@/components/ui/layout";
 import { CONSENTS_SHOWN, CUSTOMER_TOGGLES } from "@/lib/consents";
-import { requireStaff } from "@/server/auth/next";
+import { requireOfficeView } from "@/server/auth/next";
 import { getCustomerCard } from "@/server/customers/service";
 import { isDomainError } from "@/server/errors";
 import { getSettings } from "@/server/settings/service";
@@ -23,7 +23,7 @@ export async function generateMetadata(): Promise<Metadata> {
  * in_person_staff_device and the witnessing employee.
  */
 export default async function ConsentsHandoverPage({ params }: PageProps<"/klienci/[id]/zgody">) {
-  const actor = await requireStaff();
+  const actor = await requireOfficeView();
   const { id } = await params;
   let card;
   try {

@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import { check, date, index, integer, pgEnum, pgTable, primaryKey, real, text, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { serviceActions } from "./catalog";
 import { auditColumns, ts } from "./common";
 import { users } from "./users";
 
@@ -13,10 +14,12 @@ export const vehicles = pgTable(
   "vehicles",
   {
     id: uuid().primaryKey().defaultRandom(),
-    /** Current owner (a customer user). */
-    currentOwnerId: uuid()
-      .notNull()
-      .references(() => users.id),
+    /**
+     * Current owner (a customer user). NULL = "bez właściciela": detached by an
+     * admin (sold), waiting to be attached to a customer (owner feedback 26.11.2026).
+     * Staff queries must LEFT JOIN the owner; customer/messaging queries drop such cars.
+     */
+    currentOwnerId: uuid().references(() => users.id),
     /** 17 characters, upper-case, no I/O/Q. Unique when present. */
     vin: text(),
     make: text().notNull(),
@@ -43,6 +46,8 @@ export const vehicles = pgTable(
     kmPerDay: real(),
     /** Staff-only notes. */
     notes: text(),
+    /** Last periodic "jaki masz przebieg?" question sent for this car (claim for idempotency). */
+    mileageRequestedAt: ts(),
     ...auditColumns,
   },
   (t) => [
@@ -67,9 +72,40 @@ export const vehicleOwnerships = pgTable(
       .references(() => users.id),
     from: ts().notNull().defaultNow(),
     to: ts(),
+    /** Why the period ended, e.g. "sold" | "wrong_customer" | "transfer"; NULL while open or for old rows. */
+    endReason: text(),
     ...auditColumns,
   },
   (t) => [index("vehicle_ownerships_vehicle_idx").on(t.vehicleId), index("vehicle_ownerships_customer_idx").on(t.customerId)],
+);
+
+/**
+ * Per-car service interval for one catalogue action (owner feedback 26.11.2026).
+ * A row replaces the catalogue's km/months for that car; an empty dimension means
+ * "not by that measure"; no row = the catalogue. Not used for seasonal actions.
+ */
+export const vehicleServiceIntervals = pgTable(
+  "vehicle_service_intervals",
+  {
+    vehicleId: uuid()
+      .notNull()
+      .references(() => vehicles.id, { onDelete: "cascade" }),
+    serviceActionId: uuid()
+      .notNull()
+      .references(() => serviceActions.id),
+    intervalKm: integer(),
+    intervalMonths: integer(),
+    note: text(),
+    ...auditColumns,
+  },
+  (t) => [
+    primaryKey({ columns: [t.vehicleId, t.serviceActionId] }),
+    check("vehicle_service_intervals_some", sql`${t.intervalKm} IS NOT NULL OR ${t.intervalMonths} IS NOT NULL`),
+    check(
+      "vehicle_service_intervals_range",
+      sql`(${t.intervalKm} IS NULL OR ${t.intervalKm} BETWEEN 1 AND 1000000) AND (${t.intervalMonths} IS NULL OR ${t.intervalMonths} BETWEEN 1 AND 240)`,
+    ),
+  ],
 );
 
 /** Every mileage reading with date and source; feeds mileage projection (spec §3, §5). */

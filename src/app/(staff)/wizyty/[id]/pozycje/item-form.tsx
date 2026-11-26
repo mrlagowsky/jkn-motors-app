@@ -6,24 +6,14 @@ import { SubmitButton } from "@/components/ui/button";
 import { Field, Select, TextArea, Toggle } from "@/components/ui/field";
 import { Notice } from "@/components/ui/layout";
 import { ServerForm, useServerForm } from "@/components/ui/server-form";
-import { formatMoney } from "@/lib/format";
+import { formatKm, formatMoney } from "@/lib/format";
 import { grossOf, parseMoneyInput } from "@/lib/money";
 import { saveItemAction } from "./actions";
-import { draftKey, dueFrom, nextDueAfterDateChange, purgeOldDrafts, readDraft, restorable, sameValues, storedDraft, type ItemDraft } from "./item-logic";
+import { staffName } from "./batch-logic";
+import { draftKey, dueFrom, nextDueAfterDateChange, purgeOldDrafts, readDraft, restorable, sameValues, storedDraft, type CatalogAction, type ItemDraft } from "./item-logic";
+import { PartsEditor } from "./parts-editor";
 
-export type { ItemDraft } from "./item-logic";
-
-export type CatalogAction = {
-  id: string;
-  namePl: string;
-  categoryId: string;
-  defaultKind: string;
-  intervalMonths: number | null;
-  intervalKm: number | null;
-  /** Seasonal actions (MM-DD): next due is the next season start. */
-  seasonStart: string | null;
-  requiresTorque: boolean;
-};
+export type { CatalogAction, ItemDraft } from "./item-logic";
 
 const KINDS = ["replaced", "repaired", "inspected", "adjusted", "cleaned_protected", "other"] as const;
 
@@ -41,7 +31,8 @@ export function ItemForm({
   canEditCosts,
   labourRateGrosze,
   needsExtraApproval,
-  locked,
+  reasonRequired,
+  torqueRequired,
   mileageInKm,
   recommendations,
 }: {
@@ -52,8 +43,8 @@ export function ItemForm({
   initial: ItemDraft;
   /** YYYY-MM-DD in Warsaw. */
   today: string;
-  /** A past record; `external`: the other workshop's name. */
-  backfill: { external: string | null } | null;
+  /** A past record: `external` the other workshop's name; `date` shown (the pozycja takes it); `dueBase` the day due dates count from. */
+  backfill: { external: string | null; date: string; dueBase: string } | null;
   /** The visit's items now, to tell whether an interrupted save went through. */
   visitItems: { id: string; name: string }[];
   catalog: CatalogAction[];
@@ -62,7 +53,10 @@ export function ItemForm({
   canEditCosts: boolean;
   labourRateGrosze: number | null;
   needsExtraApproval: boolean;
-  locked: boolean;
+  /** Only to change work on a handed-over zlecenie (editReasonRequired). */
+  reasonRequired: boolean;
+  /** R5 enforced by the admin (checklists.torqueRequired); otherwise the tick is optional. */
+  torqueRequired: boolean;
   mileageInKm: number | null;
   recommendations: { id: string; title: string }[];
 }) {
@@ -147,7 +141,7 @@ export function ItemForm({
         serviceActionId: id,
         name: !prev.name || prev.name === prevAction?.namePl ? a?.namePl ?? "" : prev.name,
         kind: a?.defaultKind ?? prev.kind,
-        nextDueDate: a ? (dueFrom(prev.performedAt || today, a) ?? "") : prev.nextDueDate,
+        nextDueDate: a ? (dueFrom(backfill?.dueBase ?? (prev.performedAt || today), a) ?? "") : prev.nextDueDate,
         nextDueKm: a?.intervalKm && mileageInKm != null ? String(mileageInKm + a.intervalKm) : a ? "" : prev.nextDueKm,
       };
     });
@@ -170,8 +164,10 @@ export function ItemForm({
   const partsNet = parseMoneyInput(d.partsNet) ?? 0;
   const vat = Number(d.vatRate.replace(",", ".")) || 0;
   const interval = selected
-    ? [selected.intervalMonths ? tm("months", { n: selected.intervalMonths }) : null, selected.intervalKm ? `${selected.intervalKm.toLocaleString("pl-PL")} km` : null].filter(Boolean).join(" / ")
+    ? [selected.intervalMonths ? tm("months", { n: selected.intervalMonths }) : null, selected.intervalKm ? formatKm(selected.intervalKm) : null].filter(Boolean).join(" / ")
     : "";
+  // R5 (owner decision 26.11.2026): the tick only for flagged actions, never on a historic entry.
+  const showTorque = !!selected?.requiresTorque && !backfill;
 
   return (
     <ServerForm
@@ -222,28 +218,12 @@ export function ItemForm({
       <Field id="component" name="component" label={t("component")} value={d.component} onChange={(e) => set("component", e.target.value)} />
       <TextArea id="description" name="description" label={t("description")} rows={3} value={d.description} onChange={(e) => set("description", e.target.value)} />
 
-      <fieldset className="space-y-3">
-        <legend className="label mb-1 text-muted">{t("parts")}</legend>
-        {d.parts.map((p, i) => (
-          <div key={i} className="grid grid-cols-2 gap-2 rounded-card border border-line p-3 sm:grid-cols-[2fr_1fr_1fr_80px_auto]">
-            <Field id={`pn-${i}`} name="part_name" label={t("partName")} value={p.name} onChange={(e) => set("parts", d.parts.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} />
-            <Field id={`pb-${i}`} name="part_brand" label={t("partBrand")} value={p.brand} onChange={(e) => set("parts", d.parts.map((x, j) => (j === i ? { ...x, brand: e.target.value } : x)))} />
-            <Field id={`pno-${i}`} name="part_no" label={t("partNo")} value={p.partNo} onChange={(e) => set("parts", d.parts.map((x, j) => (j === i ? { ...x, partNo: e.target.value } : x)))} />
-            <Field id={`pq-${i}`} name="part_qty" inputMode="decimal" label={t("partQty")} value={p.qty} onChange={(e) => set("parts", d.parts.map((x, j) => (j === i ? { ...x, qty: e.target.value } : x)))} />
-            <button type="button" onClick={() => set("parts", d.parts.filter((_, j) => j !== i))} className="min-h-touch self-end text-[15px] text-muted underline">
-              {t("removePart")}
-            </button>
-          </div>
-        ))}
-        {f.parts && <p className="text-danger">{f.parts}</p>}
-        <button type="button" onClick={() => set("parts", [...d.parts, { name: "", brand: "", partNo: "", qty: "1" }])} className="min-h-touch w-full rounded-full border border-dashed border-line font-semibold">
-          + {t("addPart")}
-        </button>
-      </fieldset>
+      <PartsEditor parts={d.parts} onChange={(parts) => set("parts", parts)} error={f.parts} posted />
 
       {canEditCosts ? (
         <fieldset className="space-y-3 rounded-card border border-line p-4">
           <legend className="label px-1 text-muted">{t("costs")}</legend>
+          <p className="text-[15px] text-muted">{t("costsHint")}</p>
           <div className="grid grid-cols-2 gap-3">
             <Field id="labourHours" name="labourHours" inputMode="decimal" label={t("labourHours")} value={d.labourHours} onChange={(e) => set("labourHours", e.target.value)} error={f.labourHours} />
             <Field
@@ -267,19 +247,44 @@ export function ItemForm({
         <Field id="labourHours" name="labourHours" inputMode="decimal" label={t("labourHours")} value={d.labourHours} onChange={(e) => set("labourHours", e.target.value)} />
       )}
 
-      <div className="grid grid-cols-2 gap-3">
-        <Select id="performedBy" name="performedBy" label={t("performedBy")} value={d.performedBy} onChange={(e) => set("performedBy", e.target.value)}>
-          <option value="">{backfill?.external ? t("performerExternal", { name: backfill.external }) : backfill ? t("performerUnknown") : t("notPerformed")}</option>
-          {staff.map((s) => (
-            <option key={s.id} value={s.id}>{`${s.firstName} ${s.lastName}`.trim()}</option>
-          ))}
-        </Select>
-        <Field id="performedAt" name="performedAt" type="date" label={t("performedAt")} value={d.performedAt} onChange={(e) => pickPerformedAt(e.target.value)} />
-      </div>
+      {backfill ? (
+        <div className="space-y-2">
+          <Select id="performedBy" name="performedBy" label={t("performedBy")} value={d.performedBy} onChange={(e) => set("performedBy", e.target.value)}>
+            <option value="">{backfill.external ? t("performerExternal", { name: backfill.external }) : t("performerUnknown")}</option>
+            {staff.map((s) => (
+              <option key={s.id} value={s.id}>{staffName(s)}</option>
+            ))}
+          </Select>
+          {/* F5: one date per historic entry; its pozycje take it. */}
+          <p className="text-[15px] text-muted">{t("backfillDate", { date: backfill.date })}</p>
+        </div>
+      ) : (
+        <div className="grid grid-cols-2 gap-3">
+          <Select id="performedBy" name="performedBy" label={t("performedBy")} value={d.performedBy} onChange={(e) => set("performedBy", e.target.value)}>
+            <option value="">{t("notPerformed")}</option>
+            {staff.map((s) => (
+              <option key={s.id} value={s.id}>{staffName(s)}</option>
+            ))}
+          </Select>
+          <Field id="performedAt" name="performedAt" type="date" label={t("performedAt")} value={d.performedAt} onChange={(e) => pickPerformedAt(e.target.value)} />
+        </div>
+      )}
 
-      <div className={`rounded-card border p-4 ${selected?.requiresTorque && !d.torqueConfirmed ? "border-warning/70" : "border-line"}`}>
-        <Toggle id="torqueConfirmed" name="torqueConfirmed" label={t("torque")} hint={selected?.requiresTorque ? t("torqueRequired") : undefined} checked={d.torqueConfirmed} onChange={(e) => set("torqueConfirmed", e.target.checked)} />
-      </div>
+      {showTorque ? (
+        <div className={`rounded-card border px-4 ${torqueRequired && !d.torqueConfirmed ? "border-warning/70" : "border-line"}`}>
+          <Toggle
+            id="torqueConfirmed"
+            name="torqueConfirmed"
+            label={t("torque")}
+            hint={torqueRequired ? t("torqueRequired") : t("torqueOptional")}
+            checked={d.torqueConfirmed}
+            onChange={(e) => set("torqueConfirmed", e.target.checked)}
+          />
+        </div>
+      ) : (
+        // Not asked here: an earlier tick stays as it was.
+        d.torqueConfirmed && <input type="hidden" name="torqueConfirmed" value="1" />
+      )}
 
       {needsExtraApproval && (
         <fieldset className="space-y-3 rounded-card border border-warning/70 p-4">
@@ -307,7 +312,7 @@ export function ItemForm({
 
       <fieldset className="space-y-3">
         <legend className="label mb-1 text-muted">{t("nextDue")}</legend>
-        {interval && <p className="text-[15px] text-muted">{t("nextDueHint", { interval })}</p>}
+        {interval && <p className="text-[15px] text-muted">{selected?.intervalSource === "vehicle" ? t("nextDueHintVehicle", { interval }) : t("nextDueHint", { interval })}</p>}
         <div className="grid grid-cols-2 gap-3">
           <Field id="nextDueDate" name="nextDueDate" type="date" label={t("nextDueDate")} value={d.nextDueDate} onChange={(e) => set("nextDueDate", e.target.value)} error={f.nextDueDate} />
           <Field id="nextDueKm" name="nextDueKm" inputMode="numeric" label={t("nextDueKm")} value={d.nextDueKm} onChange={(e) => set("nextDueKm", e.target.value)} error={f.nextDueKm} />
@@ -323,7 +328,7 @@ export function ItemForm({
         </Select>
       )}
       <Toggle id="visibleToCustomer" name="visibleToCustomer" label={t("visible")} checked={d.visibleToCustomer} onChange={(e) => set("visibleToCustomer", e.target.checked)} />
-      {locked && <Field id="editReason" name="editReason" label={tv("editReason")} value={d.editReason} onChange={(e) => set("editReason", e.target.value)} />}
+      {reasonRequired && <Field id="editReason" name="editReason" label={tv("editReason")} value={d.editReason} onChange={(e) => set("editReason", e.target.value)} error={f.editReason} />}
       <SubmitButton>{t("save")}</SubmitButton>
     </ServerForm>
   );

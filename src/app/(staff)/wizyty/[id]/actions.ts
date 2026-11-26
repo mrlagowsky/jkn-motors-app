@@ -17,6 +17,7 @@ import {
   recordScopeApproval,
   setDiagnosisNoVideoReason,
   setIntakeChecklist,
+  setSelfAssigned,
   updateVisitDetails,
 } from "@/server/visits/service";
 import { postProgressUpdate, type NotifyChoice } from "@/server/visits/updates";
@@ -77,6 +78,12 @@ export async function detailsAction(_prev: FormState, form: FormData): Promise<F
       editReason: str(form, "editReason") || null,
     }),
   );
+}
+
+/** "Biorę to auto" (on=1) / "Oddaj" (on=0): add or remove only myself. */
+export async function assignSelfAction(_prev: FormState, form: FormData): Promise<FormState> {
+  const actor = await requireStaff();
+  return run(() => setSelfAssigned(actor, str(form, "id"), str(form, "on") === "1"));
 }
 
 export async function qualityCheckAction(_prev: FormState, form: FormData): Promise<FormState> {

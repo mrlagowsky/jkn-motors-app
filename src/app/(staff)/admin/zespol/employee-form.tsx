@@ -8,7 +8,14 @@ import { Button, ButtonLink, SubmitButton } from "@/components/ui/button";
 import { Checkbox, Field } from "@/components/ui/field";
 import { Notice } from "@/components/ui/layout";
 import { ServerForm, useServerForm } from "@/components/ui/server-form";
-import { CAPABILITIES, DEFAULT_EMPLOYEE_CAPABILITIES, NO_COSTS_CAPABILITIES } from "@/lib/capabilities";
+import {
+  ASSISTANT_CAPABILITIES,
+  CAPABILITIES,
+  CAPABILITY_IMPLIES,
+  DEFAULT_EMPLOYEE_CAPABILITIES,
+  OFFICE_CAPABILITIES,
+  type Capability,
+} from "@/lib/capabilities";
 import { InviteLinkPanel, type TeamFormState } from "./invite-link";
 
 export type EmployeeFormValues = {
@@ -67,8 +74,12 @@ function EmployeeFormInner({ mode, initial, action: serverAction, onAnother }: E
       const next = new Set(prev);
       if (on) next.add(cap);
       else next.delete(cap);
-      if (cap === "costs.edit" && on) next.add("costs.view");
-      if (cap === "costs.view" && !on) next.delete("costs.edit");
+      // Keep the set closed under CAPABILITY_IMPLIES, as the server stores it: ticking
+      // "costs.edit" ticks "costs.view"; unticking "customers.view" unticks create/VIP/SMS.
+      for (const [c, implied] of Object.entries(CAPABILITY_IMPLIES)) {
+        if (on && c === cap) for (const i of implied ?? []) next.add(i);
+        if (!on && (implied ?? []).includes(cap as Capability)) next.delete(c);
+      }
       return CAPABILITIES.filter((c) => next.has(c));
     });
   };
@@ -126,14 +137,30 @@ function EmployeeFormInner({ mode, initial, action: serverAction, onAnother }: E
           <p className="text-muted">{t("capabilitiesAdminHint")}</p>
         ) : (
           <>
-            <div className="flex flex-wrap gap-2 py-2">
-              <button type="button" className="rounded-full border border-line px-4 py-2 text-[15px]" onClick={() => setCaps(DEFAULT_EMPLOYEE_CAPABILITIES)}>
-                {t("presetDefault")}
-              </button>
-              <button type="button" className="rounded-full border border-line px-4 py-2 text-[15px]" onClick={() => setCaps(NO_COSTS_CAPABILITIES)}>
-                {t("presetNoCosts")}
-              </button>
+            <p className="label pt-2 text-muted">{t("presetsLabel")}</p>
+            <div className="flex flex-wrap gap-2 pb-2">
+              {(
+                [
+                  ["presetWorkshop", DEFAULT_EMPLOYEE_CAPABILITIES],
+                  ["presetAssistant", ASSISTANT_CAPABILITIES],
+                  ["presetOffice", OFFICE_CAPABILITIES],
+                ] as const
+              ).map(([key, preset]) => {
+                const active = preset.length === caps.length && preset.every((c) => caps.includes(c));
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    aria-pressed={active}
+                    className={`min-h-touch rounded-full border px-4 text-[15px] font-semibold transition-colors ${active ? "border-red bg-red/15" : "border-line hover:border-muted"}`}
+                    onClick={() => setCaps([...preset])}
+                  >
+                    {t(key)}
+                  </button>
+                );
+              })}
             </div>
+            <p className="pb-2 text-[15px] text-muted">{t("presetHint")}</p>
             {CAPABILITIES.map((cap) => (
               <Checkbox
                 key={cap}

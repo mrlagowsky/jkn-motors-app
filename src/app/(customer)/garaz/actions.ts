@@ -2,7 +2,7 @@
 
 import { getTranslations } from "next-intl/server";
 import { requireCustomer } from "@/server/auth/next";
-import { intOrNull } from "@/server/form-input";
+import { mileageOrNull } from "@/server/form-input";
 import { decideQuote } from "@/server/quotes/service";
 import { customerSetNickname, customerUpdateMileage } from "@/server/vehicles/service";
 import { validationError } from "@/server/errors";
@@ -12,7 +12,8 @@ import { formError, str, type FormState } from "@/server/actions";
 export async function updateMileageAction(_prev: FormState, form: FormData): Promise<FormState> {
   const actor = await requireCustomer();
   try {
-    const km = intOrNull(str(form, "mileage"));
+    // "152 000", "152.000" and "152000" are the same reading; the service refuses one below the last.
+    const km = mileageOrNull(str(form, "mileage"));
     if (km == null || Number.isNaN(km)) throw validationError([{ field: "mileage", code: "invalid_mileage" }]);
     await customerUpdateMileage(actor, str(form, "vehicleId"), km, str(form, "unit") === "mi" ? "mi" : "km");
     const t = await getTranslations("car");

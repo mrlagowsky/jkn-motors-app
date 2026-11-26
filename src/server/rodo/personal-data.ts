@@ -26,6 +26,7 @@ export const PERSONAL_DATA: Record<string, PersonalDataPolicy> = {
   vehicles: { export: "vehicles", anonymise: "VIN, plate, nickname, staff notes and cover photo removed; make and model stay for the history" },
   vehicle_ownerships: { export: "ownerships", anonymise: "kept: periods without personal data beyond the id" },
   mileage_readings: { export: "mileageReadings", anonymise: "kept: car data" },
+  vehicle_service_intervals: { export: { skip: "the workshop's service schedule for the car" }, anonymise: "kept: car data, no personal data" },
   recent_views: { export: { skip: "staff navigation history, not the customer's data" }, anonymise: "kept: holds only ids" },
   visits: { export: "visits", anonymise: "the customer's request text removed; records stay for tax and warranty" },
   visit_status_changes: { export: "statusChanges", anonymise: "kept: workshop records" },

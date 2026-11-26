@@ -1,7 +1,8 @@
 import { and, asc, desc, eq, inArray, ne, or, sql, type SQL } from "drizzle-orm";
 import { normalizeEmail, toE164 } from "@/lib/identity";
 import { checkVin } from "@/lib/vehicle";
-import { assertStaff, type Actor } from "../authz/actor";
+import { assertCapability, assertStaff, type Actor } from "../authz/actor";
+import { assertCustomerData, seesCustomerData } from "../authz/privacy";
 import { now } from "../clock";
 import { db } from "../db/client";
 import { customerProfiles, recentViews, users, vehicles } from "../db/schema";
@@ -38,6 +39,8 @@ function escapeLike(s: string) {
  */
 export async function searchCustomers(actor: Actor, raw: string, limit = 15): Promise<SearchResult[]> {
   assertStaff(actor);
+  // Office view only: the workshop view searches cars (searchVehicles), never people.
+  assertCustomerData(actor);
   const tokens = raw.trim().split(/\s+/).filter((t) => t.length > 0).slice(0, 5);
   if (tokens.length === 0 || raw.trim().length < 2) return [];
 
@@ -84,6 +87,109 @@ export async function searchCustomers(actor: Actor, raw: string, limit = 15): Pr
   return attachVehicles(rows);
 }
 
+export type VehicleSearchRow = {
+  id: string;
+  make: string;
+  model: string;
+  plate: string | null;
+  modelYear: number | null;
+  status: "active" | "archived";
+  /** Null for a car without an owner. Workshop view: first name only (lastName ""). */
+  owner: { firstName: string; lastName: string } | null;
+  activeVisit: { id: string; number: string | null } | null;
+};
+
+/**
+ * Car lookup for check-in and the workshop view (owner feedback 26.11.2026): plate,
+ * VIN (or its tail), make and model only — never the owner's name or phone.
+ * Every word must match. Includes cars without an owner; `ownerless` limits the
+ * result to them (an empty query then lists them, newest first).
+ */
+export async function searchVehicles(
+  actor: Actor,
+  raw: string,
+  opts: { ownerless?: boolean; limit?: number } = {},
+): Promise<VehicleSearchRow[]> {
+  assertStaff(actor);
+  const q = raw.trim();
+  const tokens = q.split(/\s+/).filter((t) => t.length > 0).slice(0, 5);
+  if (!opts.ownerless && (tokens.length === 0 || q.length < 2)) return [];
+
+  const conditions: SQL[] = tokens.map((tok) => {
+    const esc = escapeLike(tok);
+    const alnum = tok.toUpperCase().replace(/[^A-Z0-9]/g, "");
+    const parts: SQL[] = [sql`jkn_fold(${vehicles.make} || ' ' || ${vehicles.model}) LIKE '%' || jkn_fold(${esc}) || '%'`];
+    if (alnum.length >= 2) {
+      parts.push(sql`coalesce(${vehicles.plateNormalized}, '') LIKE '%' || ${alnum} || '%'`);
+      parts.push(sql`coalesce(${vehicles.vin}, '') LIKE '%' || ${alnum} || '%'`);
+    }
+    return or(...parts)!;
+  });
+  if (opts.ownerless) conditions.push(sql`${vehicles.currentOwnerId} IS NULL`);
+
+  const alnumAll = q.toUpperCase().replace(/[^A-Z0-9]/g, "");
+  return loadVehicleRows(actor, conditions.length ? and(...conditions) : undefined, [
+    asc(vehicles.status),
+    // An exact plate match first, then a plate that starts with the query.
+    desc(sql`coalesce(${vehicles.plateNormalized} = ${alnumAll}, false)`),
+    desc(sql`(coalesce(${vehicles.plateNormalized}, '') LIKE ${escapeLike(alnumAll)} || '%')`),
+    desc(vehicles.updatedAt),
+  ], opts.limit ?? 20);
+}
+
+/** The cars this person opened last (for the check-in picker), newest first, as search rows. */
+export async function recentVehicles(actor: Actor, limit = 6): Promise<VehicleSearchRow[]> {
+  assertStaff(actor);
+  const views = await db
+    .select({ id: recentViews.entityId })
+    .from(recentViews)
+    .where(and(eq(recentViews.userId, actor.user.id), eq(recentViews.entity, "vehicle")))
+    .orderBy(desc(recentViews.viewedAt))
+    .limit(limit);
+  if (views.length === 0) return [];
+  const rows = await loadVehicleRows(actor, inArray(vehicles.id, views.map((v) => v.id)), [asc(vehicles.id)], limit);
+  return views.map((v) => rows.find((r) => r.id === v.id)).filter((r): r is VehicleSearchRow => !!r);
+}
+
+async function loadVehicleRows(actor: Actor, where: SQL | undefined, orderBy: SQL[], limit: number): Promise<VehicleSearchRow[]> {
+  const rows = await db
+    .select({
+      id: vehicles.id,
+      make: vehicles.make,
+      model: vehicles.model,
+      plate: vehicles.plate,
+      modelYear: vehicles.modelYear,
+      status: vehicles.status,
+      ownerId: vehicles.currentOwnerId,
+      ownerFirst: users.firstName,
+      ownerLast: users.lastName,
+    })
+    .from(vehicles)
+    .leftJoin(users, eq(users.id, vehicles.currentOwnerId))
+    .where(where)
+    .orderBy(...orderBy)
+    .limit(limit);
+
+  const active = await activeVisitsByVehicle(rows.map((r) => r.id));
+  const office = seesCustomerData(actor);
+  return rows.map((r) => {
+    const visit = active.get(r.id);
+    return {
+      id: r.id,
+      make: r.make,
+      model: r.model,
+      plate: r.plate,
+      modelYear: r.modelYear,
+      status: r.status,
+      owner:
+        r.ownerId && r.ownerFirst !== null
+          ? { firstName: r.ownerFirst, lastName: office ? (r.ownerLast ?? "") : "" }
+          : null,
+      activeVisit: visit ? { id: visit.id, number: visit.number } : null,
+    };
+  });
+}
+
 async function attachVehicles<T extends { id: string }>(rows: T[]): Promise<(T & { vehicles: SearchVehicle[] })[]> {
   if (rows.length === 0) return [];
   const cars = await db
@@ -113,6 +219,8 @@ async function attachVehicles<T extends { id: string }>(rows: T[]): Promise<(T &
  */
 export async function findPossibleDuplicates(actor: Actor, input: { phone?: string; email?: string; vin?: string }) {
   assertStaff(actor);
+  // Used only by the new-customer flow, which needs customers.create.
+  assertCapability(actor, "customers.create");
   const phone = input.phone ? toE164(input.phone) : null;
   const email = input.email ? normalizeEmail(input.email) : null;
   const vinCheck = input.vin ? checkVin(input.vin) : null;
@@ -147,13 +255,14 @@ export async function recordRecentView(actor: Actor, entity: "customer" | "vehic
     .onConflictDoUpdate({ target: [recentViews.userId, recentViews.entity, recentViews.entityId], set: { viewedAt: now() } });
 }
 
-/** The last 10 customers and cars this employee opened (spec §3). */
+/** The last 10 customers and cars this employee opened (spec §3). The workshop view gets cars only. */
 export async function recentFor(actor: Actor) {
   assertStaff(actor);
+  const office = seesCustomerData(actor);
   const views = await db
     .select()
     .from(recentViews)
-    .where(eq(recentViews.userId, actor.user.id))
+    .where(office ? eq(recentViews.userId, actor.user.id) : and(eq(recentViews.userId, actor.user.id), eq(recentViews.entity, "vehicle")))
     .orderBy(desc(recentViews.viewedAt))
     .limit(10);
   const customerIds = views.filter((v) => v.entity === "customer").map((v) => v.entityId);

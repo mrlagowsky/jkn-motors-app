@@ -6,7 +6,7 @@ import { hasConsent, type ConsentType } from "../consents/service";
 import { db } from "../db/client";
 import { customerProfiles, outboundMessages, pushSubscriptions, users } from "../db/schema";
 import { outboxEnabled } from "../env";
-import { channelAllowed } from "../notify/prefs";
+import { channelAllowed, MILEAGE_REQUEST_TEMPLATE, prefTypeForTemplate } from "../notify/prefs";
 import { createShortLink } from "../notify/short-links";
 import { getSettings } from "../settings/service";
 import { channelLive } from "./channels";
@@ -53,7 +53,8 @@ export async function deliverMessage(id: string, retryCount: number): Promise<De
 
 function consentNeeded(msg: Message): ConsentType | null {
   if (msg.kind === "marketing") return msg.channel === "sms" ? "marketing_sms" : msg.channel === "email" ? "marketing_email" : "marketing_push";
-  if (msg.templateKey?.startsWith("reminder_")) return "service_reminders";
+  // The mileage question exists only to time service reminders: same consent, re-checked at send time.
+  if (msg.templateKey?.startsWith("reminder_") || msg.templateKey === MILEAGE_REQUEST_TEMPLATE) return "service_reminders";
   return null;
 }
 
@@ -207,11 +208,14 @@ async function fallback(msg: Message, replaces: boolean): Promise<boolean> {
       );
     if (siblings.some((s) => s.status === "queued" || s.status === "sent" || s.status === "delivered")) return false;
   }
-  const prefType = msg.templateKey?.startsWith("reminder_") ? "reminders" : "progress";
+  const prefType = prefTypeForTemplate(msg.templateKey);
   const order: ("sms" | "email")[] = msg.channel === "push" ? ["sms", "email"] : ["email"];
+  // The mileage question goes only by the channels an admin enabled for it (Ustawienia → Pytanie o przebieg).
+  const enabled = msg.templateKey === MILEAGE_REQUEST_TEMPLATE ? (await getSettings("mileageRequests")).channels : null;
   for (const channel of order) {
     const to = channel === "sms" ? user.phone : user.email;
     if (!to || !channelLive(channel) || !channelAllowed(user.prefs, prefType, channel)) continue;
+    if (enabled && !enabled[channel]) continue;
     if (msg.templateKey) {
       const usable = msg.channel === "push" ? await hasTemplate(msg.templateKey, channel) : !(await templateOff(msg.templateKey, channel));
       if (!usable) continue;

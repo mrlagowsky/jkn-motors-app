@@ -6,6 +6,7 @@ import { dynamicRoute, requireStaff } from "@/server/auth/next";
 import { intOrNull } from "@/server/form-input";
 import {
   addClosure,
+  attachBookingToVisit,
   bookAppointment,
   cancelAppointment,
   markNoShow,
@@ -65,6 +66,13 @@ export async function staffCancelAction(_prev: FormState, form: FormData): Promi
   const actor = await requireStaff();
   const t = await getTranslations("booking");
   return run(() => cancelAppointment(actor, str(form, "id"), str(form, "reason") || null), t("cancelledOk"));
+}
+
+/** "Połącz ze zleceniem": the booking's car is already in (checked in without the booking). */
+export async function linkBookingAction(_prev: FormState, form: FormData): Promise<FormState> {
+  const actor = await requireStaff();
+  const t = await getTranslations("booking");
+  return run(() => attachBookingToVisit(actor, str(form, "id")), t("linked"));
 }
 
 export async function noShowAction(_prev: FormState, form: FormData): Promise<FormState> {

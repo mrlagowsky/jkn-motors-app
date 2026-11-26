@@ -483,6 +483,39 @@ TEMPLATE_DEFAULTS.push(
   },
 );
 
+/**
+ * Release 1.1.0 [PROPOZYCJA]: the periodic mileage question (Ustawienia →
+ * Pytanie o przebieg, off by default). Not "reminder_…": it stays out of the
+ * reminder cap and the catalogue's template list. {pojazd} may name several
+ * cars ("Porsche 911 i Mazda MX-5"); the link opens a form for each of them.
+ */
+TEMPLATE_DEFAULTS.push(
+  {
+    key: "mileage_request",
+    channel: "sms",
+    kind: "operational",
+    labelPl: "Pytanie o przebieg (SMS)",
+    bodyPl: "JKN Motors: {imię}, jaki przebieg ma teraz {pojazd}? Wpisz go tutaj, a przypomnimy o serwisie we właściwym momencie: {link}",
+  },
+  {
+    key: "mileage_request",
+    channel: "email",
+    kind: "operational",
+    labelPl: "Pytanie o przebieg (e-mail)",
+    subject: "Jaki przebieg ma {pojazd}?",
+    bodyPl:
+      "Cześć {imię},\n\nco jakiś czas pytamy o przebieg, żeby przypominać o serwisie wtedy, kiedy auto naprawdę go potrzebuje.\n\nWpisz aktualny przebieg: {link}\n\nNie chcesz takich pytań? Wyłączysz je pod tym linkiem albo w aplikacji: Konto → Powiadomienia.",
+  },
+  {
+    key: "mileage_request",
+    channel: "push",
+    kind: "operational",
+    labelPl: "Pytanie o przebieg (push)",
+    subject: "Jaki masz przebieg?",
+    bodyPl: "{pojazd}: wpisz aktualny przebieg — przypomnimy o serwisie we właściwym czasie.",
+  },
+);
+
 /** A built-in text as it shipped earlier: the subject (null for SMS) and the body. */
 export type LegacyText = { subject: string | null; body: string };
 

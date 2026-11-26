@@ -281,6 +281,61 @@ function New-JknSecret {
   return ([Convert]::ToBase64String($data)).TrimEnd("=").Replace("+", "-").Replace("/", "_")
 }
 
+# ---- NEXT_SERVER_ACTIONS_ENCRYPTION_KEY -------------------------------------------
+# Next.js reads it from .env at `next build` (the ids of the forms' server actions are
+# derived from it, and it is embedded in the build) and again when the server runs.
+# With a stable key, a form opened before an update keeps working after it. Standard
+# base64 (atob), not base64url, of 16, 24 or 32 bytes: src/server/env.ts checks the same.
+
+$script:JknActionsKeyName = "NEXT_SERVER_ACTIONS_ENCRYPTION_KEY"
+
+<# A new key: 32 random bytes as standard base64. Never print or log it. #>
+function New-JknActionsKey {
+  $data = New-Object byte[] 32
+  $rng = New-Object System.Security.Cryptography.RNGCryptoServiceProvider
+  try { $rng.GetBytes($data) } finally { $rng.Dispose() }
+  return [Convert]::ToBase64String($data)
+}
+
+<# True when $Value is standard base64 of 16, 24 or 32 bytes (as Next.js and src/server/env.ts read it). #>
+function Test-JknActionsKey {
+  param([string]$Value)
+  if ([string]::IsNullOrEmpty($Value) -or $Value -cnotmatch '^[A-Za-z0-9+/]+={0,2}$') { return $false }
+  if ($Value.Contains("=") -and ($Value.Length % 4) -ne 0) { return $false }
+  $bare = $Value.TrimEnd("=")
+  if (($bare.Length % 4) -eq 1) { return $false }
+  try { $bytes = [Convert]::FromBase64String($bare + ("=" * ((4 - $bare.Length % 4) % 4))) } catch { return $false }
+  return @(16, 24, 32) -contains $bytes.Length
+}
+
+<#
+  Make sure the .env at $EnvPath has NEXT_SERVER_ACTIONS_ENCRYPTION_KEY: appends a new
+  one when it is missing or empty (the last line wins in every .env reader the app uses),
+  never changes an existing value or any other line, and keeps the file's access list.
+  Returns "present" or "added". Never prints or logs the value.
+#>
+function Add-JknActionsKey {
+  param([Parameter(Mandatory = $true)][string]$EnvPath, [string]$By = "scripts\windows")
+  if (Get-JknEnvValue (Read-JknDotEnv $EnvPath) $script:JknActionsKeyName "") { return "present" }
+  $bytes = [System.IO.File]::ReadAllBytes($EnvPath)
+  if ($bytes.Length -ge 2 -and (($bytes[0] -eq 0xFF -and $bytes[1] -eq 0xFE) -or ($bytes[0] -eq 0xFE -and $bytes[1] -eq 0xFF))) {
+    throw "Plik .env jest zapisany w UTF-16, a aplikacja czyta UTF-8. Zapisz go w Notatniku jako UTF-8 i uruchom ponownie."
+  }
+  $text = [System.Text.Encoding]::UTF8.GetString($bytes)
+  $nl = "`n"
+  if ($text.Contains("`r`n")) { $nl = "`r`n" }
+  $block = ""
+  if ($text.Length -gt 0 -and -not $text.EndsWith("`n")) { $block += $nl }
+  $block += $nl
+  $block += "# Server Actions encryption key (Next.js), added by $By on $(Get-Date -Format 'yyyy-MM-dd HH:mm')." + $nl
+  $block += "# Keeps the forms' ids stable between versions, so a form opened before an update" + $nl
+  $block += "# still works after it. Keep it; a change takes effect only with the next npm run build." + $nl
+  $block += "$($script:JknActionsKeyName)=$(New-JknActionsKey)" + $nl
+  # Appending keeps every existing line and the file's ACL (Administrators and SYSTEM only).
+  [System.IO.File]::AppendAllText($EnvPath, $block, $script:JknUtf8NoBom)
+  return "added"
+}
+
 <# Owner-only ACL: Administrators and SYSTEM full control, nothing inherited. Optionally Users may read (app folder). #>
 function Set-JknAcl {
   param([Parameter(Mandatory = $true)][string]$Path, [switch]$UsersCanRead)
@@ -420,11 +475,80 @@ function Find-JknGit {
   foreach ($candidate in @((Join-Path $env:ProgramFiles "Git\cmd\git.exe"), (Join-Path ${env:ProgramFiles(x86)} "Git\cmd\git.exe"))) {
     if ($candidate -and (Test-Path -LiteralPath $candidate)) { return $candidate }
   }
-  # GitHub Desktop's bundled git (developer PCs).
+  # GitHub Desktop's bundled git (developer PCs). Newest version first: as numbers, so app-3.6.11 comes before app-3.6.7.
   $desktop = Get-ChildItem -Path (Join-Path $env:LOCALAPPDATA "GitHubDesktop") -Filter "app-*" -Directory -ErrorAction SilentlyContinue |
-    Sort-Object Name -Descending | ForEach-Object { Join-Path $_.FullName "resources\app\git\cmd\git.exe" } |
+    Sort-Object -Property @{ Expression = { ConvertTo-JknVersion $_.Name.Substring(4) } }, Name -Descending |
+    ForEach-Object { Join-Path $_.FullName "resources\app\git\cmd\git.exe" } |
     Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
   return $desktop
+}
+
+<# "3.6.11" as a [version] for sorting; 0.0 when it isn't one. #>
+function ConvertTo-JknVersion {
+  param([string]$Text)
+  $parsed = $null
+  if ([version]::TryParse($Text, [ref]$parsed)) { return $parsed }
+  return [version]"0.0"
+}
+
+<#
+  The branch on the git server that $Branch (a local branch) follows: its upstream
+  (git branch -vv shows it in brackets). Returns @{ Remote; Branch }, or $null when
+  it has none (or follows a local branch).
+#>
+function Get-JknUpstreamBranch {
+  param([string]$Git, [string]$AppDir, [string]$Branch)
+  if (-not $Git -or [string]::IsNullOrWhiteSpace($Branch) -or $Branch -eq "HEAD") { return $null }
+  $remote = [string](@(Get-JknNativeOutput -FilePath $Git -Arguments (Get-JknGitArgs $AppDir @("config", "--get", "branch.$Branch.remote")) -AllowFailure) | Select-Object -First 1)
+  $merge = [string](@(Get-JknNativeOutput -FilePath $Git -Arguments (Get-JknGitArgs $AppDir @("config", "--get", "branch.$Branch.merge")) -AllowFailure) | Select-Object -First 1)
+  if ([string]::IsNullOrWhiteSpace($remote) -or $remote -eq "." -or [string]::IsNullOrWhiteSpace($merge)) { return $null }
+  $name = $merge.Trim()
+  if ($name.StartsWith("refs/heads/")) { $name = $name.Substring(11) }
+  return [pscustomobject]@{ Remote = $remote.Trim(); Branch = $name }
+}
+
+<#
+  One update at a time: a named mutex for the whole computer. Returns @{ Mutex; Busy };
+  Busy is true when another update (or its -DryRun) holds it. Release with Exit-JknUpdateLock.
+  Windows frees the mutex by itself when the process that holds it ends.
+#>
+function Enter-JknUpdateLock {
+  param([string]$Name = "Global\JknMotorsUpdate")
+  $mutex = $null
+  try {
+    $mutex = New-Object System.Threading.Mutex($false, $Name)
+  } catch {
+    # An elevated run created it (its access list keeps other users out): it is running now.
+    $ex = $_.Exception
+    while ($ex) {
+      if ($ex -is [System.UnauthorizedAccessException]) { return [pscustomobject]@{ Mutex = $null; Busy = $true } }
+      $ex = $ex.InnerException
+    }
+    Write-JknWarn "Nie udało się sprawdzić, czy trwa inna aktualizacja ($($_.Exception.Message)) – kontynuuję."
+    return [pscustomobject]@{ Mutex = $null; Busy = $false }
+  }
+  $acquired = $false
+  try {
+    $acquired = $mutex.WaitOne(0)
+  } catch {
+    # Abandoned: the previous holder ended without releasing it; the mutex is ours now.
+    $ex = $_.Exception
+    while ($ex -and -not ($ex -is [System.Threading.AbandonedMutexException])) { $ex = $ex.InnerException }
+    if ($ex) { $acquired = $true } else { $mutex.Dispose(); throw }
+  }
+  if (-not $acquired) {
+    $mutex.Dispose()
+    return [pscustomobject]@{ Mutex = $null; Busy = $true }
+  }
+  return [pscustomobject]@{ Mutex = $mutex; Busy = $false }
+}
+
+function Exit-JknUpdateLock {
+  param($Lock)
+  if ($null -eq $Lock -or $null -eq $Lock.Mutex) { return }
+  try { $Lock.Mutex.ReleaseMutex() } catch { }
+  try { $Lock.Mutex.Dispose() } catch { }
+  $Lock.Mutex = $null
 }
 
 <# git with safe.directory for this folder (the app folder is owned by Administrators, git may call it "dubious"). #>
@@ -899,6 +1023,139 @@ function Get-JknHeadCommit {
   try {
     return [string](@(Get-JknNativeOutput -FilePath $Git -Arguments (Get-JknGitArgs $AppDir @("rev-parse", "HEAD"))) | Select-Object -First 1)
   } catch { return "" }
+}
+
+# ---- Checks before an update (update-app.ps1, before any downtime) ---------------------------
+
+$script:JknPolish = [Globalization.CultureInfo]::GetCultureInfo("pl-PL")
+
+<# 1,2 GB / 350 MB / 12 kB (Polish decimal comma). #>
+function Format-JknBytes {
+  param([double]$Bytes)
+  if ($Bytes -ge 1GB) { return ($Bytes / 1GB).ToString("0.0", $script:JknPolish) + " GB" }
+  if ($Bytes -ge 1MB) { return ($Bytes / 1MB).ToString("0", $script:JknPolish) + " MB" }
+  return ([Math]::Ceiling($Bytes / 1KB)).ToString("0", $script:JknPolish) + " kB"
+}
+
+<# 45 s / 3 min 12 s / 1 h 5 min. #>
+function Format-JknDuration {
+  param([double]$Seconds)
+  $s = [int][Math]::Round([Math]::Max(0, $Seconds))
+  if ($s -lt 60) { return "$s s" }
+  if ($s -lt 3600) { return ("{0} min {1} s" -f [Math]::Floor($s / 60), ($s % 60)) }
+  return ("{0} h {1} min" -f [Math]::Floor($s / 3600), [Math]::Floor(($s % 3600) / 60))
+}
+
+<#
+  Free space of the disk that holds $Path (the folder itself need not exist yet).
+  Returns @{ Root; Ready; Free }: Ready is false when the drive isn't there (an
+  unplugged USB disk); Free is $null when it can't be told (a network path \\NAS\...).
+#>
+function Get-JknFreeSpace {
+  param([string]$Path)
+  $root = ""
+  try { $root = [System.IO.Path]::GetPathRoot([System.IO.Path]::GetFullPath($Path)) } catch { }
+  if (-not $root -or $root.StartsWith("\\")) { return [pscustomobject]@{ Root = $root; Ready = $true; Free = $null } }
+  try {
+    $drive = New-Object System.IO.DriveInfo($root)
+    if (-not $drive.IsReady) { return [pscustomobject]@{ Root = $root; Ready = $false; Free = $null } }
+    return [pscustomobject]@{ Root = $root; Ready = $true; Free = [long]$drive.AvailableFreeSpace }
+  } catch {
+    return [pscustomobject]@{ Root = $root; Ready = $false; Free = $null }
+  }
+}
+
+<# npm ci needs the package registry: `npm ping`. Returns @{ Ok; Detail }. #>
+function Test-JknNpmRegistry {
+  param([string]$Npm, [string]$AppDir)
+  $result = Invoke-JknNative -FilePath $Npm -Arguments @("ping", "--fetch-timeout=20000", "--fetch-retries=1") -WorkingDirectory $AppDir -Quiet
+  $detail = (@($result.Lines | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Last 2) -join " ").Trim()
+  return [pscustomobject]@{ Ok = ($result.ExitCode -eq 0); Detail = $detail }
+}
+
+<# DATABASE_URL split into its parts (user and password decoded). $null when it isn't a URL. #>
+function ConvertFrom-JknDatabaseUrl {
+  param([string]$Url)
+  $uri = $null
+  if (-not [Uri]::TryCreate($Url, [UriKind]::Absolute, [ref]$uri)) { return $null }
+  $user = ""
+  $password = ""
+  if ($uri.UserInfo) {
+    $parts = $uri.UserInfo.Split([char[]]":", 2)
+    $user = [Uri]::UnescapeDataString($parts[0])
+    if ($parts.Count -gt 1) { $password = [Uri]::UnescapeDataString($parts[1]) }
+  }
+  $dbPort = $uri.Port
+  if ($dbPort -le 0) { $dbPort = 5432 }
+  $dbHost = $uri.Host
+  if (-not $dbHost) { $dbHost = "localhost" }
+  return [pscustomobject]@{ User = $user; Password = $password; Host = $dbHost; Port = $dbPort; Database = [Uri]::UnescapeDataString($uri.AbsolutePath.TrimStart("/")) }
+}
+
+<#
+  What the database knows about backups (system_state, read only, through psql): the
+  last backup (at, ok, bytes, durationMs, error) and the folder set in Panel techniczny.
+  Returns @{ Ok; LastBackup; BackupConfig; Error }. The password goes to psql through
+  PGPASSWORD, never on a command line.
+#>
+function Get-JknDbBackupState {
+  param([System.Collections.IDictionary]$EnvMap)
+  $result = [ordered]@{ Ok = $false; LastBackup = $null; BackupConfig = $null; Error = "" }
+  $db = ConvertFrom-JknDatabaseUrl (Get-JknEnvValue $EnvMap "DATABASE_URL" "")
+  if (-not $db) {
+    $result.Error = "brak DATABASE_URL w .env (albo .env nie da się odczytać)"
+    return [pscustomobject]$result
+  }
+  $psql = ""
+  $candidates = @()
+  $binDir = Get-JknEnvValue $EnvMap "PG_BIN_DIR" ""
+  if ($binDir) { $candidates += (Join-Path $binDir "psql.exe") }
+  $candidates += "C:\Program Files\PostgreSQL\16\bin\psql.exe"
+  foreach ($candidate in $candidates) {
+    if (Test-Path -LiteralPath $candidate) { $psql = $candidate; break }
+  }
+  if (-not $psql) {
+    $cmd = Get-Command psql.exe -ErrorAction SilentlyContinue
+    if ($cmd) { $psql = $cmd.Source }
+  }
+  if (-not $psql) {
+    $result.Error = "nie znaleziono psql.exe (PG_BIN_DIR w .env)"
+    return [pscustomobject]$result
+  }
+  $sql = "select key || '|' || value::text from system_state where key in ('backup.last', 'backup.config')"
+  $saved = @{}
+  foreach ($name in @("PGPASSWORD", "PGCLIENTENCODING", "PGCONNECT_TIMEOUT")) { $saved[$name] = [Environment]::GetEnvironmentVariable($name, "Process") }
+  $ErrorActionPreference = "Continue"
+  $lines = @()
+  $code = 1
+  try {
+    $env:PGPASSWORD = $db.Password
+    $env:PGCLIENTENCODING = "UTF8"
+    $env:PGCONNECT_TIMEOUT = "5"
+    $psqlArgs = @("-h", $db.Host, "-p", "$($db.Port)", "-U", $db.User, "-d", $db.Database, "-X", "-q", "-t", "-A", "-w", "-c", $sql)
+    $lines = @(& $psql @psqlArgs 2>&1 | ForEach-Object { ([string]$_).Trim() } | Where-Object { $_ })
+    $code = $LASTEXITCODE
+  } catch {
+    $lines = @($_.Exception.Message)
+  } finally {
+    foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $saved[$name], "Process") }
+  }
+  if ($code -ne 0) {
+    $result.Error = "psql: " + (($lines | Select-Object -First 2) -join " ")
+    return [pscustomobject]$result
+  }
+  foreach ($line in $lines) {
+    $bar = $line.IndexOf("|")
+    if ($bar -lt 1) { continue }
+    $value = $null
+    try { $value = $line.Substring($bar + 1) | ConvertFrom-Json } catch { continue }
+    switch ($line.Substring(0, $bar)) {
+      "backup.last" { $result.LastBackup = $value }
+      "backup.config" { $result.BackupConfig = $value }
+    }
+  }
+  $result.Ok = $true
+  return [pscustomobject]$result
 }
 
 # ---- Task and processes ----------------------------------------------------------------

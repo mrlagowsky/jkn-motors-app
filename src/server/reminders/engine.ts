@@ -1,4 +1,4 @@
-import { and, count, desc, eq, inArray, like, ne, sql } from "drizzle-orm";
+import { and, count, desc, eq, inArray, isNotNull, like, ne, sql } from "drizzle-orm";
 import { vehicleLabel } from "@/lib/vehicle";
 import { addDaysToDay, nextAllowedSendTime, nextSeasonStart, warsawDay, workingDaysBetween } from "@/lib/calendar";
 import { now } from "../clock";
@@ -143,6 +143,7 @@ export async function runRemindersForVehicle(vehicleId: string): Promise<RunStat
     // One run per car at a time.
     const [vehicle] = await tx.select().from(vehicles).where(eq(vehicles.id, vehicleId)).for("update").limit(1);
     if (!vehicle) return;
+    const ownerId = vehicle.currentOwnerId;
     stats.vehicles = 1;
     const at = now();
     const today = warsawDay(at);
@@ -208,6 +209,9 @@ export async function runRemindersForVehicle(vehicleId: string): Promise<RunStat
       }
       const current = { ...r, state, projectedDueDate: t.projected };
       open.push({ r: current, action, t });
+      // A car without an owner: states and projection move on, but no notice is decided (nothing is
+      // "used up"), so after it's attached the new owner gets the current step, subject to their consent.
+      if (!ownerId) continue;
       if ((r.snoozedUntil && today < r.snoozedUntil) || r.customerReportedDoneAt) continue;
       const step = stepFor(t, today);
       if (!step || noted(r.id, step)) continue;
@@ -217,13 +221,13 @@ export async function runRemindersForVehicle(vehicleId: string): Promise<RunStat
       }
       due.push({ r: current, action, t, step });
     }
-    if (due.length === 0) return;
+    if (due.length === 0 || !ownerId) return;
 
     const [owner] = await tx
       .select({ user: users, profile: customerProfiles })
       .from(users)
       .innerJoin(customerProfiles, eq(customerProfiles.userId, users.id))
-      .where(eq(users.id, vehicle.currentOwnerId))
+      .where(eq(users.id, ownerId))
       .limit(1);
     if (!owner || owner.user.status === "deactivated") {
       for (const d of due) await record(d.r.id, d.step, "skipped", { reason: "no_customer" });
@@ -371,7 +375,8 @@ export async function runDailyReminders(): Promise<RunStats> {
       .selectDistinct({ id: reminders.vehicleId })
       .from(reminders)
       .innerJoin(vehicles, eq(vehicles.id, reminders.vehicleId))
-      .where(and(inArray(reminders.state, [...OPEN_STATES]), eq(vehicles.status, "active")));
+      // Cars without an owner wait until they are attached to a customer.
+      .where(and(inArray(reminders.state, [...OPEN_STATES]), eq(vehicles.status, "active"), isNotNull(vehicles.currentOwnerId)));
     for (const c of cars) {
       try {
         const r = await runRemindersForVehicle(c.id);

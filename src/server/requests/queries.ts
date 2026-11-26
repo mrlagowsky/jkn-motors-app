@@ -2,6 +2,7 @@ import { and, asc, desc, eq, gte, inArray, isNull, ne, or, sql } from "drizzle-o
 import { alias } from "drizzle-orm/pg-core";
 import { addDaysToDay, warsawDay, warsawTime } from "@/lib/calendar";
 import { assertStaff, type Actor } from "../authz/actor";
+import { assertCustomerData, seesCustomerData } from "../authz/privacy";
 import { now } from "../clock";
 import { getConsents } from "../consents/service";
 import { db } from "../db/client";
@@ -54,6 +55,7 @@ export type CallRow = {
  */
 export async function callList(actor: Actor, opts: { mine?: boolean } = {}): Promise<CallRow[]> {
   assertStaff(actor);
+  assertCustomerData(actor);
   const today = warsawDay(now());
   const owner = alias(users, "owner");
   // Only the reminder's current cycle (due date) counts.
@@ -123,8 +125,9 @@ export async function callList(actor: Actor, opts: { mine?: boolean } = {}): Pro
           )
           .orderBy(desc(contactLogs.at))
       : [];
-  const latest = (key: "reminderId" | "recommendationId", id: string) => {
-    const l = logs.find((x) => x.log[key] === id);
+  // Only calls with the row's customer: a car's earlier owner's notes and call-backs don't carry over.
+  const latest = (key: "reminderId" | "recommendationId", id: string, customerId: string) => {
+    const l = logs.find((x) => x.log[key] === id && x.log.customerId === customerId);
     return l ? { outcome: l.log.outcome, at: l.log.at, employee: l.employee, callbackOn: l.log.callbackOn, note: l.log.note } : null;
   };
   const customerIds = [...new Set([...rem.map((r) => r.owner.id), ...recs.map((r) => r.owner.id)])];
@@ -151,7 +154,7 @@ export async function callList(actor: Actor, opts: { mine?: boolean } = {}): Pro
         customer: { id: x.owner.id, name: `${x.owner.firstName} ${x.owner.lastName}`.trim(), phone: x.owner.phone },
         vehicle: { id: x.vehicle.id, label: label(x.vehicle), plate: x.vehicle.plate },
         assignedTo: x.r.assignedTo,
-        lastContact: latest("reminderId", x.r.id),
+        lastContact: latest("reminderId", x.r.id, x.owner.id),
         consents: consentsOf(x.owner.id),
       };
     }),
@@ -169,7 +172,7 @@ export async function callList(actor: Actor, opts: { mine?: boolean } = {}): Pro
       customer: { id: x.owner.id, name: `${x.owner.firstName} ${x.owner.lastName}`.trim(), phone: x.owner.phone },
       vehicle: { id: x.vehicle.id, label: label(x.vehicle), plate: x.vehicle.plate },
       assignedTo: x.rec.assignedTo,
-      lastContact: latest("recommendationId", x.rec.id),
+      lastContact: latest("recommendationId", x.rec.id, x.owner.id),
       consents: consentsOf(x.owner.id),
     })),
   ];
@@ -181,6 +184,7 @@ export async function callList(actor: Actor, opts: { mine?: boolean } = {}): Pro
 /** Open customer requests, oldest first (spec §9). */
 export async function openRequests(actor: Actor, opts: { mine?: boolean } = {}) {
   assertStaff(actor);
+  assertCustomerData(actor);
   return db
     .select({
       request: customerRequests,
@@ -205,6 +209,7 @@ export const MISSED_DATE_DAYS = 14;
  */
 export async function confirmedDates(actor: Actor, opts: { mine?: boolean } = {}) {
   assertStaff(actor);
+  assertCustomerData(actor);
   const today = warsawDay(now());
   const rows = await db
     .select({
@@ -235,6 +240,7 @@ export async function confirmedDates(actor: Actor, opts: { mine?: boolean } = {}
 /** Failed messages nobody has dealt with, and invites that bounced (spec §9). */
 export async function problems(actor: Actor) {
   assertStaff(actor);
+  assertCustomerData(actor);
   const [failed, bounced] = await Promise.all([
     db
       .select({
@@ -252,7 +258,14 @@ export async function problems(actor: Actor) {
       .leftJoin(users, eq(users.id, outboundMessages.userId))
       .leftJoin(messageTemplates, and(eq(messageTemplates.key, outboundMessages.templateKey), eq(messageTemplates.channel, outboundMessages.channel)))
       .leftJoin(campaigns, eq(campaigns.id, outboundMessages.campaignId))
-      .where(and(eq(outboundMessages.status, "failed"), isNull(outboundMessages.handledAt)))
+      .where(
+        and(
+          eq(outboundMessages.status, "failed"),
+          isNull(outboundMessages.handledAt),
+          // A mileage question that didn't arrive is not worth a call: the next one comes in a few months.
+          or(isNull(outboundMessages.templateKey), ne(outboundMessages.templateKey, "mileage_request")),
+        ),
+      )
       .orderBy(desc(outboundMessages.createdAt))
       .limit(100),
     db
@@ -321,6 +334,7 @@ export async function bookingContext(
 /** Logged calls with one customer, newest first (customer card). */
 export async function contactLogFor(actor: Actor, customerId: string) {
   assertStaff(actor);
+  assertCustomerData(actor);
   const employee = alias(users, "employee");
   return db
     .select({ log: contactLogs, employee: employee.firstName, reminder: reminders.title, recommendation: recommendations.title })
@@ -335,6 +349,8 @@ export async function contactLogFor(actor: Actor, customerId: string) {
 
 /** Counts for the staff home and the navigation badge. */
 export async function toContactCounts(actor: Actor) {
+  // The workshop view has no Do kontaktu: nothing to count.
+  if (!seesCustomerData(actor)) return { calls: 0, requests: 0, problems: 0 };
   const [calls, requests, p] = await Promise.all([callList(actor), openRequests(actor), problems(actor)]);
   return { calls: calls.length, requests: requests.length, problems: p.failed.length + p.bounced.length };
 }

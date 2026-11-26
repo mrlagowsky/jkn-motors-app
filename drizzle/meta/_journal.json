@@ -71,6 +71,20 @@
       "when": 1794992736779,
       "tag": "0009_reminder_cycles",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1795725245595,
+      "tag": "0010_feedback_schema",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1795725259199,
+      "tag": "0011_feedback_data",
+      "breakpoints": true
     }
   ]
 }

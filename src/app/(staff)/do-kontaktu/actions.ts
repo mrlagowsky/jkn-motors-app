@@ -2,7 +2,7 @@
 
 import { getTranslations } from "next-intl/server";
 import { revalidatePath } from "next/cache";
-import { requireStaff } from "@/server/auth/next";
+import { requireOfficeView } from "@/server/auth/next";
 import {
   answerQuestion,
   assignCallRow,
@@ -25,7 +25,7 @@ async function done(key: string): Promise<FormState> {
 }
 
 export async function logContactAction(_prev: FormState, form: FormData): Promise<FormState> {
-  const actor = await requireStaff();
+  const actor = await requireOfficeView();
   try {
     await logContact(actor, {
       customerId: str(form, "customerId"),
@@ -42,7 +42,7 @@ export async function logContactAction(_prev: FormState, form: FormData): Promis
 }
 
 export async function assignAction(_prev: FormState, form: FormData): Promise<FormState> {
-  const actor = await requireStaff();
+  const actor = await requireOfficeView();
   try {
     const kind = str(form, "kind");
     const employeeId = str(form, "employeeId") || null;
@@ -55,7 +55,7 @@ export async function assignAction(_prev: FormState, form: FormData): Promise<Fo
 }
 
 export async function snoozeAction(_prev: FormState, form: FormData): Promise<FormState> {
-  const actor = await requireStaff();
+  const actor = await requireOfficeView();
   try {
     await snoozeReminder(actor, str(form, "reminderId"));
     return done("snoozed");
@@ -65,7 +65,7 @@ export async function snoozeAction(_prev: FormState, form: FormData): Promise<Fo
 }
 
 export async function dismissAction(_prev: FormState, form: FormData): Promise<FormState> {
-  const actor = await requireStaff();
+  const actor = await requireOfficeView();
   try {
     await dismissReminder(actor, str(form, "reminderId"), str(form, "reason"));
     return done("dismissed");
@@ -75,7 +75,7 @@ export async function dismissAction(_prev: FormState, form: FormData): Promise<F
 }
 
 export async function handledAction(_prev: FormState, form: FormData): Promise<FormState> {
-  const actor = await requireStaff();
+  const actor = await requireOfficeView();
   try {
     await markMessageHandled(actor, str(form, "messageId"));
     return done("handled");
@@ -86,7 +86,7 @@ export async function handledAction(_prev: FormState, form: FormData): Promise<F
 
 /** Confirm a date, or move one already confirmed ("Przesuń termin"). */
 export async function confirmAction(_prev: FormState, form: FormData): Promise<FormState> {
-  const actor = await requireStaff();
+  const actor = await requireOfficeView();
   try {
     const result = await confirmAppointment(actor, str(form, "id"), { day: str(form, "day"), time: str(form, "time") });
     return done(result === "moved" ? "moved" : result === "unchanged" ? "unchanged" : "confirmed");
@@ -96,7 +96,7 @@ export async function confirmAction(_prev: FormState, form: FormData): Promise<F
 }
 
 export async function cancelDateAction(_prev: FormState, form: FormData): Promise<FormState> {
-  const actor = await requireStaff();
+  const actor = await requireOfficeView();
   try {
     await cancelConfirmedDate(actor, str(form, "id"), { reason: str(form, "reason") || null, notify: bool(form, "notify") });
     return done("dateCancelled");
@@ -106,7 +106,7 @@ export async function cancelDateAction(_prev: FormState, form: FormData): Promis
 }
 
 export async function answerAction(_prev: FormState, form: FormData): Promise<FormState> {
-  const actor = await requireStaff();
+  const actor = await requireOfficeView();
   try {
     await answerQuestion(actor, str(form, "id"), str(form, "answer"));
     return done("answered");
@@ -116,7 +116,7 @@ export async function answerAction(_prev: FormState, form: FormData): Promise<Fo
 }
 
 export async function closeRequestAction(_prev: FormState, form: FormData): Promise<FormState> {
-  const actor = await requireStaff();
+  const actor = await requireOfficeView();
   try {
     await closeRequest(actor, str(form, "id"), str(form, "outcome"));
     return done("closed");

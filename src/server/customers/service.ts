@@ -4,8 +4,9 @@ import { isValidNip, normalizeEmail, normalizeNip, toE164 } from "@/lib/identity
 import { vehicleLabel } from "@/lib/vehicle";
 import { recordAudit } from "../audit/log";
 import { issueLinkToken, revokeTokens } from "../auth/tokens";
-import { assertCapability, assertStaff, auditContext, type Actor } from "../authz/actor";
+import { assertAdmin, assertCapability, assertRecentMfa, assertStaff, auditContext, type Actor } from "../authz/actor";
 import { hasCapability } from "../authz/capabilities";
+import { assertCustomerData } from "../authz/privacy";
 import { now } from "../clock";
 import { getConsents, recordConsents, type ConsentChoices } from "../consents/service";
 import { db, type Tx } from "../db/client";
@@ -16,7 +17,8 @@ import { channelLive } from "../messaging/channels";
 import { queueMessage } from "../messaging/outbound";
 import { SECRET_TEMPLATE_KEYS } from "../messaging/template-defaults";
 import { getSettings } from "../settings/service";
-import { activeVisitsByVehicle, createVehicleTx, vehiclesOfCustomer, type VehicleInput } from "../vehicles/service";
+import { activeVisitsByVehicle, createVehicleTx, formerVehiclesOfCustomer, vehiclesOfCustomer, type VehicleInput } from "../vehicles/service";
+import { attachVehicleTx } from "../vehicles/transfer";
 
 export type NewCustomerInput = {
   firstName: string;
@@ -123,14 +125,28 @@ export async function createCustomerWithVehicle(
     customer: NewCustomerInput;
     vehicle?: VehicleInput | null;
     consents?: ConsentChoices | null;
+    /**
+     * "Przypisz to auto temu klientowi": an existing car without an owner becomes
+     * this customer's first car instead of `vehicle` (admin, 2FA again).
+     */
+    attachVehicleId?: string | null;
   },
 ) {
+  if (input.attachVehicleId) {
+    assertAdmin(actor);
+    const { stepUpMinutes } = await getSettings("auth");
+    assertRecentMfa(actor, stepUpMinutes);
+  }
   return db.transaction(async (tx) => {
     const user = await createCustomerTx(tx, actor, input.customer);
     let vehicleId: string | null = null;
     let vinWarning: string | null = null;
     let label: string | null = null;
-    if (input.vehicle) {
+    if (input.attachVehicleId) {
+      const attached = await attachVehicleTx(tx, actor, input.attachVehicleId, user.id);
+      vehicleId = attached.vehicleId;
+      label = vehicleLabel(attached.car);
+    } else if (input.vehicle) {
       const created = await createVehicleTx(tx, actor, user.id, input.vehicle);
       vehicleId = created.vehicle.id;
       vinWarning = created.vinWarning;
@@ -153,6 +169,7 @@ export async function createCustomerWithVehicle(
 /** Consents given later on the staff phone handed to the customer. */
 export async function recordConsentsOnStaffDevice(actor: Actor, customerId: string, consents: ConsentChoices) {
   assertStaff(actor);
+  assertCustomerData(actor);
   await db.transaction((tx) =>
     recordConsents(tx, customerId, consents, { method: "in_person_staff_device", witnessEmployeeId: actor.user.id }, auditContext(actor)),
   );
@@ -162,6 +179,7 @@ export type CustomerUpdateInput = Omit<NewCustomerInput, "vehicleLabel" | "vip" 
 
 export async function updateCustomer(actor: Actor, customerId: string, input: CustomerUpdateInput) {
   assertStaff(actor);
+  assertCustomerData(actor);
   const v = validateCustomer(input);
   await db.transaction(async (tx) => {
     const [before] = await tx.select().from(users).where(and(eq(users.id, customerId), eq(users.role, "customer"))).limit(1);
@@ -229,6 +247,8 @@ export async function setVip(actor: Actor, customerId: string, vip: boolean, not
 /** Customer card (spec §3): contact, VIP, consents, invite status, cars, communication log, notes. */
 export async function getCustomerCard(actor: Actor, customerId: string) {
   assertStaff(actor);
+  // Office view only (owner feedback 26.11.2026): the workshop view never opens the customer card.
+  assertCustomerData(actor);
   if (!/^[0-9a-f-]{36}$/i.test(customerId)) throw new DomainError("not_found");
   const [row] = await db
     .select({ user: users, profile: customerProfiles })
@@ -266,13 +286,15 @@ export async function getCustomerCard(actor: Actor, customerId: string) {
       .orderBy(desc(outboundMessages.createdAt))
       .limit(30),
   ]);
-  const active = await activeVisitsByVehicle(cars.map((c) => c.id));
+  const [active, previousCars] = await Promise.all([activeVisitsByVehicle(cars.map((c) => c.id)), formerVehiclesOfCustomer(customerId)]);
   const { passwordHash: _p, totpSecretEnc: _t, ...user } = row.user;
   return {
     user,
     profile: row.profile,
     consents,
     cars: cars.map((c) => ({ ...c, activeVisit: active.get(c.id) ?? null })),
+    /** "Wcześniejsze auta": detached or moved to someone else (until = end of the latest period). */
+    previousCars,
     log: log.map((m) => (m.templateKey && SECRET_TEMPLATE_KEYS.has(m.templateKey) ? { ...m, body: null, hidden: true } : { ...m, hidden: false })),
   };
 }
@@ -280,6 +302,7 @@ export async function getCustomerCard(actor: Actor, customerId: string) {
 /** Send or resend the activation invite. Previous invite links stop working once a new one goes out. */
 export async function resendInvite(actor: Actor, customerId: string) {
   assertStaff(actor);
+  assertCustomerData(actor);
   return db.transaction(async (tx) => {
     const cars = await vehiclesOfCustomer(customerId);
     const result = await sendInviteTx(tx, customerId, actor.user.id, cars[0] ? vehicleLabel(cars[0]) : null);

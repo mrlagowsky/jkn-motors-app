@@ -1,17 +1,22 @@
-import type { Metadata } from "next";
+import type { Metadata, Route } from "next";
 import { getTranslations } from "next-intl/server";
 import { notFound } from "next/navigation";
-import { Page, ScreenHeader } from "@/components/ui/layout";
+import type { ReactNode } from "react";
+import { ActionForm } from "@/components/ui/action-form";
+import { ButtonLink } from "@/components/ui/button";
+import { Card, Page, ScreenHeader } from "@/components/ui/layout";
+import { staffStatusLabel } from "@/components/ui/status";
 import { describeJob } from "@/lib/booking";
-import { formatDayLong, formatHour } from "@/lib/format";
-import { warsawDay } from "@/lib/calendar";
+import { isWorkshopView } from "@/lib/capabilities";
+import { formatDate, formatDayLong, formatHour, formatInt } from "@/lib/format";
 import { requireStaff } from "@/server/auth/next";
-import { arrivalLabel, bookingConfig, nextAppointmentForVehicle } from "@/server/booking/service";
-import { now } from "@/server/clock";
+import { appointmentForCheckIn, arrivalLabel, bookingConfig } from "@/server/booking/service";
 import { isDomainError } from "@/server/errors";
 import { getSettings } from "@/server/settings/service";
 import { getVehicleForStaff } from "@/server/vehicles/service";
 import { staffDirectory } from "@/server/visits/queries";
+import { archiveVehicleAction } from "../actions";
+import { BackfillEntry } from "./backfill-entry";
 import { CheckInForm } from "./check-in-form";
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -19,6 +24,13 @@ export async function generateMetadata(): Promise<Metadata> {
   return { title: t("title") };
 }
 
+/**
+ * Live check-in (check-in-form.tsx), or with ?wpis=historyczny a historic
+ * entry (backfill-entry.tsx). A car that can't be checked in gets a notice
+ * with the way forward instead of a form that would fail: already in the
+ * workshop (open its zlecenie), archived (restore), or without an owner
+ * (the admin attaches it to a customer).
+ */
 export default async function NewVisitPage({ params, searchParams }: PageProps<"/pojazdy/[id]/nowa-wizyta">) {
   const actor = await requireStaff();
   const { id } = await params;
@@ -30,23 +42,91 @@ export default async function NewVisitPage({ params, searchParams }: PageProps<"
     if (isDomainError(err) && err.code === "not_found") notFound();
     throw err;
   }
+  if (wpis === "historyczny") return <BackfillEntry actor={actor} data={data} />;
+
   const t = await getTranslations("checkIn");
-  const backfill = wpis === "historyczny";
-  const [staff, checklists, next, booking] = await Promise.all([staffDirectory(), getSettings("checklists"), nextAppointmentForVehicle(id), bookingConfig()]);
-  // The car's booking: the one opened from the Terminarz, or today's.
-  const appointment = next && (next.id === rezerwacja || next.day <= warsawDay(now())) ? next : null;
+  const { vehicle, owner, activeVisit, mileage } = data;
+  const workshop = isWorkshopView(actor.user);
+  const header = <ScreenHeader eyebrow={`${vehicle.make} ${vehicle.model}${vehicle.plate ? ` · ${vehicle.plate}` : ""}`} title={t("title")} />;
+  const backToCar = (
+    <ButtonLink href={`/pojazdy/${id}` as Route} variant="secondary" block>
+      {t("backToCar")}
+    </ButtonLink>
+  );
+
+  if (activeVisit) {
+    const ts = await getTranslations("statuses");
+    return (
+      <Page>
+        {header}
+        <Blocked title={t("alreadyInTitle")} lead={t("alreadyInLead", { number: activeVisit.number ?? "", status: staffStatusLabel(ts, activeVisit.status) })}>
+          <ButtonLink href={`/wizyty/${activeVisit.id}` as Route} block>
+            {t("openActive")}
+          </ButtonLink>
+          {backToCar}
+        </Blocked>
+      </Page>
+    );
+  }
+  if (vehicle.status === "archived") {
+    return (
+      <Page>
+        {header}
+        <Blocked title={t("archivedTitle")} lead={workshop ? t("archivedAsk") : t("archivedLead")}>
+          {!workshop && (
+            <ActionForm action={archiveVehicleAction} submitLabel={t("restoreSubmit")} variant="primary">
+              <input type="hidden" name="id" value={vehicle.id} />
+              <input type="hidden" name="archived" value="0" />
+            </ActionForm>
+          )}
+          {backToCar}
+        </Blocked>
+      </Page>
+    );
+  }
+  if (!owner) {
+    const admin = actor.user.role === "admin";
+    return (
+      <Page>
+        {header}
+        <Blocked title={t("noOwnerTitle")} lead={admin ? t("noOwnerLead") : t("noOwnerAsk")}>
+          {admin && (
+            <ButtonLink href={`/pojazdy/${id}/wlasciciel` as Route} block>
+              {t("assignOwner")}
+            </ButtonLink>
+          )}
+          {backToCar}
+        </Blocked>
+      </Page>
+    );
+  }
+
+  const one = (v: string | string[] | undefined) => (typeof v === "string" ? v : null);
+  const [staff, checklists, appointment, booking] = await Promise.all([
+    // The workshop view assigns the car to whoever checks it in: no list.
+    workshop ? Promise.resolve([] as Awaited<ReturnType<typeof staffDirectory>>) : staffDirectory(actor),
+    getSettings("checklists"),
+    appointmentForCheckIn(id, one(rezerwacja)),
+    bookingConfig(),
+  ]);
   const tb = await getTranslations("customer.appointments");
   const ts = await getTranslations("bookingServices");
+  // Colleagues by first name (owner feedback 26.11.2026); a shared first name gets the surname's initial.
+  const staffOptions = staff.map((s) => {
+    const twin = staff.some((o) => o.id !== s.id && o.firstName === s.firstName);
+    return { id: s.id, label: twin && s.lastName ? `${s.firstName} ${s.lastName.charAt(0)}.` : s.firstName };
+  });
   return (
     <Page>
-      <ScreenHeader eyebrow={`${data.vehicle.make} ${data.vehicle.model}${data.vehicle.plate ? ` · ${data.vehicle.plate}` : ""}`} title={backfill ? t("backfillTitle") : t("title")} />
+      {header}
       <CheckInForm
         vehicleId={id}
-        staff={staff}
+        staff={staffOptions}
         intakeItems={checklists.intake}
-        backfill={backfill}
-        defaultUnit={data.vehicle.origin === "usa" ? "mi" : "km"}
+        defaultUnit={vehicle.origin === "usa" ? "mi" : "km"}
         meId={actor.user.id}
+        workshop={workshop}
+        lastReading={mileage ? t("lastReading", { value: `${formatInt(mileage.value)} ${mileage.unit}`, date: formatDate(mileage.readAt) }) : null}
         booking={
           appointment
             ? {
@@ -58,5 +138,16 @@ export default async function NewVisitPage({ params, searchParams }: PageProps<"
         }
       />
     </Page>
+  );
+}
+
+/** Why the car can't be checked in, and the way forward. */
+function Blocked({ title, lead, children }: { title: string; lead: string; children: ReactNode }) {
+  return (
+    <Card className="space-y-4">
+      <h2 className="heading text-xl">{title}</h2>
+      <p className="text-muted">{lead}</p>
+      <div className="grid gap-3">{children}</div>
+    </Card>
   );
 }

@@ -27,7 +27,8 @@ export const contactChannel = pgEnum("contact_channel", ["sms", "email", "phone"
 
 /** Channels a customer allows per message type (Konto → Powiadomienia, spec §6). Missing = allowed. */
 export type ChannelPrefs = { sms?: boolean; email?: boolean; push?: boolean };
-export type NotificationPrefs = { progress?: ChannelPrefs; reminders?: ChannelPrefs; marketing?: ChannelPrefs };
+/** `mileage`: the periodic "jaki masz przebieg?" question (1.1.0; jsonb, no migration). */
+export type NotificationPrefs = { progress?: ChannelPrefs; reminders?: ChannelPrefs; marketing?: ChannelPrefs; mileage?: ChannelPrefs };
 
 export const users = pgTable(
   "users",

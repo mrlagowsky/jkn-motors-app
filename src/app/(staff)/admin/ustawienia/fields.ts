@@ -38,6 +38,7 @@ export const SECTION_ORDER = [
   "quotes",
   "sms",
   "reminders",
+  "mileageRequests",
   "quietHours",
   "caps",
   "checklists",
@@ -90,6 +91,7 @@ export const SECTION_FIELDS: Record<SettingsKey, FieldDef[]> = {
     { path: "horizonDays", type: "int" },
     { path: "minNoticeHours", type: "int" },
     { path: "changeUntilHours", type: "int" },
+    { path: "checkInAttachDays", type: "int" },
     ...BOOKING_SERVICES.map((s) => ({ path: `halfDays.${s}`, type: "int" as const })),
     ...BOOKING_SERVICES.map((s) => ({ path: `bodywork.${s}`, type: "bool" as const })),
   ],
@@ -114,6 +116,14 @@ export const SECTION_FIELDS: Record<SettingsKey, FieldDef[]> = {
     { path: "snoozeDays", type: "int" },
     { path: "dailyRunAt", type: "time" },
   ],
+  mileageRequests: [
+    { path: "enabled", type: "bool" },
+    { path: "everyMonths", type: "int" },
+    { path: "maxPerDay", type: "int" },
+    { path: "channels.push", type: "bool" },
+    { path: "channels.email", type: "bool" },
+    { path: "channels.sms", type: "bool" },
+  ],
   quietHours: [
     { path: "days", type: "weekdays" },
     { path: "start", type: "time" },
@@ -130,6 +140,7 @@ export const SECTION_FIELDS: Record<SettingsKey, FieldDef[]> = {
   checklists: [
     { path: "intake", type: "lines" },
     { path: "quality", type: "lines" },
+    { path: "torqueRequired", type: "bool" },
   ],
   notifications: [{ path: "notifyStatuses", type: "statuses" }],
   display: [{ path: "showVipLabelToCustomer", type: "bool", unused: true }],

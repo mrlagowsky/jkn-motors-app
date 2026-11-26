@@ -25,6 +25,7 @@ import { formatHour } from "@/lib/format";
 import { vehicleLabel } from "@/lib/vehicle";
 import { recordAudit } from "../audit/log";
 import { assertAdmin, assertStaff, auditContext, type Actor } from "../authz/actor";
+import { seesCustomerData, visibleLastName } from "../authz/privacy";
 import { now } from "../clock";
 import { db, type DbOrTx, type Tx } from "../db/client";
 import {
@@ -45,6 +46,7 @@ import { notifyCustomer } from "../notify/service";
 import { scheduleReminderRun } from "../reminders/schedule";
 import { getSettings } from "../settings/service";
 import { appointmentVars, cancelAppointmentReminders, sendAppointmentMessages } from "./messages";
+import { ACTIVE_STATUSES } from "../visits/rules";
 
 /**
  * Online booking against bay capacity (phase 3, package US-C03, US-S01/S08).
@@ -278,6 +280,9 @@ export async function bookAppointment(actor: Actor, input: BookingInput) {
     const [vehicle] = await tx.select().from(vehicles).where(eq(vehicles.id, input.vehicleId)).limit(1);
     // A customer books only their own cars; anyone else's is "not found".
     if (!vehicle || vehicle.status === "archived" || (!staff && vehicle.currentOwnerId !== actor.user.id)) throw new DomainError("not_found");
+    // A car without an owner (staff only get here): attach it to a customer first.
+    const customerId = vehicle.currentOwnerId;
+    if (!customerId) throw new DomainError("vehicle_no_owner");
     const slots = span({ day: arrival.day, part }, halfDays, c.days);
     await assertCarNotBooked(tx, vehicle.id, slots);
     const bayId = await pickBay(tx, { staff, choice: input.bay, type: need.type, slots });
@@ -301,7 +306,7 @@ export async function bookAppointment(actor: Actor, input: BookingInput) {
     const [row] = await tx
       .insert(appointments)
       .values({
-        customerId: vehicle.currentOwnerId,
+        customerId,
         vehicleId: vehicle.id,
         bayId,
         day: arrival.day,
@@ -676,6 +681,11 @@ const bookingRow = {
   plate: vehicles.plate,
 };
 
+/** Workshop view: the customer's first name only — no surname, no phone (owner feedback 26.11.2026). */
+function maskBookingRow<T extends { customerLast: string; customerPhone: string | null }>(actor: Actor, row: T): T {
+  return seesCustomerData(actor) ? row : { ...row, customerLast: "", customerPhone: null };
+}
+
 /** Terminarz for one day (US-S01): bays with their bookings per half-day, closures, the unassigned and cancelled. */
 export async function dayBoard(actor: Actor, day: string) {
   assertStaff(actor);
@@ -706,8 +716,8 @@ export async function dayBoard(actor: Actor, day: string) {
     open: c.enabled ? isOpenDay(day, c.days) : true,
     bays: bayRows.filter((b) => b.active || rows.some((r) => r.appointment.bayId === b.id)),
     // Cancelled ones are listed for the day they started only.
-    bookings: rows.filter((r) => r.appointment.status !== "cancelled"),
-    cancelled: rows.filter((r) => r.appointment.status === "cancelled" && r.appointment.day === day),
+    bookings: rows.filter((r) => r.appointment.status !== "cancelled").map((r) => maskBookingRow(actor, r)),
+    cancelled: rows.filter((r) => r.appointment.status === "cancelled" && r.appointment.day === day).map((r) => maskBookingRow(actor, r)),
     closures,
   };
 }
@@ -746,7 +756,7 @@ export async function appointmentForStaff(actor: Actor, id: string) {
     .where(eq(appointments.id, id))
     .limit(1);
   if (!row) throw new DomainError("not_found");
-  return { ...row, config: await bookingConfig(), bays: (await listBays()).filter((b) => b.active) };
+  return { ...maskBookingRow(actor, row), config: await bookingConfig(), bays: (await listBays()).filter((b) => b.active) };
 }
 
 /** The customer's own bookings still ahead (Terminy). */
@@ -801,6 +811,82 @@ export async function nextAppointmentForVehicle(vehicleId: string) {
   return row ?? null;
 }
 
+// ------------------------------------------------- check-in from a booking (F9)
+
+/** The car's live zlecenie while it is in the workshop, else null. */
+export async function activeVisitOfVehicle(vehicleId: string, conn: DbOrTx = db): Promise<{ id: string; number: string | null } | null> {
+  if (!UUID.test(vehicleId)) return null;
+  const [row] = await conn
+    .select({ id: visits.id, number: visits.number })
+    .from(visits)
+    .where(and(eq(visits.vehicleId, vehicleId), inArray(visits.status, ACTIVE_STATUSES), eq(visits.isBackfill, false)))
+    .orderBy(desc(visits.checkedInAt))
+    .limit(1);
+  return row ?? null;
+}
+
+/**
+ * The booking a live check-in is for: the one opened from the Terminarz or
+ * W warsztacie (?rezerwacja=, any day), otherwise the car's latest booking
+ * still "scheduled" from today back to booking.checkInAttachDays days — so a
+ * car that comes after its day passed ("Termin minął") is linked too. A
+ * booking still ahead is only taken when opened explicitly. The check-in
+ * screen names it and offers "Nie łącz z rezerwacją".
+ */
+export async function appointmentForCheckIn(vehicleId: string, appointmentId: string | null): Promise<Appointment | null> {
+  if (!UUID.test(vehicleId)) return null;
+  if (appointmentId && UUID.test(appointmentId)) {
+    const [opened] = await db
+      .select()
+      .from(appointments)
+      .where(and(eq(appointments.id, appointmentId), eq(appointments.vehicleId, vehicleId), eq(appointments.status, "scheduled")))
+      .limit(1);
+    if (opened) return opened;
+  }
+  const { checkInAttachDays } = await getSettings("booking");
+  const today = warsawDay(now());
+  const [row] = await db
+    .select()
+    .from(appointments)
+    .where(
+      and(
+        eq(appointments.vehicleId, vehicleId),
+        eq(appointments.status, "scheduled"),
+        lte(appointments.day, today),
+        gte(appointments.endDay, addDaysToDay(today, -checkInAttachDays)),
+      ),
+    )
+    .orderBy(desc(appointments.day), desc(appointments.part), desc(appointments.createdAt))
+    .limit(1);
+  return row ?? null;
+}
+
+/**
+ * "Połącz ze zleceniem" (Terminarz): the car of a booking still "scheduled"
+ * is already in the workshop (it was checked in without the booking). The
+ * booking is marked as arrived with that zlecenie, audited in the same transaction.
+ */
+export async function attachBookingToVisit(actor: Actor, appointmentId: string) {
+  assertStaff(actor);
+  if (!UUID.test(appointmentId)) throw new DomainError("not_found");
+  return db.transaction(async (tx) => {
+    const [a] = await tx.select().from(appointments).where(eq(appointments.id, appointmentId)).for("update").limit(1);
+    if (!a) throw new DomainError("not_found");
+    if (a.status !== "scheduled") throw new DomainError("invalid_state");
+    const active = await activeVisitOfVehicle(a.vehicleId, tx);
+    if (!active) throw new DomainError("invalid_state");
+    await attachVisit(tx, a.id, a.vehicleId, active.id);
+    await recordAudit(tx, auditContext(actor), {
+      entity: "appointment",
+      entityId: a.id,
+      action: "attach_visit",
+      before: { status: a.status, visitId: a.visitId },
+      after: { status: "checked_in", visitId: active.id, number: active.number },
+    });
+    return { visitId: active.id, number: active.number };
+  });
+}
+
 export type PlannedArrival = {
   kind: "booking" | "request";
   id: string;
@@ -824,6 +910,9 @@ export type PlannedArrival = {
   bayName: string | null;
   /** The day passed and the car never came: check it in or mark a no-show. */
   missed: boolean;
+  /** The car is already in the workshop (a live zlecenie): link the booking instead of checking it in. */
+  carInside: boolean;
+  activeVisit: { id: string; number: string | null } | null;
 };
 
 /**
@@ -884,6 +973,15 @@ export async function plannedArrivals(actor: Actor): Promise<PlannedArrival[]> {
     db.select({ id: serviceCategories.id, name: serviceCategories.name }).from(serviceCategories),
   ]);
   const categoryName = (id: string | null) => (id ? (categories.find((x) => x.id === id)?.name ?? id) : null);
+  // Cars in the workshop now: their booking is linked ("Połącz ze zleceniem"), not checked in again.
+  const live = await db
+    .select({ id: visits.id, vehicleId: visits.vehicleId, number: visits.number })
+    .from(visits)
+    .where(and(inArray(visits.status, ACTIVE_STATUSES), eq(visits.isBackfill, false)));
+  const insideOf = (vehicleId: string) => {
+    const v = live.find((x) => x.vehicleId === vehicleId);
+    return { carInside: !!v, activeVisit: v ? { id: v.id, number: v.number } : null };
+  };
   const out: PlannedArrival[] = booked.map(({ a, ...r }) => ({
     kind: "booking",
     id: a.id,
@@ -898,12 +996,13 @@ export async function plannedArrivals(actor: Actor): Promise<PlannedArrival[]> {
     plate: r.plate,
     customerId: a.customerId,
     customerFirst: r.customerFirst,
-    customerLast: r.customerLast,
+    customerLast: visibleLastName(actor, r.customerLast),
     vip: !!r.vip,
     what: a.what,
     category: categoryName(a.categoryId),
     bayName: r.bayName,
     missed: a.day < today,
+    ...insideOf(a.vehicleId),
   }));
   for (const { r, ...v } of confirmed) {
     if (!r.vehicleId || !r.appointmentAt) continue;
@@ -923,12 +1022,13 @@ export async function plannedArrivals(actor: Actor): Promise<PlannedArrival[]> {
       plate: v.plate,
       customerId: r.customerId,
       customerFirst: v.customerFirst,
-      customerLast: v.customerLast,
+      customerLast: visibleLastName(actor, v.customerLast),
       vip: !!v.vip,
       what: r.payload.what ?? "",
       category: null,
       bayName: null,
       missed: false,
+      ...insideOf(r.vehicleId),
     });
   }
   return out;

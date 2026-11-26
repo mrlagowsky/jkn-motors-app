@@ -43,7 +43,8 @@ async function finish(result: Awaited<ReturnType<typeof staffVerifyTotp>>, next:
   if (!result.ok) return { ok: false, error: t(result.reason) };
   await clearFlowCookie(MFA_COOKIE);
   await setSessionCookie(result.sessionToken, result.expiresAt);
-  redirect(safeNext(next, "/szukaj"));
+  // "/" routes by homeFor: the workshop view lands on /zadania, the office on /szukaj.
+  redirect(safeNext(next, "/"));
 }
 
 export async function staffTotpAction(_prev: FormState, form: FormData): Promise<FormState> {
@@ -89,5 +90,5 @@ export async function stepUpAction(_prev: FormState, form: FormData): Promise<Fo
     return { ok: false, error: t("locked") };
   }
   if (result !== true) return { ok: false, error: t("invalid") };
-  redirect(safeNext(str(form, "next"), "/szukaj"));
+  redirect(safeNext(str(form, "next"), "/"));
 }

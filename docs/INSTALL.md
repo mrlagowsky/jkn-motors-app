@@ -47,11 +47,13 @@ Open **PowerShell as Administrator** (Start → type `PowerShell` → **Uruchom 
 winget install --id Git.Git -e
 ```
 
-Close that window and open a new PowerShell as Administrator, so that `git` is found. Then:
+Close that window and open a new PowerShell as Administrator, so that `git` is found. Then get the **release branch**:
 
 ```powershell
-git clone https://github.com/mrlagowsky/jkn-motors-app.git C:\JKN\aplikacja
+git clone --branch feature-builder https://github.com/mrlagowsky/jkn-motors-app.git C:\JKN\aplikacja
 ```
+
+The app is on `feature-builder` for now; `main` on GitHub holds only the empty first commit ("Initial commit"), so a plain `git clone` would get no app [Q57]. Once the developer has moved `main` to the release ([§12](#which-branch-the-server-follows)), clone `main` instead (`--branch main`, or no `--branch`).
 ```powershell
 cd C:\JKN\aplikacja
 ```
@@ -61,9 +63,9 @@ powershell -ExecutionPolicy Bypass -File scripts\windows\setup.ps1 -AppUrl https
 
 Other ways to start:
 
-- **Only `setup.ps1` downloaded** (e.g. from GitHub: the file → "Download raw file"): it installs Git, clones the repository into an empty (or new) folder and continues with the cloned copy of itself. This way needs a PowerShell that is already running as Administrator:
+- **Only `setup.ps1` downloaded** (e.g. from GitHub: the file → "Download raw file"): it installs Git, clones the repository into an empty (or new) folder and continues with the cloned copy of itself. It clones `-Branch` (default `main`): give the release branch, `feature-builder`, until `main` holds the release (see above). This way needs a PowerShell that is already running as Administrator:
   ```powershell
-  powershell -ExecutionPolicy Bypass -File setup.ps1 -AppDir C:\JKN\aplikacja -AppUrl https://app.jknmotors.pl
+  powershell -ExecutionPolicy Bypass -File setup.ps1 -AppDir C:\JKN\aplikacja -Branch feature-builder -AppUrl https://app.jknmotors.pl
   ```
 - **Folder copied from a USB stick** to `C:\JKN\aplikacja`, without `node_modules` and `.next`: run the script from it as above. Bring a `.env` only when you are moving an existing install ([§11](#11-restore-or-move-to-another-computer)). Without its `.git` folder, `update-app.ps1` can't update it later; prefer `git clone`.
 - **Try it first:** add `-DryRun`. It prints every step it would take and changes nothing.
@@ -90,7 +92,7 @@ With `-Unattended` it asks nothing and stops when `-AppUrl` is missing.
 | 3 | App folder: only Administrators and SYSTEM may write, Users may read (the server task runs as SYSTEM, so whoever can change these files controls the server). `logs\`: Administrators and SYSTEM only. Skipped, with a warning, when the app folder is inside a user profile | — |
 | 4 | Creates the photo and backup folders, readable by Administrators and SYSTEM only (personal data) | §0 |
 | 5 | `npm ci` | §3 |
-| 6 | Writes `.env` when it is missing: `NODE_ENV=production`, `DATABASE_URL` with a new random password, `SESSION_SECRET`, `APP_URL`, `TRUSTED_PROXY=cloudflare`, `BIND_HOST`/`PORT`/`WEB_INTERNAL_PORT`, the folders, `PG_BIN_DIR`, `FFMPEG_PATH`, and push notifications on (`PUSH_PROVIDER=webpush` with newly generated VAPID keys). E-mail and SMS stay `fake`. An existing `.env` is never changed: missing or wrong values are listed instead | §4 |
+| 6 | Writes `.env` when it is missing: `NODE_ENV=production`, `DATABASE_URL` with a new random password, `SESSION_SECRET`, `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY`, `APP_URL`, `TRUSTED_PROXY=cloudflare`, `BIND_HOST`/`PORT`/`WEB_INTERNAL_PORT`, the folders, `PG_BIN_DIR`, `FFMPEG_PATH`, and push notifications on (`PUSH_PROVIDER=webpush` with newly generated VAPID keys). E-mail and SMS stay `fake`. In an existing `.env` no value is ever changed: missing or wrong values are listed instead. The one exception: a missing `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` is appended at the end (then update the password manager's copy) | §4 |
 | 7 | Creates the database user and the database `jkn` (UTF8), only when the app can't log in with `DATABASE_URL`. The SQL goes to `psql` through its input, so no password appears on a command line | §2 |
 | 8 | `npm run db:migrate`, `npm run db:seed` | §5 |
 | 9 | `npm run build`, skipped when the build already matches the code (`-Rebuild` forces it) | §5 |
@@ -116,7 +118,7 @@ Log: `logs\setup-YYYY-MM-DD_HHmmss.log` in the app folder, never with passwords 
 |---|---|---|
 | `-AppUrl` | asked | the public https address (`APP_URL`) |
 | `-AppDir` | the folder the script is in; `C:\JKN\aplikacja` when run on its own | the app folder (cloned there when empty) |
-| `-RepoUrl`, `-Branch` | this repository, `main` | what to clone |
+| `-RepoUrl`, `-Branch` | this repository, `main` | what to clone into an empty folder; `-Branch feature-builder` until `main` holds the release [Q57] |
 | `-DataDir` | `C:\JKN\dane` | photos go to `<DataDir>\storage`, generated passwords to `<DataDir>\jkn-hasla.txt` |
 | `-StorageDir`, `-BackupDir` | see above | override the photo / backup folders |
 | `-PgBinDir`, `-PgPort` | `C:\Program Files\PostgreSQL\16\bin`, `5432` | PostgreSQL |
@@ -181,10 +183,10 @@ CREATE DATABASE jkn OWNER jkn ENCODING 'UTF8' TEMPLATE template0;
 
 ## 3. Get the code
 
-*(setup.ps1 step 5; the clone is the "fresh PC" start above)*
+*(setup.ps1 step 5; the clone is the "fresh PC" start above)* Clone the release branch, `feature-builder` until `main` holds the release ([§12](#which-branch-the-server-follows)):
 
 ```powershell
-git clone https://github.com/mrlagowsky/jkn-motors-app.git C:\JKN\aplikacja
+git clone --branch feature-builder https://github.com/mrlagowsky/jkn-motors-app.git C:\JKN\aplikacja
 ```
 ```powershell
 cd C:\JKN\aplikacja
@@ -212,6 +214,7 @@ Open `.env` in Notepad and set at least:
 NODE_ENV=production
 DATABASE_URL=postgres://jkn:choose-a-long-password@localhost:5432/jkn
 SESSION_SECRET=<the value printed above>
+NEXT_SERVER_ACTIONS_ENCRYPTION_KEY=<a second value: run the same command again>
 APP_URL=https://app.jknmotors.pl
 TRUSTED_PROXY=cloudflare
 STORAGE_DIR=C:\JKN\dane\storage
@@ -231,6 +234,7 @@ EMAIL_FROM=JKN Motors <biuro@jknmotors.pl>
 and **delete the `TEST_DATABASE_URL` line** (tests wipe that database; the server refuses to look healthy while it is set).
 
 - **`SESSION_SECRET` must never change.** It encrypts the staff 2FA secrets and signs every link. Copy the whole `.env` into the password manager now; a restore on another computer needs the same value (`npm run db:restore` checks it).
+- **`NEXT_SERVER_ACTIONS_ENCRYPTION_KEY`** (recommended; optional, the server starts without it; `setup.ps1` and `update-app.ps1` add it when it is missing): a different value from `SESSION_SECRET`, made with the same command (standard base64 of 32 bytes). Next.js reads it during `npm run build` and again while running: with it, the forms keep the same identifiers from one version to the next, so a form opened before an update still works after it. Keep it with the rest of `.env` in the password manager. If you ever change it, run `npm run build` and restart, so the build and the server use the same value.
 - Port 465 mailboxes: `SMTP_PORT=465` and `SMTP_SECURE=on`.
 - SMS (when the SMSAPI account exists): `SMS_PROVIDER=smsapi`, `SMSAPI_TOKEN=<token from SMSAPI → API → Tokeny API>`. `SMSAPI_TEST=on` lets you try without sending or paying. The sender name is set in the app (Ustawienia → SMS) and must be registered in SMSAPI.
 - Push notifications: `npx web-push generate-vapid-keys`, then `PUSH_PROVIDER=webpush`, `VAPID_PUBLIC_KEY=…`, `VAPID_PRIVATE_KEY=…` (the setup script does this by itself). Never change these keys later (phones' subscriptions would break).
@@ -294,7 +298,7 @@ The app must be reachable at `APP_URL` (https) from phones on the internet **and
    winget install --id Cloudflare.cloudflared -e
    ```
 3. Cloudflare dashboard → **Zero Trust → Networks → Tunnels → Create a tunnel** (Cloudflared) → name it `jkn` → copy the shown `cloudflared service install <token>` command and run it in an Administrator PowerShell (installs a Windows service that starts with Windows). Or give the token to the setup script: `-CloudflareTunnelToken <token>`.
-4. In the tunnel's **Public Hostname** tab add: subdomain `app`, domain `jknmotors.pl`, service type **HTTP**, URL **`localhost:3000`** (`PORT`: the supervisor, which also shows the maintenance page; not `WEB_INTERNAL_PORT`).
+4. In the tunnel's **Public Hostname** tab add: subdomain `app`, domain `jknmotors.pl`, service type **HTTP**, URL **`127.0.0.1:3000`** (`PORT`: the supervisor, which also shows the maintenance page; not `WEB_INTERNAL_PORT`). Write `127.0.0.1`, not `localhost`: on Windows cloudflared may resolve `localhost` to the IPv6 address `::1`, where the server (`BIND_HOST=127.0.0.1`) doesn't listen, and every visitor gets Cloudflare's **502 Bad Gateway**.
 5. In `.env`: `APP_URL=https://app.jknmotors.pl`, `TRUSTED_PROXY=cloudflare`, keep `BIND_HOST=127.0.0.1` (default).
 
 Staff on the Wi-Fi use the same address (it goes through Cloudflare, so the workshop needs internet).
@@ -467,7 +471,7 @@ The panel shows the last backup and the second copy. The staff home warns the ad
 **On a new (or repaired) computer:**
 
 1. Install with the same **`.env`** as before (from the password manager; adjust paths if the folders differ).
-   - **With the setup script:** clone the code, put that `.env` into the app folder, then run the script; it keeps an existing `.env`. Press Enter at the first-administrator question: the accounts come back with the backup. The script starts the server, so stop the app before the restore: `npm run control -- maintenance on --reason "restore" --wait`.
+   - **With the setup script:** clone the code (the release branch, [§3](#3-get-the-code)), put that `.env` into the app folder, then run the script; it keeps an existing `.env`. Press Enter at the first-administrator question: the accounts come back with the backup. The script starts the server, so stop the app before the restore: `npm run control -- maintenance on --reason "restore" --wait`.
    - **By hand:** steps 1–5, with an **empty** database created as in step 2.
 2. Copy the newest `jkn-backup-….tar.gz` to the computer (from the second copy, a USB disk, or **Pobierz**) and run:
    ```powershell
@@ -481,33 +485,110 @@ The panel shows the last backup and the second copy. The staff home warns the ad
 
 ## 12. Updating to a new version
 
-In the app folder:
+An update keeps every customer, car, visit, photo and setting: the database is updated in place (`db:migrate`), never rebuilt, and the script makes a full backup first.
+
+**When:** outside opening hours (after closing time or at the weekend), never while cars are being checked in. Tell the staff beforehand to finish what they are typing: for several minutes everyone sees the maintenance page.
+
+**How long:** the backup of the database and of all photos and videos (the script shows how long the last one took, and this grows with the photos), plus `npm ci` when the libraries changed (3–6 min), the build (1–3 min), the database update and the start (1–2 min). Before it switches anything off, the script prints an estimate.
+
+### Which branch the server follows
+
+The server follows one git branch and updates to whatever is at its tip. Today [Q57]:
+
+- the server was installed from **`feature-builder`**, the branch with the app; **`main`** on GitHub holds only the empty first commit ("Initial commit");
+- `update-app.ps1` always runs the copy that is already on the server. The improved script of version 1.1.0 is used only from the update after the one that installs it.
+
+**This update (to 1.1.0)** still runs the old script. Its default branch is `main`: without `-Branch` it stops at step 1 ("Aplikacja jest na gałęzi „feature-builder”…") and changes nothing. Run it with the branch:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\windows\update-app.ps1 -Branch feature-builder
+```
+
+The old script's `-DryRun` doesn't fetch: it only lists the steps.
+
+**From the next update on** (the 1.1.0 script): without `-Branch` it follows the branch the app folder is on, using that branch's upstream (`git branch -vv` shows it in brackets, e.g. `[origin/feature-builder]`), and prints "Śledzę gałąź origin/feature-builder". `-Branch <name>` still works, and must name the branch the folder is on.
+
+**Optional, once: switch the server to `main`.** Recommended, so that only released versions reach the workshop: `main` = what the server runs, `feature-builder` = development. While the server follows `feature-builder`, anything pushed there goes live with the next update.
+
+1. The developer moves `main` to the released commit: `git push origin feature-builder:main` (git refuses it if it isn't a fast-forward).
+2. On the server, PowerShell as Administrator, in `C:\JKN\aplikacja`. The app keeps running, no file changes:
+   ```powershell
+   git -c safe.directory=C:/JKN/aplikacja fetch origin
+   ```
+   ```powershell
+   git -c safe.directory=C:/JKN/aplikacja rev-parse HEAD origin/main
+   ```
+   Both lines must show the same commit. If they don't, stop: the server isn't on the released version (update it first).
+   ```powershell
+   git -c safe.directory=C:/JKN/aplikacja checkout -B main origin/main
+   ```
+   Not a plain `git checkout main`: an old local `main` may still point at "Initial commit", and checking it out would replace the app's files under the running server.
+3. `git -c safe.directory=C:/JKN/aplikacja status --short` shows nothing, and `git -c safe.directory=C:/JKN/aplikacja branch -vv` shows `* main [origin/main]`.
+4. From then on: the plain update command, without `-Branch`. A release = the developer fast-forwards `main` to the tested commit.
+
+### Before you run it
+
+PowerShell **as Administrator**:
+
+1. `cd C:\JKN\aplikacja`
+2. `git -c safe.directory=C:/JKN/aplikacja status --short` shows no changed files. `git -c safe.directory=C:/JKN/aplikacja log -1 --oneline`: note this commit, it is the version to go back to.
+3. `npm.cmd run control -- status`: the server runs. **Panel techniczny → Kopie zapasowe**: the last backup is good and the backup disk is plugged in.
+4. Optional: see what would happen with `-DryRun` ([below](#what--dryrun-shows)).
+
+### Run it
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\windows\update-app.ps1
 ```
 
-It asks for administrator rights and shows each step in Polish:
+(For the update to 1.1.0: with `-Branch feature-builder`, see above.) It asks for administrator rights and shows each step in Polish:
 
-1. Checks git, that nobody changed files in the app folder, and the server.
-2. `git fetch`. With nothing new it stops here and changes nothing (no downtime).
+1. Checks git, that nobody changed files in the app folder, the branch it follows, that no other update is running (a second one is refused: "Aktualizacja już trwa…"), and the server.
+2. `git fetch`. With nothing new it stops here and changes nothing (no downtime). Then, still before any downtime, it stops with a message and changes nothing when:
+   - files in the app folder that aren't in git are in the way of files the new version adds (it lists them);
+   - `npm ci` is needed but the npm registry doesn't answer, or the app's disk has less than 3 GB free (1 GB when only the build runs);
+   - the disk of the backup folder is missing (e.g. an unplugged USB disk) or has too little room for the backup;
+   - `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` in `.env` isn't a valid key.
+
+   It also shows how long the last backup took and the estimated downtime.
 3. Maintenance mode on: visitors see the maintenance page from here on.
 4. `npm run db:backup`.
 5. `git merge --ff-only` to the new version.
 6. `npm ci`, only when `package.json` or `package-lock.json` changed. Windows can't replace files the running supervisor uses, so the task is stopped meanwhile and a stand-in server keeps showing the maintenance page on `PORT`.
-7. `npm run build`.
+7. When `.env` has no `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` yet, it appends one (once; no other line of `.env` changes; the value is never shown or logged) and says so: **then update the copy of `.env` in the password manager.** Then `npm run build`.
 8. `npm run db:migrate`, `npm run db:seed`.
 9. Restarts the supervisor, so it runs the new version too (the public port is closed for a few seconds). Then maintenance mode off, a wait until the app answers, a Windows notification.
 
-Options: `-DryRun` (plan only), `-Force` (rebuild and restart even when there is nothing new), `-CleanInstall` (always `npm ci`), `-Branch main` (the server follows `main` [Q57]), `-NoPause`. Log: `logs\update-YYYY-MM-DD_HHmmss.log`.
+**Afterwards:** it ends with "Zaktualizowano do wersji … (…)". Check `npm.cmd run control -- status`, **Panel techniczny → Stan** (version, worker) and a quick test on a phone, and keep the printed backup path. **Ask everyone who has the app open to close it and open it again** (the installed app: swipe it away and start it; a browser: reload the page); see [Phones after an update](#phones-after-an-update).
 
-**If it fails:**
+Options: `-DryRun` (plan only, below), `-Force` (rebuild and restart even when there is nothing new), `-CleanInstall` (always `npm ci`), `-Branch <name>` (must be the branch the folder is on; default: that branch's upstream), `-NoPause`. Log: `logs\update-YYYY-MM-DD_HHmmss.log`.
 
-- **Before the code changed** (checks, `git fetch`, the backup): nothing was changed. Maintenance mode is switched off again and the app keeps running the old version.
-- **After that:** maintenance mode stays on, also across a reboot, so a half-updated app never starts. The script prints numbered steps back to the previous version: `Stop-ScheduledTask`, `git reset --hard <old>`, `npm.cmd ci` if needed, `npm.cmd run db:restore -- "<backup>" --replace` if the update had already changed the database, `npm.cmd run build`, removing `run\maintenance.flag`, `Start-ScheduledTask`.
-- Or fix the cause and run `update-app.ps1` again: it finishes an interrupted update.
+### What `-DryRun` shows
 
-`db:migrate` refuses to run when the database is newer than the program (e.g. after restoring a newer backup) and tells you what to do. After an update, phones pick up the new version on the next visit.
+(The 1.1.0 script; the old one only lists the steps.) It asks for administrator rights like an update, because `.env` and the app's `.git` folder are for administrators only. It doesn't switch on maintenance mode and makes no backup, merge, `npm ci`, build or database change; it doesn't touch `.env` or the task. It does run `git fetch`, which only updates git's copy of the server's branch (`origin/<branch>` and `FETCH_HEAD`), never the app's files. It prints:
+
+- the branch it follows ("Śledzę gałąź …");
+- the incoming commits and the changed files, or "Masz już najnowszą wersję" when there is nothing new;
+- whether `npm ci` will run, and whether the database structure changes (the names of the new migration files);
+- the checks of step 2, as warnings instead of stopping;
+- how long the last backup took and the estimated downtime;
+- whether `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` will be added to `.env`;
+- the plan of steps 3–9.
+
+### If it fails
+
+- **Before the code changed** (the checks, `git fetch`, the backup, a refused `git merge`): nothing was changed. Maintenance mode is switched off again and the app keeps running the old version.
+- **After that:** maintenance mode stays on, also across a reboot, so a half-updated app never starts. **First choice: fix the cause and run `update-app.ps1` again; it finishes the interrupted update.** The script also prints numbered steps back to the previous version: `Stop-ScheduledTask`, `git reset --hard <old>`, `npm.cmd ci --include=dev` if needed, `npm.cmd run db:restore -- "<backup>" --replace` only when `db:migrate` had already changed the database structure, `npm.cmd run build`, removing `run\maintenance.flag`, `Start-ScheduledTask`.
+- **Fix forward once the new version has been used.** Never restore the backup after anyone has worked in the new version (e.g. when step 9 timed out after maintenance mode had been off for a while): every entry since the backup would be lost and queued messages could go out a second time. Report the problem instead; the fix comes as a next version, installed with the same update.
+
+`db:migrate` refuses to run when the database is newer than the program (e.g. after restoring a newer backup) and tells you what to do.
+
+### Phones after an update
+
+- A page opened before the update loads the new version by itself at the next navigation (a tap on a link or a menu item).
+- From version 1.1.0 on, an app left open (the installed app on a phone, a browser tab) checks for a new version when it comes back to the screen and every few minutes. When nothing is being typed it reloads by itself; otherwise it shows a bar with **Odśwież**. A form sent from a page of the old version shows a notice to refresh instead of failing.
+- The update to 1.1.0 itself is made while the phones still run pages of the old version, which don't do this yet: that is why, this time, everyone closes and reopens the app.
+- `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` keeps the identifiers of the forms the same from one version to the next, so a form of a screen that didn't change keeps working across an update. They change once more on the update that adds the key. The update to 1.1.0 runs the old script, which doesn't add it, so the next update does. To add it now instead: right after this update, still outside opening hours, run `update-app.ps1 -Force` once (another few minutes of maintenance).
 
 **By hand** (PowerShell as Administrator, in the app folder), the same order:
 
@@ -527,10 +608,10 @@ Only if `package.json` or `package-lock.json` changed (the public port has no pa
 Stop-ScheduledTask "JKN Motors"
 ```
 ```powershell
-npm ci
+npm ci --include=dev
 ```
 
-Then:
+Then, if `.env` has no `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` line yet, add one as in [§4](#4-configure-env) (Notepad as administrator; update the password manager's copy), and build:
 
 ```powershell
 npm run build
@@ -562,6 +643,11 @@ npm run control -- maintenance off --wait
 | `npm run serve` says "Already running" | The task already runs the server; use `npm run control` or the shortcuts. |
 | The update failed | Follow the numbered steps it printed, or fix the cause and run `update-app.ps1` again; details in `logs\update-*.log`. |
 | The update stops with "lokalne zmiany" (local changes) | Someone changed files in the app folder; `git status` shows which. Undo them (`git checkout -- <file>`) and run it again. |
+| The update stops with "Aplikacja jest na gałęzi „feature-builder”, a aktualizacja dotyczy „main”" | The old script (before 1.1.0) defaults to `main`: run it with `-Branch feature-builder` (§12). |
+| The update stops with "Aktualizacja już trwa…" | Another update (or its `-DryRun`) runs in another window: let it finish. If none runs, close every PowerShell window (or reboot) and try again. |
+| The update stops with "pliki spoza git, które nowa wersja dodaje" | Move the listed files out of the app folder (or delete them) and run it again; nothing was changed. |
+| The update stops with "Rejestr bibliotek npm nie odpowiada" or too little free space | No internet, or the npm registry is down, or the disk is full. Nothing was changed: fix it and run it again later. |
+| The status shows "NEXT_SERVER_ACTIONS_ENCRYPTION_KEY: must be standard base64…", or the update stops on that key | The line in `.env` was changed by hand. Put back the value from the password manager, or delete the line (`update-app.ps1` and `setup.ps1` add a new one), then build and restart. |
 | `git` says "dubious ownership" | `git config --global --add safe.directory C:/JKN/aplikacja` (the update script handles this itself). |
 | "Access denied" running `npm …` or opening `.env` on the server | Use PowerShell / Notepad **as administrator** (the setup script restricts these files). |
 | Panel techniczny: "Kopia dodatkowa się nie udała" | Plug in the USB disk, or check the NAS share and its free space; the folder is set in Kopie zapasowe (§10). |

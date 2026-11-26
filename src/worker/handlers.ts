@@ -11,6 +11,7 @@ import { processMedia } from "@/server/media/process";
 import { deliverMessage } from "@/server/messaging/deliver";
 import { expireQuotes } from "@/server/quotes/service";
 import { runDailyReminders, runRemindersForVehicle } from "@/server/reminders/engine";
+import { sendMileageRequests } from "@/server/reminders/mileage-requests";
 import { applyRetention } from "@/server/rodo/service";
 import { createBackup } from "@/server/system/backup";
 
@@ -82,6 +83,10 @@ export const HANDLERS: { [Q in QueueName]: QueueHandler<Q> } = {
   },
   [QUEUES.quotesExpire]: {
     run: () => recordJobRun(QUEUES.quotesExpire, async () => ({ expired: await expireQuotes() })),
+  },
+  // Does nothing while the question is switched off (the default).
+  [QUEUES.mileageRequests]: {
+    run: () => recordJobRun(QUEUES.mileageRequests, sendMileageRequests),
   },
   [QUEUES.campaignRun]: {
     run: (job) => runCampaign(job.data.campaignId, job.data.scheduledFor),

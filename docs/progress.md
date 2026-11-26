@@ -144,3 +144,50 @@ A read-only audit in nine dimensions (database design, portability, operations, 
 - **Fixes:** reminders (chronology, renewal cycles — migration 0009, booked reminders, robust daily run), backfill items dated by the visit, item draft autosave, retention no longer deletes freshly added history (and is off until the owner decides, Q17), activation keeps counter consents, confirmed request dates can be cancelled/moved, RODO export/anonymisation cover bookings and quotes, cost visibility in quotes, security (open redirect, spoofable client IP, https/LAN redirect, rate limits, media content types, push endpoints).
 - **Extensibility:** [EXTENDING.md](EXTENDING.md); exhaustiveness tests for statuses, capabilities, settings fields, booking services, error codes, queues, personal-data tables, routes.
 - **Dependencies:** Next.js 16.4.6 (security). Known: `npm audit` reports picomatch (ReDoS) through next-intl's file watcher, used only at build/dev time; no fixed version exists yet.
+
+### Server operations (19.11.2026, still version 1.0.0)
+
+Commit 4fc20c3; installed on the workshop's Windows 11 PC from `feature-builder` around 19.11.2026 and live with real customers since. Address `https://jknmotorsapp.com` through Cloudflare Tunnel → `http://127.0.0.1:3000` (Q45 answered).
+
+- **Maintenance page:** the supervisor (`npm run serve`) owns the public port and answers "Trwa aktualizacja / We're updating" (Polish, then English; HTTP 503) while the app starts, restarts, can't start or is in maintenance mode; the service worker shows it on phones while the PC is off; optional Cloudflare Worker in `deploy/cloudflare/` (Q47–Q49).
+- **Control:** `npm run control -- status|restart|maintenance on/off|wait-ready` through files in `run/`, no network port.
+- **Panel techniczny** (Więcej → Administracja): tabs **Stan** and **Kopie zapasowe** — backup folder, count, time and a second copy ("Kopia dodatkowa") set in the app (2FA again, folder write test), download with 2FA and audit, restart button (2FA, audited) (Q50, Q52, Q54).
+- **Windows scripts** (`scripts/windows/`): `setup.ps1` (idempotent install, `-DryRun`), `restart-app.ps1`, `status-app.ps1`, `update-app.ps1`, autostart task "JKN Motors" as SYSTEM, desktop shortcuts (Q56, Q57).
+- **Tests:** baseline before 1.1.0: typecheck, lint and 395 unit/integration tests green.
+
+### Missing / next
+- The owner dashboard and revenue-share module requested on 19.11.2026 was designed but **not built** (HANDOFF.md, Q71).
+
+## Release 1.1.0 — owner feedback 26.11.2026
+
+The owner's feedback after the first live week, with his decisions of 26.11.2026 (A-72 … A-94). Built in two waves of parallel packages on `feature-builder`; the database is updated in place by `update-app.ps1` (migrations `0010_feedback_schema.sql`, `0011_feedback_data.sql`), no data is lost.
+
+### Built
+
+- **Zlecenia and numbering (F10–F12):** the numbered stay of a car is a "zlecenie", shown as "Zlecenie nr 15/2026"; pozycje and bookings ("wizyta") keep their names (A-72). Numbers N/RRRR per Warsaw year from live check-ins; historic entries get none ("Wpis historyczny"); existing zlecenia renumbered once, old numbers kept, searchable and shown as "dawniej …" (A-73).
+- **Several pozycje at once (main priority):** one "Dodaj pozycje" form with catalogue multi-select and own lines, 1–30 per save, all or nothing, draft on the device (A-78); the historic entry on one screen with date, workshop, mileage and pozycje, "Zakończ wpis historyczny" below the pozycje with a confirm (A-81).
+- **Reasons and rules:** no reason when adding pozycje to a closed zlecenie or for any change on a historic entry; one R2 choice per save, "W ramach zatwierdzonego zakresu" preselected (A-79). R5 torque optional unless `checklists.torqueRequired` is on (A-80). Next due values from the car's effective interval, Warsaw day (A-82).
+- **Prices (F4):** 0 zł is never shown to customers; quotes without any amount can't be sent; staff see "bez ceny" (A-83).
+- **Owner of a car (F6):** admin-only "Odepnij od klienta (sprzedane)" and "Przypisz do klienta" (2FA again), ownership history with end reasons, "Wcześniejsze auta" on the customer card, ownerless cars in the search, attach from the new-customer flow, RODO export of former cars (A-84, A-85).
+- **Per-car intervals (F7):** "Interwały serwisowe" on the car's Dane tab, `/pojazdy/[id]/interwal`, "Przelicz bieżący termin" (A-86).
+- **Mileage question (F8):** job "Pytania o przebieg", templates, link page without sign-in, `/garaz/przebieg`, Konto preference, hardened customer mileage input — **off** until the admin switches it on (A-87, A-88).
+- **Check-in (F9):** `/przyjecie` picker; the "+" → "Przyjmij auto" bug fixed; visible errors, thousands separators, missed bookings attached, "Połącz ze zleceniem", loading feedback on navigation (A-89). New versions detected while the app is open, forms keep typed values across an update or a dropped connection (A-90).
+- **Workshop view (F13):** employees without "Biuro" land on **Zadania**, see first names only, simplified order screen (Zadanie · Pozycje · Zdjęcia i postęp · Kontrola) and car screen, no customer search and no creating customers or cars; office-only screens guarded on the server (A-74 … A-77). Team presets Warsztat / Asystent / Biuro; existing employees migrated (A-76).
+- **Logo** centred in every header; service worker `jkn-v6` (A-91).
+- **Deployment:** `update-app.ps1` pre-checks before any downtime, one update at a time, upstream branch, `-DryRun` with fetch and plan, fix-forward guidance; optional `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY`; INSTALL.md §12 and EXTENDING.md (live-database migration rules, releasing) rewritten (A-92 … A-94).
+- **Version** 1.1.0. Release notes for the owner and staff, in Polish: [releases/1.1.0.md](releases/1.1.0.md).
+
+### Verified
+- Per package: `npm run typecheck` and `npm run lint` clean; the full unit/integration suite green on each package's own test database — last runs 61 files, **529 tests** (baseline 395). New: `feedback-migration` (runs the shipped `0011` SQL on pre-release-shape data, twice), `items-batch`, `customer-prices`, `vehicle-ownership`, `vehicle-intervals`, `mileage-requests`, `check-in`, `workshop-view` and unit tests for intervals, batch logic, money, tasks, form input, action errors, the service-worker build message, the actions key.
+- `npm run db:check`: journal, SQL and snapshots agree (12 migrations).
+- `update-app.ps1 -DryRun` on the dev copy; all `scripts/windows` files parse in PowerShell 5.1.
+- A review of the release found layout, privacy and robustness issues; their fixes are in the code: the batch form's chips bar and "bez ceny" total, shared batch drafts, the upload tray above the sticky action bars, the update banner's space, leftover "wizyta" wording, mileage questions on a change of owner, historic entries credited to the owner at that date, former owners not seeing the new nickname or plate, changed batch resends refused, separators in every mileage field, search actions surviving a network failure, and the update lock released before the final prompt. The suite has to be re-run over the merged tree.
+
+### Not yet verified
+- No production build, no browser check and **no Playwright run** for 1.1.0 yet. New specs to run: `check-in-mobile`, `historic-entry`, `mileage-intervals`, `ownership`, `prices`, `workshop` (and the updated `phase0`, `phase1`); 375 px checks of the batch form, the sticky bars, `/zadania`, `/przyjecie`, the owner and interval cards.
+- The new `update-app.ps1` has not had a real (non-dry) run; its first real use is the update after 1.1.0. A rehearsal as Administrator on a second folder is recommended.
+
+### Missing / next
+- "Zmień datę wpisu" for historic entries (Q70); owner dashboard and revenue shares (Q71).
+- After the update the admin checks Zespół, Do kontaktu assignments, the mileage-question templates and cars archived as sold — see the release notes.
+- Owner questions Q58 (paper-card numbers, **before** the deploy) and Q59–Q70.

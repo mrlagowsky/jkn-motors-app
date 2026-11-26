@@ -9,7 +9,7 @@ import { Tabs } from "@/components/ui/tabs";
 import { describeJob } from "@/lib/booking";
 import { addDaysToDay, daysBetween, warsawDay } from "@/lib/calendar";
 import { formatDateTime, formatDayLong, formatDayShort, formatHour } from "@/lib/format";
-import { requireStaff } from "@/server/auth/next";
+import { requireOfficeView } from "@/server/auth/next";
 import { bookingConfig, plannedArrivals, requestsWithoutDate, type PlannedArrival } from "@/server/booking/service";
 import { now } from "@/server/clock";
 import { openQuoteVisitIds } from "@/server/quotes/service";
@@ -34,7 +34,7 @@ type Row = Awaited<ReturnType<typeof workshopBoard>>[number];
  * or latest first. "Moje" narrows the cars to the employee's own.
  */
 export default async function WorkshopPage({ searchParams }: PageProps<"/warsztat">) {
-  const actor = await requireStaff();
+  const actor = await requireOfficeView();
   const { filtr, kolejnosc } = await searchParams;
   const mine = filtr === "moje";
   const latestFirst = kolejnosc === "najpozniej";
@@ -98,7 +98,7 @@ export default async function WorkshopPage({ searchParams }: PageProps<"/warszta
               {r.make} {r.model}
               {r.vip && <span className="rounded border border-red px-1 text-[11px] text-red2">{tl("vip")}</span>}
             </span>
-            <span className="block text-[15px] text-muted">{[r.plate, `${r.customerFirst} ${r.customerLast}`.trim(), r.number].filter(Boolean).join(" · ")}</span>
+            <span className="block text-[15px] text-muted">{[r.plate, `${r.customerFirst} ${r.customerLast}`.trim(), r.number ? tl("orderNumber", { number: r.number }) : null].filter(Boolean).join(" · ")}</span>
             {r.customerRequest && <span className="block truncate text-[15px]">{tw("job", { what: r.customerRequest })}</span>}
             {awaiting.has(r.id) && <span className="block text-[13px] font-semibold text-warning">{tq("pendingBadge")}</span>}
             <span className="block text-[13px] text-muted">
@@ -137,6 +137,13 @@ export default async function WorkshopPage({ searchParams }: PageProps<"/warszta
             <span className="flex flex-wrap items-center gap-2 font-bold">
               {p.make} {p.model}
               {p.vip && <span className="rounded border border-red px-1 text-[11px] text-red2">{tl("vip")}</span>}
+              {/* Checked in without the booking: the Terminarz links the two ("Połącz ze zleceniem"). */}
+              {p.carInside && (
+                <span className="rounded border border-success/60 px-1.5 text-[11px] font-semibold uppercase tracking-wide text-success">
+                  {tw("carInside")}
+                  {p.activeVisit?.number ? ` · ${p.activeVisit.number}` : ""}
+                </span>
+              )}
             </span>
             <span className="block text-[15px] text-muted">{[p.plate, `${p.customerFirst} ${p.customerLast}`.trim()].filter(Boolean).join(" · ")}</span>
             {job && <span className="block text-[15px]">{job}</span>}

@@ -117,7 +117,9 @@ export type ShortLinkScope =
   | { type: "event"; eventId: string }
   | { type: "campaign"; campaignId: string }
   /** Marketing opt-out for one channel. */
-  | { type: "optout"; channel: "sms" | "email" | "push" };
+  | { type: "optout"; channel: "sms" | "email" | "push" }
+  /** The periodic mileage question: the customer may enter mileage for these cars without signing in (1.1.0). */
+  | { type: "mileage"; vehicleIds: string[] };
 
 /**
  * Short links in messages (spec §6). The token (≥ 128 bits) is stored as an

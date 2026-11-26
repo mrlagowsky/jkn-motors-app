@@ -48,7 +48,7 @@ export const CATALOG_SEED: CatalogSeed[] = [
     categoryId: "mechanika",
     defaultKind: "replaced",
     intervalMonths: 24,
-    requiresTorque: true,
+    // No torque wrench when only the fluid is changed (owner feedback 26.11.2026; live rows: migration 0011).
     quickAdd: true,
     reminderTemplateKey: "reminder_by_date",
     whyItMattersPl: "Płyn hamulcowy chłonie wilgoć, przez co z czasem hamulce słabną.",

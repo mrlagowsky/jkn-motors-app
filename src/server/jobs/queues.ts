@@ -16,6 +16,8 @@ export const QUEUES = {
   eventsDaily: "events.daily",
   /** Quotes past their validity become "expired", at the same time as the reminder run. */
   quotesExpire: "quotes.expire",
+  /** The periodic "jaki masz przebieg?" question (Ustawienia → Pytanie o przebieg), at the same time as the reminder run. */
+  mileageRequests: "mileage.requests",
   /** One run of a campaign: audience, consent filter, caps, spread over days. */
   campaignRun: "campaign.run",
   /** Database backup (src/server/system/backup.ts): daily at the time set in Panel techniczny (until then BACKUP_DAILY_AT), or "Zrób kopię teraz". */
@@ -45,6 +47,7 @@ export type JobPayloads = {
   [QUEUES.remindersDaily]: ScheduledJob;
   [QUEUES.eventsDaily]: ScheduledJob;
   [QUEUES.quotesExpire]: ScheduledJob;
+  [QUEUES.mileageRequests]: ScheduledJob;
   [QUEUES.campaignRun]: CampaignRunJob;
   [QUEUES.systemBackup]: SystemBackupJob;
 };
@@ -66,6 +69,8 @@ export const QUEUE_DEFINITIONS: Record<QueueName, Omit<Queue, "name">> = {
   [QUEUES.remindersDaily]: { retryLimit: 2, retryDelay: 600, expireInSeconds: 3600 },
   [QUEUES.eventsDaily]: { retryLimit: 2, retryDelay: 600, expireInSeconds: 1800 },
   [QUEUES.quotesExpire]: { retryLimit: 2, retryDelay: 600, expireInSeconds: 300 },
+  // A retry is safe: every car asked is claimed in the transaction that queues its message.
+  [QUEUES.mileageRequests]: { retryLimit: 2, retryDelay: 600, expireInSeconds: 1800 },
   [QUEUES.campaignRun]: { retryLimit: 2, retryDelay: 120, expireInSeconds: 1800, notify: true },
   // One backup at a time: a second "Zrób kopię teraz" while one is waiting or running is dropped.
   // A failed backup is recorded in system_state ("backup.last"), not retried.

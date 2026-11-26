@@ -1,6 +1,7 @@
 import { and, desc, eq, inArray, isNotNull, like, lt, or, sql } from "drizzle-orm";
 import { recordAudit, SYSTEM, type AuditContext } from "../audit/log";
 import { assertAdmin, assertRecentMfa, assertStaff, auditContext, type Actor } from "../authz/actor";
+import { assertCustomerData } from "../authz/privacy";
 import { releaseCustomerAppointments } from "../booking/service";
 import { refreshCampaignStatus } from "../campaigns/send";
 import { now } from "../clock";
@@ -55,6 +56,7 @@ async function customer(id: string) {
 /** Every consent change of one customer, newest first (append-only record). */
 export async function consentHistory(actor: Actor, customerId: string) {
   assertStaff(actor);
+  assertCustomerData(actor);
   await customer(customerId);
   const witness = sql<string | null>`(select first_name from users w where w.id = ${consents.witnessEmployeeId})`;
   return db
@@ -125,6 +127,17 @@ export async function exportCustomerData(actor: Actor, customerId: string) {
     createdAt: m.createdAt,
   }));
   const ownershipRows = ownerships.map((o) => ({ vehicleId: o.vehicleId, from: o.from, to: o.to }));
+  // Cars they owned before (detached or moved on): what and when only — the VIN and plate may be someone else's now.
+  const formerIds = [...new Set(ownerships.filter((o) => o.to && !carIds.includes(o.vehicleId)).map((o) => o.vehicleId))];
+  const formerCars = formerIds.length
+    ? await db.select({ id: vehicles.id, make: vehicles.make, model: vehicles.model, modelYear: vehicles.modelYear }).from(vehicles).where(inArray(vehicles.id, formerIds))
+    : [];
+  const formerVehicles = ownerships
+    .filter((o) => o.to && formerIds.includes(o.vehicleId))
+    .flatMap((o) => {
+      const car = formerCars.find((c) => c.id === o.vehicleId);
+      return car ? [{ make: car.make, model: car.model, modelYear: car.modelYear, from: o.from, to: o.to }] : [];
+    });
   const exported = self
     ? {
         exportedAt: now().toISOString(),
@@ -143,11 +156,13 @@ export async function exportCustomerData(actor: Actor, customerId: string) {
             }
           : null,
         vehicles: cars.map(({ notes: _n, createdBy: _c, ...car }) => car),
+        formerVehicles,
         ownerships: ownershipRows,
         mileageReadings: readings.map((r) => ({ vehicleId: r.vehicleId, value: r.value, unit: r.unit, valueKm: r.valueKm, readAt: r.readAt, source: r.source, visitId: r.visitId })),
         visits: myVisits.map((v) => ({
           id: v.id,
           number: v.number,
+          previousNumber: v.previousNumber,
           vehicleId: v.vehicleId,
           status: v.status,
           checkedInAt: v.checkedInAt,
@@ -286,6 +301,7 @@ export async function exportCustomerData(actor: Actor, customerId: string) {
         user,
         profile,
         vehicles: cars,
+        formerVehicles,
         ownerships: ownershipRows,
         mileageReadings: readings,
         visits: myVisits,

@@ -53,7 +53,7 @@ describe("ownership transfer: history follows the VIN (spec §3)", () => {
     await expect(transferVehicle(actorFor(w.bartek), w.piotr.id, input)).rejects.toMatchObject({ code: "forbidden" });
     await expect(transferVehicle(actorFor(w.kuba, { mfaAt: new Date(Date.now() - 60 * 60_000) }), w.piotr.id, input)).rejects.toMatchObject({ code: "step_up_required" });
     await expect(transferVehicle(w.admin, w.piotr.id, { vin: "WP0ZZZ99ZTS392124", reason: "x" })).rejects.toMatchObject({ details: { issues: [{ field: "vin", code: "vin_unknown" }] } });
-    await expect(transferVehicle(w.admin, w.piotr.id, { vin: VIN, reason: " " })).rejects.toMatchObject({ details: { issues: [{ field: "reason", code: "required" }] } });
+    await expect(transferVehicle(w.admin, w.piotr.id, { vin: "JM1NDAD75J012345" })).rejects.toMatchObject({ details: { issues: [{ field: "vin", code: "vin_length" }] } });
     await expect(transferVehicle(w.admin, w.marta.id, input)).rejects.toMatchObject({ details: { issues: [{ field: "vin", code: "vin_same_owner" }] } });
 
     const r = await transferVehicle(w.admin, w.piotr.id, input);
@@ -74,6 +74,15 @@ describe("ownership transfer: history follows the VIN (spec §3)", () => {
     await expect(getVehicleForCustomer(actorFor(w.marta), w.vehicle.id)).rejects.toMatchObject({ code: "not_found" });
     const page = await customerVehiclePage(actorFor(w.piotr), w.vehicle.id);
     expect(page.history).toHaveLength(0);
+  });
+
+  it("a reason is optional (owner feedback 26.11.2026); the period ends as a transfer", async () => {
+    const w = await world();
+    await transferVehicle(w.admin, w.piotr.id, { vin: VIN, reason: "  " });
+    const [audit] = await db.select().from(auditLog).where(and(eq(auditLog.entityId, w.vehicle.id), eq(auditLog.action, "transfer")));
+    expect(audit.reason).toBeNull();
+    const [ended] = await db.select().from(vehicleOwnerships).where(and(eq(vehicleOwnerships.vehicleId, w.vehicle.id), eq(vehicleOwnerships.customerId, w.marta.id)));
+    expect(ended.endReason).toBe("transfer");
   });
 
   it("a car in the workshop moves only after its visit is handed over or cancelled", async () => {

@@ -59,18 +59,27 @@ export type QualityCheck = {
   overrideReason?: string | null;
 };
 
-/** Sequential visit numbers per year: JKN-2026-0001 (spec §4). */
+/**
+ * Order numbers per Europe/Warsaw year: "15/2026" (owner feedback 26.11.2026;
+ * spec §4 proposed JKN-2026-0001). `last` is the highest number given that year.
+ */
 export const visitCounters = pgTable("visit_counters", {
   year: integer().primaryKey(),
   last: integer().notNull().default(0),
 });
 
-/** One stay of one car in the workshop ("zlecenie"). */
+/** One stay of one car in the workshop — the "zlecenie" (work order). */
 export const visits = pgTable(
   "visits",
   {
     id: uuid().primaryKey().defaultRandom(),
-    number: text().notNull(),
+    /**
+     * "N/YYYY", given at live check-in, consecutive per Warsaw year; cancelled
+     * orders keep theirs. NULL only for historic entries (isBackfill).
+     */
+    number: text(),
+    /** The pre-1.1 number ("JKN-2026-0003"), kept for search and as the old→new map. */
+    previousNumber: text(),
     vehicleId: uuid()
       .notNull()
       .references(() => vehicles.id),
@@ -109,10 +118,13 @@ export const visits = pgTable(
     ...auditColumns,
   },
   (t) => [
+    /** Unique when present (many NULLs allowed); the year in the text keeps N unique per year. */
     uniqueIndex("visits_number_key").on(t.number),
     index("visits_vehicle_idx").on(t.vehicleId, t.checkedInAt),
     index("visits_customer_idx").on(t.customerId),
     index("visits_status_idx").on(t.status),
+    /** No workshop order without a number. */
+    check("visits_number_present", sql`${t.number} IS NOT NULL OR ${t.isBackfill}`),
   ],
 );
 
@@ -180,11 +192,16 @@ export const serviceItems = pgTable(
     visibleToCustomer: boolean().notNull().default(true),
     resolvesRecommendationId: uuid(),
     sortOrder: integer().notNull().default(0),
+    /** Set on every line saved together in one "add several" submit (idempotent retries). */
+    batchId: uuid(),
     ...auditColumns,
   },
   (t) => [
     index("service_items_visit_idx").on(t.visitId, t.sortOrder),
     index("service_items_vehicle_idx").on(t.vehicleId),
+    index("service_items_batch_idx")
+      .on(t.visitId, t.batchId)
+      .where(sql`${t.batchId} IS NOT NULL`),
     check("service_items_money_nonneg", sql`${t.labourNetGrosze} >= 0 AND ${t.partsNetGrosze} >= 0`),
   ],
 );

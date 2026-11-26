@@ -6,6 +6,21 @@ import { addMonthsToDay, nextSeasonStart, warsawDay } from "@/lib/calendar";
  * come back.
  */
 
+/** A catalogue action as the item forms see it: with this car's effective interval (withVehicleIntervals). */
+export type CatalogAction = {
+  id: string;
+  namePl: string;
+  categoryId: string;
+  defaultKind: string;
+  intervalMonths: number | null;
+  intervalKm: number | null;
+  /** Seasonal actions (MM-DD): next due is the next season start. */
+  seasonStart: string | null;
+  requiresTorque: boolean;
+  /** "vehicle": the interval is this car's own (F7), not the catalogue's. */
+  intervalSource?: "catalog" | "vehicle";
+};
+
 /** The form's values, all as typed. */
 export type ItemDraft = {
   serviceActionId: string;
@@ -73,7 +88,7 @@ export function nextDueAfterDateChange(
  * sent with these values (with the item ids the visit had then); the next
  * edit after a failed save clears it.
  */
-export type StoredDraft = { v: 2; at: number; base: ItemDraft; draft: ItemDraft; submitted?: { known: string[] } };
+export type StoredDraft<T = ItemDraft> = { v: 2; at: number; base: T; draft: T; submitted?: { known: string[] }; batchId?: string };
 
 export const DRAFT_PREFIX = "jkn-draft-item-";
 export const DRAFT_MAX_AGE_MS = 30 * 86_400_000;
@@ -94,19 +109,19 @@ function canonical(v: unknown): unknown {
 
 export const sameValues = (a: unknown, b: unknown) => JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
 
-export function readDraft(raw: string | null): StoredDraft | null {
+export function readDraft<T = ItemDraft>(raw: string | null): StoredDraft<T> | null {
   if (!raw) return null;
   try {
-    const x = JSON.parse(raw) as Partial<StoredDraft> | null;
+    const x = JSON.parse(raw) as Partial<StoredDraft<T>> | null;
     // Earlier versions stored the bare form values, without what they were based on: never restored.
-    return x && x.v === 2 && typeof x.at === "number" && x.base && x.draft ? (x as StoredDraft) : null;
+    return x && x.v === 2 && typeof x.at === "number" && x.base && x.draft ? (x as StoredDraft<T>) : null;
   } catch {
     return null;
   }
 }
 
-export function storedDraft(base: ItemDraft, draft: ItemDraft, at: number, known?: string[]): string {
-  const value: StoredDraft = { v: 2, at, base, draft, ...(known ? { submitted: { known } } : {}) };
+export function storedDraft<T = ItemDraft>(base: T, draft: T, at: number, known?: string[], batchId?: string): string {
+  const value: StoredDraft<T> = { v: 2, at, base, draft, ...(known ? { submitted: { known } } : {}), ...(batchId ? { batchId } : {}) };
   return JSON.stringify(value);
 }
 

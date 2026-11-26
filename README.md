@@ -3,11 +3,11 @@
 Mobile-first web app (installable PWA) for **JKN Motors, Advanced Automotive Center**: a digital service book for every car, reminders, progress photos and messages for customers, and a staff app for the team's own phones.
 
 - **Specs:** [`docs/spec/build-specification.pdf`](docs/spec/build-specification.pdf) (scope, roles, screens, phases; plain-text copy in `build-specification.txt`) and the business package [`docs/spec/SPEC.md`](docs/spec/SPEC.md) with `data/` and `brand/`. When they disagree, see build spec §1.
-- **Status:** Phase 0 (foundation) done; Phase 1 (digital service book) built, owner pilot pending; Phase 2 (reminders and engagement) built, gate pending (first real campaign, a month of reminder logs); Phase 3 (Release 2: online quotes and booking) built — see [`docs/progress.md`](docs/progress.md).
+- **Status:** version **1.1.0**. Phases 0–3 built (foundation, digital service book, reminders and engagement, online quotes and booking); 1.0 live on the workshop's server at `https://jknmotorsapp.com` since November 2026; 1.1.0 (the owner's feedback of 26.11.2026: zlecenia numbered N/RRRR, several pozycje at once, the workshop view for mechanics, car owners, per-car intervals, the mileage question) — see [`docs/progress.md`](docs/progress.md) and the Polish release notes [`docs/releases/1.1.0.md`](docs/releases/1.1.0.md).
 - **Try it:** [`docs/DEMO.md`](docs/DEMO.md) — a demo installation on any computer, with a ready workshop to use as admin, employee and customer.
 - **Decisions:** [`docs/assumptions.md`](docs/assumptions.md) · **Owner questions:** [`docs/open-questions.md`](docs/open-questions.md)
 
-UI language is Polish (pl-PL); code, comments and docs are English.
+UI language is Polish (pl-PL); code, comments and docs are English (the release notes for the owner are Polish). Terms: a **zlecenie** is one stay of a car from check-in to handover (`visits` in code and `/wizyty/…` in URLs), its lines are **pozycje** (`service_items`), and a **wizyta** is a booking (A-72).
 
 ## Stack
 
@@ -18,7 +18,7 @@ UI language is Polish (pl-PL); code, comments and docs are English.
 | Database | PostgreSQL 16 + Drizzle ORM; `pg_trgm`, `unaccent`; migrations in `drizzle/` |
 | Jobs | pg-boss (queue inside PostgreSQL) in a separate worker process |
 | Auth | Own session layer: customers passwordless (6-digit code / magic link), staff password + mandatory TOTP |
-| Messaging | `SmsProvider` / `EmailProvider` / `PushProvider` interfaces; `fake` providers until real EU providers are chosen |
+| Messaging | `SmsProvider` / `EmailProvider` / `PushProvider` interfaces; SMTP and SMSAPI.pl providers, `fake` ones in development |
 | Tests | Vitest (unit + integration against a real test DB), Playwright (end-to-end, phone viewport) |
 
 ## Prerequisites
@@ -90,7 +90,8 @@ Sends a staff invite (and prints the link). The admin sets a password (≥ 12 ch
 | `npm run db:seed[:demo]`, `db:demo:remove` | seed data |
 | `npm run admin:create` | bootstrap the first admin (or `--role employee`) |
 | `npm run admin:reset -- --email <e-mail>` | new password + 2FA link for a locked-out staff member |
-| `npm run serve` | production: web + worker, restarted when they stop, logs in `logs/` |
+| `npm run serve` | production: web + worker, restarted when they stop, maintenance page meanwhile, logs in `logs/` |
+| `npm run control -- status\|restart\|maintenance on/off\|wait-ready` | talk to the running supervisor (docs/INSTALL.md §8) |
 | `npm run db:backup` / `npm run db:restore -- <file>` | backup / restore of the database and media |
 | `npm run db:check` | schema and migrations agree (also in CI) |
 | `npm run dev:totp -- <email>` | current 2FA code for a seeded staff account (disabled in production) |
@@ -105,8 +106,10 @@ src/
   app/                  routes (Polish URLs); route groups:
     (public)/           sign-in, activation, staff invite and 2FA screens
     (customer)/         Garaż (car, visit) · Terminy · Wiadomości · Konto, Umów wizytę, events, campaign pages
-    (staff)/            Szukaj · Nowy klient · klienci/pojazdy/wizyty · W warsztacie (+ Terminarz) · Do kontaktu · Więcej,
-                        admin: Zespół, Ustawienia, Stanowiska, Katalog, Szablony, Kampanie, Klienci, Raporty, Audyt
+    (staff)/            Szukaj · Zadania (workshop view) · Przyjmij auto (/przyjecie) · Nowy klient ·
+                        klienci/pojazdy/wizyty (zlecenia) · W warsztacie (+ Terminarz) · Do kontaktu · Więcej,
+                        admin: Zespół, Ustawienia, Stanowiska, Katalog, Szablony, Kampanie, Klienci, Raporty, Audyt,
+                        Panel techniczny (Stan, Kopie zapasowe)
     s/[token]           short links from SMS/e-mail (read-only view, RSVP or opt-out when signed out)
     api/upload, api/m   resumable uploads (tus) and signed media; api/o: e-mail open pixel
   components/           brand (logo, speed lines, curtain), ui, nav, pwa
@@ -116,9 +119,9 @@ src/
   proxy.ts              CSP nonce, security headers, optimistic auth redirects
   server/               everything that touches the database — the rules live here
     auth/               sessions, tokens, customer + staff flows, TOTP, passwords, rate limits
-    authz/              roles, capabilities, Actor checks
+    authz/              roles, capabilities, Actor checks, workshop-view privacy (first names only)
     settings/           typed admin settings ([BRAK] = null, never invented)
-    visits/             check-in, statuses, rules R1–R8 (rules.ts), items, updates, queries
+    visits/             zlecenia: check-in, numbering N/RRRR, statuses, rules R1–R8 (rules.ts), pozycje (items.ts), updates, queries
     reminders/          reminder rows and the engine (states, mileage projection, steps, caps)
     quotes/             online quotes: send, decide (app / phone), withdraw, expire
     booking/            bay capacity bookings, Terminarz queries, closures, bays, visit-date messages
@@ -141,11 +144,11 @@ tests/                  unit/, integration/, e2e/
 
 ## Production
 
-**[`docs/INSTALL.md`](docs/INSTALL.md)** — installing 1.0 on the workshop's Windows server: database, `.env`, first admin, HTTPS (Cloudflare Tunnel), automatic start, backups, restore / moving to another computer, updates, troubleshooting.
+**[`docs/INSTALL.md`](docs/INSTALL.md)** — installing on the workshop's Windows server (`scripts/windows/setup.ps1`): database, `.env`, first admin, HTTPS (Cloudflare Tunnel to `http://127.0.0.1:3000`), automatic start, backups, restore / moving to another computer, updates with `scripts/windows/update-app.ps1`, troubleshooting.
 
-- `npm run serve` runs the web server and the worker together (restarts them, logs to `logs/`); `scripts/windows/install-autostart.ps1` starts it with Windows.
+- `npm run serve` runs the web server and the worker together (restarts them, shows the maintenance page meanwhile, logs to `logs/`); the Task Scheduler task "JKN Motors" starts it with Windows.
 - `npm run db:backup` / `npm run db:restore` — one `.tar.gz` with the database and all media; the worker makes one every night. Restoring needs the same `SESSION_SECRET` (checked).
-- **Więcej → Administracja → Stan systemu** shows the worker, message delivery, backups, database, disk and configuration; `/api/health` is for uptime monitors.
+- **Więcej → Administracja → Panel techniczny**: tab *Stan* shows the worker, message delivery, backups, database, disk and configuration; tab *Kopie zapasowe* sets the backup folders. `/api/health` is for uptime monitors.
 - Secrets only in `.env` (`DATABASE_URL`, `SESSION_SECRET`, SMTP/SMSAPI, VAPID); business facts in **Administracja → Ustawienia**. `APP_URL` must be the public `https://` URL.
 - Extending the app safely: [`docs/EXTENDING.md`](docs/EXTENDING.md).
 

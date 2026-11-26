@@ -13,7 +13,7 @@ import { QUEUES, type JobPayloads, type QueueName } from "./queues";
  */
 
 /** The daily tasks that run at the "reminders.dailyRunAt" setting, each retried on its own. */
-export const DAILY_QUEUES = [QUEUES.remindersDaily, QUEUES.eventsDaily, QUEUES.quotesExpire] as const;
+export const DAILY_QUEUES = [QUEUES.remindersDaily, QUEUES.eventsDaily, QUEUES.quotesExpire, QUEUES.mileageRequests] as const;
 export const MAINTENANCE_AT = "03:15";
 /** Recurring queues the worker starts itself when none of their jobs was created for this long. */
 export const CATCH_UP_AFTER_HOURS = 26;
@@ -32,7 +32,7 @@ async function scheduleAt<Q extends QueueName>(boss: Scheduler, queue: Q, hhmm: 
   await boss.schedule(queue, dailyCron(hhmm), data, { tz: TZ, missed: "once" });
 }
 
-/** The daily reminder run, event reminders and quote expiry, at the admin's chosen time. */
+/** The daily reminder run, event reminders, quote expiry and the mileage question, at the admin's chosen time. */
 export async function scheduleDailyRun(boss: Scheduler, dailyRunAt: string) {
   for (const queue of DAILY_QUEUES) await scheduleAt(boss, queue, dailyRunAt, null);
 }

@@ -14,6 +14,8 @@ import { customerVehiclePage, customerVisitPage } from "@/server/visits/queries"
 import { checkIn } from "@/server/visits/service";
 import { actorFor, createStaff, resetDb } from "../helpers/db";
 import { users } from "@/server/db/schema";
+import { createShortLink, findShortLink } from "@/server/notify/short-links";
+import { mileageByShortLink, mileageLinkCars } from "@/server/vehicles/mileage-link";
 
 beforeEach(async () => {
   setClock(null);
@@ -146,6 +148,29 @@ describe("customer data isolation (spec §15 scenario 5)", () => {
     setClock(() => new Date(Date.now() + 31 * 86_400_000));
     expect(await openShortLink(token!)).toBeNull();
     expect(await openShortLink("not-a-real-token-value")).toBeNull();
+  });
+});
+
+describe("mileage-question links (F8)", () => {
+  it("another signed-in customer gets nothing from a mileage link, nor can it reach their own car", async () => {
+    const staff = actorFor(await createStaff({ email: "s6@t.test", role: "admin" }));
+    const a = await createCustomerWithVehicle(staff, {
+      customer: { firstName: "A", lastName: "Owner", phone: "606000001", email: "a6@t.test" },
+      vehicle: { make: "BMW", model: "M3", origin: "eu", mileage: { value: 1000, unit: "km" } },
+    });
+    const b = await createCustomerWithVehicle(staff, {
+      customer: { firstName: "B", lastName: "Other", phone: "606000002", email: "b6@t.test" },
+      vehicle: { make: "Audi", model: "RS4", origin: "eu" },
+    });
+    const { token } = await createShortLink(db, { customerId: a.userId, target: `/garaz/${a.vehicleId}`, scope: { type: "mileage", vehicleIds: [a.vehicleId!] } });
+    const B = await customerActor(b.userId);
+
+    await expect(mileageByShortLink(token, { vehicleId: a.vehicleId!, value: 2000, unit: "km" }, { id: B.user.id, role: "customer" })).rejects.toMatchObject({ code: "not_found" });
+    await expect(mileageByShortLink(token, { vehicleId: b.vehicleId!, value: 2000, unit: "km" })).rejects.toMatchObject({ code: "not_found" });
+    // The link shows only its own customer's car.
+    expect((await mileageLinkCars((await findShortLink(token))!)).map((c) => c.id)).toEqual([a.vehicleId]);
+    // Signed out, the link stands for A, for A's car only.
+    await mileageByShortLink(token, { vehicleId: a.vehicleId!, value: 2000, unit: "km" });
   });
 });
 

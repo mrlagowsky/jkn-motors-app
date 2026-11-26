@@ -390,6 +390,9 @@ export async function confirmAppointment(actor: Actor, id: string, input: { day:
       await cancelBookings(tx, actor, held, null);
     }
     const [vehicle] = await tx.select().from(vehicles).where(eq(vehicles.id, before.vehicleId)).limit(1);
+    // The car was detached or moved to someone else since the request: no date for the earlier owner.
+    if (!vehicle?.currentOwnerId) throw new DomainError("vehicle_no_owner");
+    if (vehicle.currentOwnerId !== before.customerId) throw new DomainError("invalid_state");
     // With online booking on, the date also takes a bay in the Terminarz.
     await appointmentFromRequest(
       tx,

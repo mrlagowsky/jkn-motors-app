@@ -4,7 +4,7 @@ import { customerProfiles, pushSubscriptions, users, type ShortLinkScope } from 
 import { channelLive } from "../messaging/channels";
 import { queueMessage } from "../messaging/outbound";
 import { hasTemplate, type TemplateVars } from "../messaging/templates";
-import { channelAllowed, type Channel } from "./prefs";
+import { channelAllowed, type Channel, type MessageType } from "./prefs";
 import { createShortLink } from "./short-links";
 
 /**
@@ -33,6 +33,10 @@ export async function notifyCustomer(
     senderId?: string | null;
     /** Not before this time (quiet hours for scheduled messages). */
     sendAfter?: Date | null;
+    /** Which Konto row's channels count (default "progress": Postęp prac). */
+    prefType?: MessageType;
+    /** Only these channels may be used (e.g. the ones an admin enabled for this message); default all. */
+    channels?: readonly Channel[];
   },
 ): Promise<string[]> {
   const [row] = await tx
@@ -54,8 +58,9 @@ export async function notifyCustomer(
     .where(eq(pushSubscriptions.userId, input.customerId));
 
   const choice = input.choice ?? "auto";
-  // Progress and status messages follow the customer's "Postęp prac" channels.
-  const allowed = (c: Channel) => channelAllowed(row.prefs, "progress", c);
+  // Progress and status messages follow the customer's "Postęp prac" channels (unless the caller names another row).
+  const prefType = input.prefType ?? "progress";
+  const allowed = (c: Channel) => (!input.channels || input.channels.includes(c)) && channelAllowed(row.prefs, prefType, c);
   const reachable: Record<Channel, boolean> = {
     push: allowed("push") && subs > 0 && (await hasTemplate(input.templateKey, "push", tx)),
     email: allowed("email") && !!row.email && (await hasTemplate(input.templateKey, "email", tx)),

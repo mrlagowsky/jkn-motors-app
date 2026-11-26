@@ -19,7 +19,8 @@ export type NextStep = { label: string; href: string; hint?: string };
  * `next` are the forward steps that have their own form (quality check,
  * handover, a new check-in) — shown first, as links to that form.
  */
-export function StatusChanger({ visitId, targets, next = [] }: { visitId: string; targets: string[]; next?: NextStep[] }) {
+export function StatusChanger({ visitId, targets: all, next = [], hideCancel = false }: { visitId: string; targets: string[]; next?: NextStep[]; /** Workshop view: cancelling is the office's call. */ hideCancel?: boolean }) {
+  const targets = hideCancel ? all.filter((s) => s !== "cancelled") : all;
   const t = useTranslations("visit");
   const tStatus = useTranslations("statuses");
   const ts = (s: string) => staffStatusLabel(tStatus, s);

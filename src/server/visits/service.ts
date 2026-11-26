@@ -1,4 +1,4 @@
-import { and, eq, inArray, ne, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNull, lte, ne, or, sql } from "drizzle-orm";
 import { warsawTime } from "@/lib/calendar";
 import { STATUS_LABELS_PL } from "@/lib/statuses";
 import { toKm, vehicleLabel } from "@/lib/vehicle";
@@ -13,6 +13,7 @@ import {
   quotes,
   serviceItems,
   users,
+  vehicleOwnerships,
   vehicles,
   visitCounters,
   visits,
@@ -27,6 +28,7 @@ import { addMileageReading } from "../vehicles/service";
 import {
   ACTIVE_STATUSES,
   AFTER_DIAGNOSIS,
+  editReasonRequired,
   formatVisitNumber,
   partsShownBlocker,
   qualityCheckBlocker,
@@ -67,14 +69,23 @@ async function lockVisit(tx: Tx, visitId: string) {
 }
 
 /**
- * A closed (locked) visit can only be edited with records.edit_closed and a
- * reason; the change is audited with before and after values (spec §4).
+ * A closed (locked) visit can only be edited with records.edit_closed; a
+ * reason is asked only where editReasonRequired says so (owner decision
+ * 26.11.2026: not for adding pozycje, not on historic entries). Every change
+ * is audited with before and after values (spec §4). `change` defaults to
+ * "update", which keeps the reason for other callers on handed-over visits.
  */
-export function assertEditable(actor: Actor, visit: Visit, reason?: string | null) {
+export function assertEditable(
+  actor: Actor,
+  visit: Visit,
+  reason?: string | null,
+  opts: { change?: "create" | "update" | "delete" } = {},
+) {
   if (visit.status === "cancelled") throw new DomainError("invalid_state");
   if (visit.lockedAt) {
     if (!hasCapability(actor.user, "records.edit_closed")) throw new DomainError("visit_locked");
-    if (!reason?.trim()) throw new DomainError("reason_required");
+    const needed = editReasonRequired({ locked: true, isBackfill: visit.isBackfill, change: opts.change ?? "update" });
+    if (needed && !reason?.trim()) throw new DomainError("reason_required", { issues: [{ field: "editReason", code: "reason_required" }] });
   }
 }
 
@@ -143,20 +154,49 @@ export type CheckInInput = {
   appointmentId?: string | null;
 };
 
-export async function checkIn(actor: Actor, vehicleId: string, input: CheckInInput) {
+/** The customer whose ownership period (vehicle_ownerships) covers `at`, if any. */
+async function ownerOn(tx: Tx, vehicleId: string, at: Date): Promise<string | null> {
+  const [period] = await tx
+    .select({ customerId: vehicleOwnerships.customerId })
+    .from(vehicleOwnerships)
+    .where(
+      and(
+        eq(vehicleOwnerships.vehicleId, vehicleId),
+        lte(vehicleOwnerships.from, at),
+        or(isNull(vehicleOwnerships.to), gt(vehicleOwnerships.to, at)),
+      ),
+    )
+    .orderBy(desc(vehicleOwnerships.from))
+    .limit(1);
+  return period?.customerId ?? null;
+}
+
+export async function checkIn(
+  actor: Actor,
+  vehicleId: string,
+  input: CheckInInput,
+  /** Runs in the same transaction right after the visit is created (a historic entry's pozycje: addBackfillEntry). */
+  hooks: { inTransaction?: (tx: Tx, visit: Visit) => Promise<void> } = {},
+) {
   assertStaff(actor);
   const backfill = input.backfill ?? null;
   if (input.eta && !DATE_RE.test(input.eta)) throw validationError([{ field: "eta", code: "invalid_date" }]);
   if (backfill && (!DATE_RE.test(backfill.date) || new Date(`${backfill.date}T00:00:00Z`) > now())) {
     throw validationError([{ field: "backfillDate", code: "invalid_date" }]);
   }
-  if (!backfill && !input.mileage) throw new DomainError("mileage_required");
+  if (!backfill && !input.mileage) throw new DomainError("mileage_required", { issues: [{ field: "mileage", code: "mileage_required" }] });
   if (input.mileage && (!Number.isFinite(input.mileage.value) || input.mileage.value < 0)) {
     throw validationError([{ field: "mileage", code: "invalid_mileage" }]);
   }
   return db.transaction(async (tx) => {
     const [vehicle] = await tx.select().from(vehicles).where(eq(vehicles.id, vehicleId)).for("update").limit(1);
     if (!vehicle) throw new DomainError("not_found");
+    const checkedInAt = backfill ? new Date(`${backfill.date}T10:00:00Z`) : now();
+    // visits.customerId is the owner at the time. Live: the car's owner (an ownerless car is
+    // attached to a customer first). Historic: whoever owned it on the entry's date, so a former
+    // owner's past visit stays theirs; a date no recorded period covers goes to the current owner.
+    const customerId = (backfill ? await ownerOn(tx, vehicleId, checkedInAt) : null) ?? vehicle.currentOwnerId;
+    if (!customerId) throw new DomainError("vehicle_no_owner");
     if (!backfill) {
       if (vehicle.status === "archived") throw new DomainError("invalid_state");
       const [active] = await tx
@@ -166,8 +206,9 @@ export async function checkIn(actor: Actor, vehicleId: string, input: CheckInInp
         .limit(1);
       if (active) throw new DomainError("invalid_state", { activeVisitId: active.id });
     }
-    const checkedInAt = backfill ? new Date(`${backfill.date}T10:00:00Z`) : now();
-    const number = await nextVisitNumber(tx, warsawYear(checkedInAt));
+    // Only live check-ins get an order number ("15/2026"), taken in this transaction so a
+    // rollback leaves no gap. Historic entries get none and don't move the counter.
+    const number = backfill ? null : await nextVisitNumber(tx, warsawYear(checkedInAt));
     const mileageKm = input.mileage ? toKm(input.mileage.value, input.mileage.unit) : null;
     const assigned = await assertStaffIds(tx, input.assignedEmployeeIds ?? []);
     const status: VisitStatus = backfill ? "delivered" : "checked_in";
@@ -176,7 +217,7 @@ export async function checkIn(actor: Actor, vehicleId: string, input: CheckInInp
       .values({
         number,
         vehicleId,
-        customerId: vehicle.currentOwnerId,
+        customerId,
         status,
         checkedInAt,
         eta: input.eta || null,
@@ -211,6 +252,7 @@ export async function checkIn(actor: Actor, vehicleId: string, input: CheckInInp
       action: backfill ? "backfill" : "check_in",
       after: { number, vehicleId, mileageKm, eta: visit.eta, assigned, externalWorkshopName: visit.externalWorkshopName },
     });
+    if (hooks.inTransaction) await hooks.inTransaction(tx, visit);
     if (!backfill) await notifyStatus(tx, visit, vehicle, "checked_in", changeId, actor.user.id);
     return visit;
   });
@@ -242,6 +284,32 @@ export async function updateVisitDetails(
       after: next,
       reason: input.editReason ?? null,
     });
+  });
+}
+
+/**
+ * "Biorę to auto" / "Oddaj" (owner feedback 26.11.2026): a staff member adds
+ * or removes only themselves on an open zlecenie — the workshop view has no
+ * staff list. Audited in the same transaction. Returns the new assignment.
+ */
+export async function setSelfAssigned(actor: Actor, visitId: string, on: boolean) {
+  assertStaff(actor);
+  return db.transaction(async (tx) => {
+    const { visit } = await lockVisit(tx, visitId);
+    if (visit.isBackfill || visit.lockedAt || !ACTIVE_STATUSES.includes(visit.status)) throw new DomainError("invalid_state");
+    const me = actor.user.id;
+    const has = visit.assignedEmployeeIds.includes(me);
+    if (has === on) return visit.assignedEmployeeIds;
+    const next = on ? [...visit.assignedEmployeeIds, me] : visit.assignedEmployeeIds.filter((id) => id !== me);
+    await tx.update(visits).set({ assignedEmployeeIds: next }).where(eq(visits.id, visitId));
+    await recordAudit(tx, auditContext(actor), {
+      entity: "visit",
+      entityId: visitId,
+      action: "assign_self",
+      before: { assignedEmployeeIds: visit.assignedEmployeeIds },
+      after: { assignedEmployeeIds: next },
+    });
+    return next;
   });
 }
 

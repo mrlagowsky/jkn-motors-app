@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { transitionBlocker, type TransitionFacts } from "@/server/visits/rules";
+import { formatVisitNumber, parseVisitNumberQuery, transitionBlocker, type TransitionFacts } from "@/server/visits/rules";
 
 const INTAKE = ["Pokrowce na fotele", "Folia na kierownicę", "Rękawiczki"];
 /** Protected, scope approved, no diagnosis video or reason. */
@@ -37,5 +37,30 @@ describe("visit rules judged from facts, not the status the car leaves (build sp
 
   it("R1 still guards the repair after the other rules", () => {
     expect(transitionBlocker({ ...base, hasScopeApproval: false, from: "on_hold", to: "in_progress" })).toBe("rule_r1_scope_approval");
+  });
+});
+
+describe("order numbers N/YYYY (owner feedback 26.11.2026)", () => {
+  it("formats without padding", () => {
+    expect(formatVisitNumber(2026, 15)).toBe("15/2026");
+    expect(formatVisitNumber(2027, 1)).toBe("1/2027");
+  });
+
+  it("recognises an order number typed into a search", () => {
+    expect(parseVisitNumberQuery("15/2026")).toEqual({ number: "15/2026" });
+    expect(parseVisitNumberQuery(" nr 15 / 2026")).toEqual({ number: "15/2026" });
+    expect(parseVisitNumberQuery("Nr. 015/2026")).toEqual({ number: "15/2026" });
+    expect(parseVisitNumberQuery("zlecenie 3/2026")).toEqual({ number: "3/2026" });
+  });
+
+  it("recognises the pre-1.1 format, re-padded for previous_number", () => {
+    expect(parseVisitNumberQuery("JKN-2026-0003")).toEqual({ previous: "JKN-2026-0003" });
+    expect(parseVisitNumberQuery("jkn-2026-3")).toEqual({ previous: "JKN-2026-0003" });
+    expect(parseVisitNumberQuery("jkn20263")).toEqual({ previous: "JKN-2026-0003" });
+    expect(parseVisitNumberQuery("nr JKN-2025-0120")).toEqual({ previous: "JKN-2025-0120" });
+  });
+
+  it("anything else is not an order number", () => {
+    for (const q of ["WX 12345", "Porsche 911", "2026", "15", "0/2026", "15/26", "jkn", ""]) expect(parseVisitNumberQuery(q), q).toBeNull();
   });
 });

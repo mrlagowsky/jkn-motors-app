@@ -12,6 +12,19 @@ export function intOrNull(raw: string): number | null {
   return /^\d+$/.test(v) ? Number(v) : Number.NaN;
 }
 
+/**
+ * A mileage typed on a phone keypad: "152000", "152 000", "152.000" or
+ * "152,000" (thousands separators in groups of three); null when empty, NaN
+ * when invalid ("1.5", "-5", "15.00", "abc").
+ */
+export function mileageOrNull(raw: string): number | null {
+  const v = raw.trim().replace(/[  ]/g, " ");
+  if (!v) return null;
+  if (/^\d+$/.test(v)) return Number(v);
+  if (/^\d{1,3}([., ]\d{3})+$/.test(v) && new Set(v.match(/[., ]/g)).size === 1) return Number(v.replace(/[., ]/g, ""));
+  return Number.NaN;
+}
+
 export function decimalOrNull(raw: string): number | null {
   const v = raw.replace(/\s/g, "").replace(",", ".");
   if (!v) return null;
@@ -27,7 +40,7 @@ export function moneyOrNull(raw: string): number | null {
 /** Fields rendered by <VehicleFields> (prefix "v_"). */
 export function readVehicleInput(form: FormData): VehicleInput {
   const origin = str(form, "v_origin");
-  const mileage = intOrNull(str(form, "v_mileage"));
+  const mileage = mileageOrNull(str(form, "v_mileage"));
   const year = intOrNull(str(form, "v_modelYear"));
   return {
     vin: str(form, "v_vin") || null,

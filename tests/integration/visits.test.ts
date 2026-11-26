@@ -4,7 +4,8 @@ import { warsawTime } from "@/lib/calendar";
 import { setClock } from "@/server/clock";
 import { createCustomerWithVehicle } from "@/server/customers/service";
 import { closeDb, db } from "@/server/db/client";
-import { auditLog, mediaAssets, outboundMessages, reminders, visits } from "@/server/db/schema";
+import { auditLog, mediaAssets, outboundMessages, reminders, vehicles, visitCounters, visits } from "@/server/db/schema";
+import { getVehicleForStaff } from "@/server/vehicles/service";
 import { stopProducer } from "@/server/jobs/boss";
 import { deleteMedia, updateMedia } from "@/server/media/service";
 import { addItem, updateItem, addRecommendation } from "@/server/visits/items";
@@ -23,7 +24,9 @@ import {
 } from "@/server/visits/service";
 import { postProgressUpdate } from "@/server/visits/updates";
 import { DEFAULT_EMPLOYEE_CAPABILITIES } from "@/server/authz/capabilities";
-import { actorFor, createStaff, resetDb, seedCatalog } from "../helpers/db";
+import { auditContext } from "@/server/authz/actor";
+import { getSettings, updateSettings } from "@/server/settings/service";
+import { actorFor, createStaff, dbErrorOf, resetDb, seedCatalog } from "../helpers/db";
 
 const INTAKE = ["Pokrowce na fotele", "Folia na kierownicę", "Rękawiczki"];
 const QUALITY = [
@@ -70,7 +73,7 @@ describe("visit and rules (build spec §15 scenario 2)", () => {
     // Check-in needs mileage.
     await expect(checkIn(A, s.vehicleId, {})).rejects.toMatchObject({ code: "mileage_required" });
     const visit = await checkIn(A, s.vehicleId, { mileage: { value: 60500, unit: "km" }, customerRequest: "Stuki z przodu" });
-    expect(visit.number).toMatch(/^JKN-\d{4}-0001$/);
+    expect(visit.number).toMatch(/^1\/\d{4}$/);
     expect(visit.status).toBe("checked_in");
     // checked_in notifies the customer by default (spec §4).
     const [checkinMsg] = await db.select().from(outboundMessages).where(eq(outboundMessages.templateKey, "visit_checked_in"));
@@ -96,14 +99,17 @@ describe("visit and rules (build spec §15 scenario 2)", () => {
     await recordScopeApproval(A, visit.id, { method: "phone" });
     await changeStatus(A, visit.id, "in_progress");
 
-    // R5: brakes need torque confirmation; R2: work added after approval needs its own approval.
+    // R2: work added after approval needs its own approval.
     const brakes = action("Kontrola hamulców (klocki, tarcze)");
-    await expect(addItem(A, visit.id, { serviceActionId: brakes.id, name: brakes.namePl, kind: "inspected" })).rejects.toMatchObject({
-      code: "rule_r5_torque",
-    });
     await expect(
       addItem(A, visit.id, { serviceActionId: brakes.id, name: brakes.namePl, kind: "inspected", torqueConfirmed: true }),
     ).rejects.toMatchObject({ code: "rule_r2_extra_approval" });
+    // R5 (owner decision 26.11.2026): blocking only when the admin switches checklists.torqueRequired on.
+    await updateSettings("checklists", { ...(await getSettings("checklists")), torqueRequired: true }, auditContext(actorFor(s.admin)));
+    await expect(addItem(A, visit.id, { serviceActionId: brakes.id, name: brakes.namePl, kind: "inspected", extraApproval: { method: "sms" } })).rejects.toMatchObject({
+      code: "rule_r5_torque",
+      details: { issues: [{ field: "torqueConfirmed", code: "rule_r5_torque" }] },
+    });
     await addItem(A, visit.id, {
       serviceActionId: brakes.id,
       name: brakes.namePl,
@@ -175,13 +181,68 @@ describe("visit and rules (build spec §15 scenario 2)", () => {
     expect(v.qualityCheck?.overrideReason).toContain("urlopie");
   });
 
-  it("visit numbers are sequential per year", async () => {
+  it("order numbers N/YYYY: consecutive per Warsaw year at live check-in; historic entries get none (owner feedback 26.11.2026)", async () => {
     const s = await setup();
     const A = actorFor(s.mechanic);
-    const v1 = await checkIn(A, s.vehicleId, { backfill: { date: "2025-03-01", externalWorkshopName: "Serwis X" } });
-    const v2 = await checkIn(A, s.vehicleId, { backfill: { date: "2025-06-01" } });
-    expect(v1.number).toBe("JKN-2025-0001");
-    expect(v2.number).toBe("JKN-2025-0002");
+    const second = await createCustomerWithVehicle(actorFor(s.admin), {
+      customer: { firstName: "Ola", lastName: "Nowak", phone: "600100300" },
+      vehicle: { make: "Mazda", model: "MX-5", origin: "eu", plate: "WX 54321" },
+      consents: null,
+    });
+    const car2 = second.vehicleId!;
+    const counter = async (year: number) => (await db.select().from(visitCounters).where(eq(visitCounters.year, year)))[0]?.last ?? 0;
+    setClock(() => warsawTime("2026-06-01", "09:00"));
+
+    const v1 = await checkIn(A, s.vehicleId, { mileage: { value: 60500, unit: "km" } });
+    const v2 = await checkIn(A, car2, { mileage: { value: 10000, unit: "km" } });
+    expect([v1.number, v2.number]).toEqual(["1/2026", "2/2026"]);
+
+    // Historic entries (2025 or 2026): no number, the counter doesn't move.
+    const past = await checkIn(A, s.vehicleId, { backfill: { date: "2025-03-01", externalWorkshopName: "Serwis X" } });
+    const past2026 = await checkIn(A, s.vehicleId, { backfill: { date: "2026-02-01" } });
+    expect([past.number, past2026.number]).toEqual([null, null]);
+    expect(await counter(2025)).toBe(0);
+    expect(await counter(2026)).toBe(2);
+    const [audit] = await db.select().from(auditLog).where(and(eq(auditLog.entityId, past.id), eq(auditLog.action, "backfill")));
+    expect(audit.after).toMatchObject({ number: null });
+
+    // A cancelled order keeps its number; the next one is +1.
+    await changeStatus(A, v1.id, "cancelled");
+    expect((await db.select().from(visits).where(eq(visits.id, v1.id)))[0].number).toBe("1/2026");
+    // A check-in that fails after taking a number leaves no gap.
+    await expect(
+      checkIn(A, s.vehicleId, { mileage: { value: 60600, unit: "km" }, assignedEmployeeIds: ["00000000-0000-0000-0000-000000000000"] }),
+    ).rejects.toMatchObject({ code: "validation" });
+    expect(await counter(2026)).toBe(2);
+    const v3 = await checkIn(A, s.vehicleId, { mileage: { value: 60600, unit: "km" } });
+    expect(v3.number).toBe("3/2026");
+
+    // The year turns over at midnight Warsaw time (23:00 UTC in winter).
+    await changeStatus(A, v2.id, "cancelled");
+    await changeStatus(A, v3.id, "cancelled");
+    setClock(() => new Date("2026-12-31T22:30:00Z"));
+    const lastOf2026 = await checkIn(A, car2, { mileage: { value: 11000, unit: "km" } });
+    expect(lastOf2026.number).toBe("4/2026");
+    setClock(() => new Date("2026-12-31T23:30:00Z"));
+    const firstOf2027 = await checkIn(A, s.vehicleId, { mileage: { value: 61000, unit: "km" } });
+    expect(firstOf2027.number).toBe("1/2027");
+
+    // The database refuses a workshop order without a number.
+    const err = await dbErrorOf(db.insert(visits).values({ vehicleId: car2, customerId: second.userId, number: null, isBackfill: false }));
+    expect(err).toMatch(/visits_number_present/);
+  });
+
+  it("a car without an owner can't be checked in, live or historic (vehicle_no_owner)", async () => {
+    const s = await setup();
+    const A = actorFor(s.mechanic);
+    await db.update(vehicles).set({ currentOwnerId: null }).where(eq(vehicles.id, s.vehicleId));
+    await expect(checkIn(A, s.vehicleId, { mileage: { value: 60500, unit: "km" } })).rejects.toMatchObject({ code: "vehicle_no_owner" });
+    await expect(checkIn(A, s.vehicleId, { backfill: { date: "2025-03-01" } })).rejects.toMatchObject({ code: "vehicle_no_owner" });
+    expect(await db.select().from(visitCounters)).toEqual([]);
+    // Staff still open the car: the owner is null, not a 404.
+    const page = await getVehicleForStaff(A, s.vehicleId);
+    expect(page.owner).toBeNull();
+    expect(page.vehicle.id).toBe(s.vehicleId);
   });
 
   it("past records: no rules for paper history, then they lock", async () => {
@@ -193,6 +254,28 @@ describe("visit and rules (build spec §15 scenario 2)", () => {
     await addItem(A, v.id, { name: "Rozrząd", kind: "replaced", nextDueKm: 150000 });
     await closeBackfill(A, v.id);
     await expect(addItem(A, v.id, { name: "X", kind: "other" })).rejects.toMatchObject({ code: "visit_locked" });
+  });
+
+  it("R5 (owner decision 26.11.2026): optional by default; when enforced, only on live zlecenia, never on a historic entry", async () => {
+    const s = await setup();
+    const A = actorFor(s.mechanic);
+    const brakes = action("Kontrola hamulców (klocki, tarcze)");
+    // New installs: brake fluid alone needs no torque wrench.
+    expect(action("Płyn hamulcowy").requiresTorque).toBe(false);
+    const v = await checkIn(A, s.vehicleId, { mileage: { value: 60500, unit: "km" } });
+    const free = await addItem(A, v.id, { serviceActionId: brakes.id, name: brakes.namePl, kind: "inspected" });
+    expect(free.torqueConfirmed).toBe(false);
+    await updateItem(A, free.id, { name: brakes.namePl, kind: "inspected", description: "Klocki 60%" });
+    const past = await checkIn(A, s.vehicleId, { backfill: { date: "2025-03-01" } });
+    const old = await addItem(A, past.id, { serviceActionId: brakes.id, name: brakes.namePl, kind: "inspected" });
+
+    await updateSettings("checklists", { ...(await getSettings("checklists")), torqueRequired: true }, auditContext(actorFor(s.admin)));
+    await expect(addItem(A, v.id, { serviceActionId: brakes.id, name: brakes.namePl, kind: "repaired" })).rejects.toMatchObject({ code: "rule_r5_torque" });
+    await expect(updateItem(A, free.id, { name: brakes.namePl, kind: "inspected" })).rejects.toMatchObject({ code: "rule_r5_torque" });
+    await updateItem(A, free.id, { name: brakes.namePl, kind: "inspected", torqueConfirmed: true });
+    // A paper card never asks for it, even while enforced.
+    await updateItem(A, old.id, { name: brakes.namePl, kind: "inspected", description: "Z karty" });
+    await addItem(A, past.id, { serviceActionId: action("Kontrola przed sezonem torowym").id, name: "Kontrola przed sezonem torowym", kind: "inspected" });
   });
 
   it("costs are hidden from staff without costs.view and only costs.edit can enter them", async () => {

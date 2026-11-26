@@ -201,7 +201,8 @@ describe("only agreed work moves reminders", () => {
     setClock(at("2026-11-18"));
     const overdue = await itemReminder(old.item.id);
     const visit = await checkIn(w.K, w.vehicle.id, { mileage: { value: 64000, unit: "km" } });
-    const oil = await addItem(w.K, visit.id, { name: "Olej silnikowy i filtr", kind: "replaced", serviceActionId: w.oil.id });
+    // Priced: a quote with no amount at all can't be sent (F4, quote_no_price).
+    const oil = await addItem(w.K, visit.id, { name: "Olej silnikowy i filtr", kind: "replaced", serviceActionId: w.oil.id, labourNetGrosze: 10000 });
     const brakes = await addItem(w.K, visit.id, { name: "Klocki hamulcowe tył", kind: "replaced", resolvesRecommendationId: rec.id });
     return { w, overdue, rec, visit, oil, brakes };
   }

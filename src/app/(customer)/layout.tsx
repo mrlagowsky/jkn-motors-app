@@ -15,7 +15,7 @@ export default async function CustomerLayout({ children }: { children: ReactNode
   const unread = await unreadCount(actor.user.id);
   return (
     <>
-      <header className="mx-auto flex max-w-3xl items-center px-4 pt-[max(1rem,env(safe-area-inset-top))] sm:px-6">
+      <header className="mx-auto flex max-w-3xl items-center justify-center px-4 pt-[max(1rem,env(safe-area-inset-top))] sm:px-6">
         <Link href="/garaz" aria-label="JKN Motors — Garaż">
           <Logo variant="compact" width={110} alt="" />
         </Link>

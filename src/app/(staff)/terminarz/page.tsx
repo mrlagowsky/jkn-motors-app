@@ -10,7 +10,7 @@ import { Tabs } from "@/components/ui/tabs";
 import { DAY_PARTS, describeJob, holds, type DayPart } from "@/lib/booking";
 import { addDaysToDay, warsawDay, weekdayOf } from "@/lib/calendar";
 import { formatDayLong, formatDayShort, formatHour } from "@/lib/format";
-import { requireStaff } from "@/server/auth/next";
+import { requireOfficeView } from "@/server/auth/next";
 import { dayBoard, weekStrip } from "@/server/booking/service";
 import { now } from "@/server/clock";
 import { staffCounts } from "@/server/visits/queries";
@@ -31,7 +31,7 @@ type Row = Awaited<ReturnType<typeof dayBoard>>["bookings"][number];
  * without a bay are listed apart. Admins close bays or the whole workshop.
  */
 export default async function SchedulePage({ searchParams }: PageProps<"/terminarz">) {
-  const actor = await requireStaff();
+  const actor = await requireOfficeView();
   const sp = await searchParams;
   const today = warsawDay(now());
   const day = typeof sp.dzien === "string" && DATE.test(sp.dzien) ? sp.dzien : today;

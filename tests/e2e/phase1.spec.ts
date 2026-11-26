@@ -49,7 +49,7 @@ test("Scenario 2: visit rules R1–R7 from check-in to handover", async ({ page,
   await page.getByRole("button", { name: "Przyjmij auto" }).click();
   await expect(page).toHaveURL(/\/wizyty\/[0-9a-f-]{36}$/);
   const visitUrl = page.url();
-  await expect(page.locator("main header")).toContainText("JKN-");
+  await expect(page.locator("main header")).toContainText(/Zlecenie nr \d+\/\d{4}/);
 
   // R7: no work before the car is protected.
   await moveTo(page, "Diagnoza w toku");
@@ -59,16 +59,19 @@ test("Scenario 2: visit rules R1–R7 from check-in to handover", async ({ page,
   await moveTo(page, "Diagnoza w toku");
   await expect(page.locator("main header")).toContainText("Diagnoza w toku");
 
-  // An item found in diagnosis is part of the quote. R5: torque on brakes.
+  // Pozycje found in diagnosis are part of the quote: "Dodaj pozycje", several at once.
   await page.goto(`${visitUrl}/pozycje/nowa`);
-  await page.getByLabel("Czynność z katalogu").selectOption({ label: "Kontrola hamulców (klocki, tarcze)" });
+  await page.getByRole("button", { name: "Zapisz pozycje" }).click();
+  await expect(page.getByText("Zaznacz co najmniej jedną pozycję.")).toBeVisible();
+  await page.getByLabel("Szukaj w katalogu").fill("hamulc");
+  await page.getByRole("checkbox", { name: /Kontrola hamulców \(klocki, tarcze\)/ }).check();
+  await page.getByText("Szczegóły").click();
   await page.getByLabel("Rodzaj").selectOption({ label: "Wymieniono" });
-  await page.getByRole("button", { name: "Zapisz pozycję" }).click();
-  await expect(page.getByText(/^R5:/)).toBeVisible();
-  await expect(page.getByLabel("Czynność z katalogu")).toHaveValue(/.+/); // nothing typed is lost
-  await page.getByText("Dokręcone kluczem dynamometrycznym (R5)").click();
-  await page.getByRole("button", { name: "Zapisz pozycję" }).click();
+  // R5 (owner decision 26.11.2026): an optional tick, it never blocks the save by default.
+  await expect(page.getByText("Dokręcone kluczem dynamometrycznym (R5)")).toBeVisible();
+  await page.getByRole("button", { name: "Zapisz 1 pozycję" }).click();
   await expect(page).toHaveURL(/tab=pozycje/);
+  await expect(page.getByText("Kontrola hamulców (klocki, tarcze)", { exact: true }).first()).toBeVisible();
 
   // R3, then R1, before the repair starts.
   await page.goto(visitUrl);
@@ -88,15 +91,16 @@ test("Scenario 2: visit rules R1–R7 from check-in to handover", async ({ page,
   await moveTo(page, "Naprawa w toku");
   await expect(page.locator("main header")).toContainText("Naprawa w toku");
 
-  // R2: work added after approval needs its own consent.
+  // R2: work added after approval needs consent — one choice for the whole batch, "W ramach zatwierdzonego zakresu" preselected.
   await page.goto(`${visitUrl}/pozycje/nowa`);
-  await page.getByLabel("Nazwa", { exact: true }).fill("Wymiana wycieraczek");
-  await page.getByRole("button", { name: "Zapisz pozycję" }).click();
-  await expect(page.getByText(/^R2:/)).toBeVisible();
-  await page.getByLabel("Sposób").selectOption("in_person");
-  await page.getByRole("button", { name: "Zapisz pozycję" }).click();
+  await page.getByRole("button", { name: "+ Wpisz własną pozycję" }).click();
+  await page.getByLabel("Nazwa pozycji").fill("Wymiana wycieraczek");
+  await expect(page.getByRole("radio", { name: "W ramach zatwierdzonego zakresu" })).toBeChecked();
+  await page.getByRole("radio", { name: "Osobiście" }).check();
+  await page.getByRole("button", { name: "Zapisz 1 pozycję" }).click();
   await expect(page).toHaveURL(/tab=pozycje/);
   await expect(page.getByText("Wymiana wycieraczek")).toBeVisible();
+  await expect(page.getByText(/zgoda na dodatkową pracę: Osobiście/)).toBeVisible();
 
   // R4: the final quality check is for an experienced person (quality.check) — Bartek lacks it here.
   await page.goto(visitUrl);
@@ -120,11 +124,11 @@ test("Scenario 2: visit rules R1–R7 from check-in to handover", async ({ page,
   await boss.page.getByRole("link", { name: "→ Auto oddane klientowi" }).click();
   await expect(boss.page).toHaveURL(/tab=kontrola#wydanie$/);
   await boss.page.getByLabel("Podsumowanie dla klienta").fill("Nowe klocki i tarcze z przodu.");
-  await boss.page.getByRole("button", { name: "Wydaj auto i zamknij wizytę" }).click();
+  await boss.page.getByRole("button", { name: "Wydaj auto i zamknij zlecenie" }).click();
   await expect(boss.page.getByText(/^R6:/)).toBeVisible();
   await expect(boss.page.getByLabel("Podsumowanie dla klienta")).toHaveValue("Nowe klocki i tarcze z przodu.");
   await boss.page.getByText("Wymienione części pokazane klientowi (R6)").click();
-  await boss.page.getByRole("button", { name: "Wydaj auto i zamknij wizytę" }).click();
+  await boss.page.getByRole("button", { name: "Wydaj auto i zamknij zlecenie" }).click();
   await expect(boss.page.getByText(/^Wydano /)).toBeVisible();
   await expect(boss.page.locator("main header")).toContainText("Auto oddane klientowi");
 
@@ -150,6 +154,8 @@ test("Scenario 3: photos and a video queued offline upload when back online; upd
 
   await staffSignIn(page, "bartek@e2e.test", bartek.id);
   await page.goto(`/wizyty/${visit.id}?tab=aktualnosci`);
+  // The upload queue is client code: let the page hydrate before the signal goes.
+  await page.waitForLoadState("networkidle");
 
   // No signal in the hall: files wait on the phone.
   await context.setOffline(true);

@@ -91,6 +91,9 @@ describe("proxy rules", () => {
     for (const path of dirs("staff")) expect(matchesPrefix(path, STAFF_PREFIXES), path).toBe(true);
     for (const path of dirs("customer")) expect(matchesPrefix(path, CUSTOMER_PREFIXES), path).toBe(true);
     expect(signInPageFor("/terminarz/abc")).toBe("/zespol/logowanie");
+    // The workshop view's home and the check-in picker (1.1.0).
+    expect(signInPageFor("/zadania")).toBe("/zespol/logowanie");
+    expect(signInPageFor("/przyjecie")).toBe("/zespol/logowanie");
     expect(signInPageFor("/garaz")).toBe("/logowanie");
     expect(signInPageFor("/logowanie")).toBeNull();
     expect(signInPageFor("/szukajka")).toBeNull();

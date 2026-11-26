@@ -11,7 +11,7 @@ import { Card, EmptyState, Notice, Page, ScreenHeader } from "@/components/ui/la
 import { StatusChip } from "@/components/ui/status";
 import { formatDate, formatDateTime } from "@/lib/format";
 import { formatPhone } from "@/lib/identity";
-import { requireStaff } from "@/server/auth/next";
+import { requireOfficeView } from "@/server/auth/next";
 import { hasCapability } from "@/server/authz/capabilities";
 import { now } from "@/server/clock";
 import { getCustomerCard } from "@/server/customers/service";
@@ -21,6 +21,7 @@ import { consentHistory } from "@/server/rodo/service";
 import { recordRecentView } from "@/server/search/service";
 import { staffDirectory } from "@/server/visits/queries";
 import { anonymiseAction, resendInviteAction, setVipAction, transferVehicleAction } from "./actions";
+import { PreviousCars } from "./previous-cars";
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getTranslations("visit");
@@ -29,7 +30,7 @@ export async function generateMetadata(): Promise<Metadata> {
 
 /** Customer card (spec §3): call/SMS/e-mail, VIP, consents, invite status, cars, communication log, notes. */
 export default async function CustomerCardPage({ params, searchParams }: PageProps<"/klienci/[id]">) {
-  const actor = await requireStaff();
+  const actor = await requireOfficeView();
   const { id } = await params;
   const { sent, anonimizacja } = await searchParams;
   const anonymised = anonimizacja === "1";
@@ -107,7 +108,10 @@ export default async function CustomerCardPage({ params, searchParams }: PagePro
               ))}
             </ul>
           )}
-          <Link href={`/klienci/${user.id}/nowe-auto` as Route} className={`${buttonClass("secondary", true)} mt-4`}>{t("addVehicle")}</Link>
+          {card.previousCars.length > 0 && <PreviousCars cars={card.previousCars} />}
+          {hasCapability(actor.user, "customers.create") && (
+            <Link href={`/klienci/${user.id}/nowe-auto` as Route} className={`${buttonClass("secondary", true)} mt-4`}>{t("addVehicle")}</Link>
+          )}
           {/* A car whose VIN is already in the system (sold between customers, or entered under the wrong one). */}
           {isAdmin && user.status !== "deactivated" && (
             <details className="mt-4">

@@ -1,15 +1,18 @@
 "use server";
 
+import { getTranslations } from "next-intl/server";
 import { redirect } from "next/navigation";
+import { isWorkshopView } from "@/lib/capabilities";
 import { dynamicRoute, requireStaff } from "@/server/auth/next";
-import { intOrNull, moneyOrNull, readVehicleInput } from "@/server/form-input";
+import { intOrNull, mileageOrNull, moneyOrNull, readVehicleInput } from "@/server/form-input";
 import { setCoverPhoto } from "@/server/media/service";
 import { createManualReminder } from "@/server/reminders/service";
 import { setVehicleArchived, updateVehicle } from "@/server/vehicles/service";
 import { addRecommendation, setRecommendationStatus } from "@/server/visits/items";
 import { checkIn } from "@/server/visits/service";
-import { validationError } from "@/server/errors";
+import { isDomainError, validationError } from "@/server/errors";
 import { bool, formError, str, type FormState } from "@/server/actions";
+import { backfillEntryAction } from "./nowa-wizyta/backfill-actions";
 
 export async function updateVehicleAction(_prev: FormState, form: FormData): Promise<FormState> {
   const actor = await requireStaff();
@@ -32,26 +35,44 @@ export async function archiveVehicleAction(_prev: FormState, form: FormData): Pr
   }
 }
 
+/**
+ * Live check-in. Historic entries: nowa-wizyta/backfill-actions.ts (backfillEntryAction).
+ * Mileage may be typed with thousands separators ("152.000"). In the workshop
+ * view there is no ETA and the car is assigned to the person checking it in.
+ * A car already in comes back with a link to its zlecenie (data.activeVisitId).
+ */
 export async function checkInAction(_prev: FormState, form: FormData): Promise<FormState> {
+  // A check-in page still open from before 1.1 posts historic entries here too.
+  if (bool(form, "backfill")) return backfillEntryAction(_prev, form);
   const actor = await requireStaff();
   const id = str(form, "vehicleId");
+  const workshop = isWorkshopView(actor.user);
   let visitId: string;
   try {
-    const backfill = bool(form, "backfill");
-    const mileage = intOrNull(str(form, "mileage"));
+    const mileage = mileageOrNull(str(form, "mileage"));
     if (mileage != null && Number.isNaN(mileage)) throw validationError([{ field: "mileage", code: "invalid_mileage" }]);
     const visit = await checkIn(actor, id, {
       mileage: mileage == null ? null : { value: mileage, unit: str(form, "unit") === "mi" ? "mi" : "km" },
       customerRequest: str(form, "customerRequest") || null,
-      eta: str(form, "eta") || null,
-      assignedEmployeeIds: form.getAll("assigned").filter((v): v is string => typeof v === "string"),
+      eta: workshop ? null : str(form, "eta") || null,
+      assignedEmployeeIds: workshop ? [actor.user.id] : form.getAll("assigned").filter((v): v is string => typeof v === "string"),
       intakeChecked: form.getAll("intake").filter((v): v is string => typeof v === "string"),
-      backfill: backfill ? { date: str(form, "backfillDate"), externalWorkshopName: str(form, "externalWorkshop") || null } : null,
-      appointmentId: str(form, "appointmentId") || null,
+      // "Nie łącz z rezerwacją": the booking stays as it is.
+      appointmentId: bool(form, "noBooking") ? null : str(form, "appointmentId") || null,
     });
     visitId = visit.id;
   } catch (err) {
-    return formError(err);
+    if (isDomainError(err) && err.code === "invalid_state" && typeof err.details?.activeVisitId === "string") {
+      const t = await getTranslations("checkIn");
+      return { ok: false, error: t("alreadyIn"), data: { activeVisitId: err.details.activeVisitId } };
+    }
+    const state = await formError(err);
+    // The service names the list "assignedEmployeeIds"; the checkboxes are "assigned".
+    if (state.fieldErrors?.assignedEmployeeIds) {
+      const { assignedEmployeeIds, ...rest } = state.fieldErrors;
+      state.fieldErrors = { ...rest, assigned: assignedEmployeeIds };
+    }
+    return state;
   }
   redirect(dynamicRoute(`/wizyty/${visitId}`));
 }

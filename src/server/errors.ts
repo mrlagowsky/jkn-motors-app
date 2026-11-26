@@ -39,7 +39,28 @@ export type DomainErrorCode =
   | "quote_empty"
   | "booking_disabled"
   | "slot_unavailable"
-  | "too_late_to_change";
+  | "too_late_to_change"
+  // Release 1.1.0 (owner feedback 26.11.2026)
+  /** The car has no owner ("bez właściciela"): attach it to a customer first. */
+  | "vehicle_no_owner"
+  /** The VIN belongs to a car in the system without an owner. */
+  | "vin_ownerless"
+  /** A quote with no amount cannot be sent (0 grosze = "no price"). */
+  | "quote_no_price"
+  /** Per-car interval: at least km or months. */
+  | "interval_required"
+  /** Per-car interval: not for seasonal actions. */
+  | "interval_seasonal"
+  /** Customer mileage below the last recorded reading. */
+  | "mileage_below_last"
+  /** Adding several pozycje at once: none selected. */
+  | "lines_required"
+  /** Adding several pozycje at once: over the limit (details.max). */
+  | "too_many_lines"
+  /** Adding several pozycje at once: the same catalogue action twice. */
+  | "duplicate_line"
+  /** The same batch (batchId) sent again with other lines, date or mileage: the first send was already saved. */
+  | "batch_already_saved";
 
 export class DomainError extends Error {
   constructor(

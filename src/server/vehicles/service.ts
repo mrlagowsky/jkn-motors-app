@@ -1,7 +1,9 @@
 import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { checkVin, normalizePlate, toKm } from "@/lib/vehicle";
-import { recordAudit } from "../audit/log";
-import { assertStaff, auditContext, type Actor } from "../authz/actor";
+import { recordAudit, type AuditContext } from "../audit/log";
+import { limitCustomerAction } from "../auth/rate-limit";
+import { assertCapability, assertStaff, auditContext, type Actor } from "../authz/actor";
+import { assertCustomerData, maskPerson, visibleLastName } from "../authz/privacy";
 import { now } from "../clock";
 import { db, type DbOrTx, type Tx } from "../db/client";
 import { mileageReadings, users, vehicleOwnerships, vehicles, visits } from "../db/schema";
@@ -89,8 +91,8 @@ async function assertVinFree(conn: DbOrTx, vin: string | null, exceptVehicleId?:
     .from(vehicles)
     .where(exceptVehicleId ? and(eq(vehicles.vin, vin), sql`${vehicles.id} <> ${exceptVehicleId}`) : eq(vehicles.vin, vin))
     .limit(1);
-  // Phase 1 blocks; phase 2 adds an ownership-transfer flow (spec §3).
-  if (other) throw new DomainError("vin_registered", { vehicleId: other.id });
+  // The car is already here: without an owner it is attached on its page, else moved with "Przypisz auto po VIN".
+  if (other) throw new DomainError(other.ownerId ? "vin_registered" : "vin_ownerless", { vehicleId: other.id });
 }
 
 /**
@@ -139,6 +141,8 @@ export async function addMileageReading(
 /** Create a car for a customer inside an existing transaction. */
 export async function createVehicleTx(tx: Tx, actor: Actor, customerId: string, input: VehicleInput) {
   assertStaff(actor);
+  // "Zakładanie klientów i aut" (build spec §2): adding a car needs customers.create.
+  assertCapability(actor, "customers.create");
   const { values, vinWarning } = validate(input);
   const [owner] = await tx.select({ role: users.role }).from(users).where(eq(users.id, customerId)).limit(1);
   if (owner?.role !== "customer") throw new DomainError("not_found");
@@ -182,7 +186,8 @@ export async function updateVehicle(actor: Actor, vehicleId: string, input: Vehi
 
 /** Sold or scrapped: archived cars keep their history (spec §3). */
 export async function setVehicleArchived(actor: Actor, vehicleId: string, archived: boolean, reason?: string | null) {
-  assertStaff(actor);
+  // Archiving and restoring cars is office work (owner feedback 26.11.2026): not in the workshop view.
+  assertCustomerData(actor);
   await db.transaction(async (tx) => {
     const [row] = await tx
       .update(vehicles)
@@ -199,15 +204,37 @@ export async function setVehicleArchived(actor: Actor, vehicleId: string, archiv
   });
 }
 
+/**
+ * A reading the customer entered (in the app or through a mileage-question
+ * link), in the caller's transaction: plausible values only — never below the
+ * last recorded reading (a typo would spoil the projection; staff can still
+ * enter a lower value after an odometer swap) — saved with source "customer"
+ * and audited.
+ */
+export async function recordCustomerMileage(
+  tx: Tx,
+  ctx: AuditContext,
+  input: { vehicleId: string; value: number; unit: "km" | "mi"; customerId: string; via?: "app" | "link" },
+) {
+  const { vehicleId, value, unit } = input;
+  if (!Number.isFinite(value) || value < 0 || value > 3_000_000) throw validationError([{ field: "mileage", code: "invalid_mileage" }]);
+  // Serialise with other writes on this car, so two quick submissions compare against each other.
+  await tx.select({ id: vehicles.id }).from(vehicles).where(eq(vehicles.id, vehicleId)).for("update");
+  const last = await latestMileage(tx, vehicleId);
+  if (last && toKm(value, unit) < last.valueKm) throw validationError([{ field: "mileage", code: "mileage_below_last" }]);
+  const reading = await addMileageReading(tx, { vehicleId, value, unit, source: "customer", actorId: input.customerId });
+  await recordAudit(tx, ctx, { entity: "vehicle", entityId: vehicleId, action: "mileage_by_customer", after: { value, unit, via: input.via ?? "app" } });
+  return reading;
+}
+
 /** Customers may update their own car's mileage (spec §8). */
 /** "Aktualizuj przebieg" — in miles for a car whose odometer reads miles. */
 export async function customerUpdateMileage(actor: Actor, vehicleId: string, value: number, unit: "km" | "mi" = "km") {
   const vehicle = await getVehicleForCustomer(actor, vehicleId);
   if (!Number.isFinite(value) || value < 0 || value > 3_000_000) throw validationError([{ field: "mileage", code: "invalid_mileage" }]);
-  await db.transaction(async (tx) => {
-    await addMileageReading(tx, { vehicleId: vehicle.id, value, unit, source: "customer", actorId: actor.user.id });
-    await recordAudit(tx, auditContext(actor), { entity: "vehicle", entityId: vehicle.id, action: "mileage_by_customer", after: { value, unit } });
-  });
+  await limitCustomerAction(actor, "mileage", () =>
+    db.transaction((tx) => recordCustomerMileage(tx, auditContext(actor), { vehicleId: vehicle.id, value, unit, customerId: actor.user.id })),
+  );
 }
 
 /** Customers may set a nickname for their car (spec §8). */
@@ -222,7 +249,8 @@ export async function latestMileage(conn: DbOrTx, vehicleId: string) {
     .select()
     .from(mileageReadings)
     .where(eq(mileageReadings.vehicleId, vehicleId))
-    .orderBy(desc(mileageReadings.readAt))
+    // Two readings at the same moment: the one entered last.
+    .orderBy(desc(mileageReadings.readAt), desc(mileageReadings.createdAt))
     .limit(1);
   return row ?? null;
 }
@@ -232,7 +260,8 @@ export async function getVehicleForStaff(actor: Actor, vehicleId: string) {
   const [row] = await db
     .select({ vehicle: vehicles, owner: { id: users.id, firstName: users.firstName, lastName: users.lastName, phone: users.phone } })
     .from(vehicles)
-    .innerJoin(users, eq(users.id, vehicles.currentOwnerId))
+    // LEFT: a car without an owner ("bez właściciela") still opens for staff; owner is then null.
+    .leftJoin(users, eq(users.id, vehicles.currentOwnerId))
     .where(eq(vehicles.id, vehicleId))
     .limit(1);
   if (!row) throw new DomainError("not_found");
@@ -246,7 +275,8 @@ export async function getVehicleForStaff(actor: Actor, vehicleId: string) {
       .orderBy(desc(visits.checkedInAt))
       .limit(1),
   ]);
-  return { ...row, mileage, readings, activeVisit: active[0] ?? null };
+  // Workshop view: the owner's first name only, no surname or phone (owner feedback 26.11.2026).
+  return { ...row, owner: row.owner ? maskPerson(actor, row.owner) : null, mileage, readings, activeVisit: active[0] ?? null };
 }
 
 /**
@@ -263,6 +293,59 @@ export async function getVehicleForCustomer(actor: Actor, vehicleId: string) {
     .limit(1);
   if (!row) throw new DomainError("not_found");
   return row;
+}
+
+/**
+ * "Historia właścicieli" on the car page (staff only), newest first: who, from
+ * when to when, and why the period ended. The workshop view gets first names only.
+ */
+export async function vehicleOwnershipHistory(actor: Actor, vehicleId: string) {
+  assertStaff(actor);
+  if (!/^[0-9a-f-]{36}$/i.test(vehicleId)) throw new DomainError("not_found");
+  const rows = await db
+    .select({
+      id: vehicleOwnerships.id,
+      customerId: vehicleOwnerships.customerId,
+      firstName: users.firstName,
+      lastName: users.lastName,
+      from: vehicleOwnerships.from,
+      to: vehicleOwnerships.to,
+      endReason: vehicleOwnerships.endReason,
+    })
+    .from(vehicleOwnerships)
+    .innerJoin(users, eq(users.id, vehicleOwnerships.customerId))
+    .where(eq(vehicleOwnerships.vehicleId, vehicleId))
+    // The open period first, then by when each ended (a detach and an attach can share a timestamp).
+    .orderBy(sql`${vehicleOwnerships.to} DESC NULLS FIRST`, desc(vehicleOwnerships.from), desc(vehicleOwnerships.createdAt));
+  return rows.map((r) => ({ ...r, lastName: visibleLastName(actor, r.lastName) }));
+}
+
+/**
+ * "Wcześniejsze auta" on the customer card (staff): cars whose period with this
+ * customer ended and that aren't theirs again, with the end of the latest period.
+ */
+export async function formerVehiclesOfCustomer(customerId: string) {
+  const rows = await db
+    .select({
+      id: vehicles.id,
+      make: vehicles.make,
+      model: vehicles.model,
+      modelYear: vehicles.modelYear,
+      plate: vehicles.plate,
+      to: sql<Date>`max(${vehicleOwnerships.to})`.mapWith(vehicleOwnerships.to),
+    })
+    .from(vehicleOwnerships)
+    .innerJoin(vehicles, eq(vehicles.id, vehicleOwnerships.vehicleId))
+    .where(
+      and(
+        eq(vehicleOwnerships.customerId, customerId),
+        sql`${vehicleOwnerships.to} IS NOT NULL`,
+        sql`${vehicles.currentOwnerId} IS DISTINCT FROM ${customerId}`,
+      ),
+    )
+    .groupBy(vehicles.id)
+    .orderBy(desc(sql`max(${vehicleOwnerships.to})`));
+  return rows;
 }
 
 /** The customer's ownership window for a car (visits outside it are hidden). */

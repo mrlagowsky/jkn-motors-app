@@ -59,20 +59,34 @@ export async function QuotePanel({
             <span className="font-semibold">{l.name}</span>
             {l.component ? <span className="text-muted"> · {l.component}</span> : null}
           </span>
-          {canSeeCosts && <span className="shrink-0 tabular-nums">{formatMoney(l.grossGrosze)}</span>}
+          {canSeeCosts &&
+            (l.grossGrosze > 0 ? (
+              <span className="shrink-0 tabular-nums">{formatMoney(l.grossGrosze)}</span>
+            ) : (
+              <span className="shrink-0 text-muted">{t("noPrice")}</span>
+            ))}
         </li>
       ))}
     </ul>
   );
 
-  const total = (totals: Next["totals"]) =>
-    totals ? (
-      <p className="display flex justify-between text-2xl">
-        <span>{tl("gross")}</span>
-        <span>{formatMoney(totals.gross)}</span>
-      </p>
-    ) : (
+  // F4: 0 grosze = no price. Only derived when the amounts are visible (masked money is 0 too).
+  const unpriced = (n: Next) => (n.totals ? n.lines.filter((l) => l.grossGrosze === 0).length : 0);
+  const sendable = (n: Next) => !n.totals || n.totals.gross > 0;
+
+  const total = (n: Next) =>
+    !n.totals ? (
       <p className="text-[15px] text-muted">{t("amountsHidden")}</p>
+    ) : n.totals.gross === 0 ? (
+      <Notice tone="warning">{t("noPriceWarning")}</Notice>
+    ) : (
+      <>
+        <p className="display flex justify-between text-2xl">
+          <span>{tl("gross")}</span>
+          <span>{formatMoney(n.totals.gross)}</span>
+        </p>
+        {unpriced(n) > 0 && <p className="text-[15px] text-muted">{t("someUnpriced", { n: unpriced(n) })}</p>}
+      </>
     );
 
   const mediaPicker = (preselect: (m: Media) => boolean) =>
@@ -94,7 +108,7 @@ export async function QuotePanel({
   const openCard = (q: Quote) => (
     <div key={q.id} className="space-y-3">
       <Notice tone="info">
-        {canSeeCosts
+        {canSeeCosts && q.grossGrosze > 0
           ? t("waiting", { date: formatDateTime(q.sentAt), name: names.get(q.sentBy)?.firstName ?? "", until: day(q.validUntil), amount: formatMoney(q.grossGrosze) })
           : t("waitingNoAmount", { date: formatDateTime(q.sentAt), name: names.get(q.sentBy)?.firstName ?? "", until: day(q.validUntil) })}
       </Notice>
@@ -136,9 +150,9 @@ export async function QuotePanel({
             <div className="space-y-4">
               <p className="text-[15px] text-muted">{t("initialLead")}</p>
               {lineList(next.initial.lines)}
-              {total(next.initial.totals)}
+              {total(next.initial)}
               {(next.initial.hiddenWithCost ?? 0) > 0 && <Notice tone="warning">{t("hiddenWithCost", { n: next.initial.hiddenWithCost ?? 0 })}</Notice>}
-              {canEdit ? (
+              {!sendable(next.initial) ? null : canEdit ? (
                 <ActionForm action={sendQuoteAction} submitLabel={t("send")} variant="primary">
                   <input type="hidden" name="id" value={visitId} />
                   <input type="hidden" name="type" value="initial" />
@@ -162,8 +176,8 @@ export async function QuotePanel({
               <div className="space-y-4">
                 <p className="text-[15px] text-muted">{t("additionalLead")}</p>
                 {lineList(next.additional.lines)}
-                {total(next.additional.totals)}
-                {canEdit ? (
+                {total(next.additional)}
+                {!sendable(next.additional) ? null : canEdit ? (
                   <ActionForm action={sendQuoteAction} submitLabel={t("sendAdditional")} variant="primary">
                     <input type="hidden" name="id" value={visitId} />
                     <input type="hidden" name="type" value="additional" />
@@ -190,7 +204,7 @@ export async function QuotePanel({
                   <span className="font-semibold">
                     {t("versionLine", { version: q.version, type: t(`type_${q.type}`) })} · {t(`status_${q.status}`)}
                   </span>
-                  {canSeeCosts && <span className="tabular-nums">{formatMoney(q.grossGrosze)}</span>}
+                  {canSeeCosts && q.grossGrosze > 0 && <span className="tabular-nums">{formatMoney(q.grossGrosze)}</span>}
                 </p>
                 <p className="text-muted">{t("sentLine", { date: formatDateTime(q.sentAt), name: names.get(q.sentBy)?.firstName ?? "", until: formatDate(new Date(`${q.validUntil}T12:00:00Z`)) })}</p>
                 {q.decision && (

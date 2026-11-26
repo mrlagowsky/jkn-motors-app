@@ -4,7 +4,9 @@ import { getTranslations } from "next-intl/server";
 import { connection } from "next/server";
 import type { ReactNode } from "react";
 import { Curtain } from "@/components/brand/curtain";
+import { BuildWatcher } from "@/components/pwa/build-watcher";
 import { ServiceWorkerRegistration } from "@/components/pwa/sw-registration";
+import { buildId } from "@/server/system/build-id";
 import { archivo } from "./fonts";
 import "./globals.css";
 
@@ -23,6 +25,8 @@ export async function generateMetadata(): Promise<Metadata> {
     },
     openGraph: { images: ["/icons/og-image-1200x630.png"] },
     robots: { index: false, follow: false },
+    // The build this page came from (BuildWatcher, e2e): compared with /api/health/build after an update.
+    other: { "jkn-build": buildId() },
   };
 }
 
@@ -45,6 +49,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
           {children}
           <Curtain />
           <ServiceWorkerRegistration />
+          <BuildWatcher build={buildId()} />
         </NextIntlClientProvider>
       </body>
     </html>

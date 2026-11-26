@@ -1,8 +1,9 @@
 import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { warsawDay } from "@/lib/calendar";
-import { sumTotals } from "@/lib/money";
+import { priceOrNull, pricedTotals, sumTotals } from "@/lib/money";
 import { assertStaff, type Actor } from "../authz/actor";
 import { hasCapability } from "../authz/capabilities";
+import { maskPerson, seesCustomerData } from "../authz/privacy";
 import { now } from "../clock";
 import { db } from "../db/client";
 import { customerProfiles, quotes, serviceItems, users, vehicles, visits, visitStatusChanges } from "../db/schema";
@@ -11,7 +12,8 @@ import { coverUrlFor, mediaForVehicle, mediaForVisit } from "../media/service";
 import { openRemindersForVehicle, openRemindersForVehicles } from "../reminders/service";
 import { latestMileage, ownershipWindow } from "../vehicles/service";
 import { recommendationsForVehicle } from "./items";
-import { ACTIVE_STATUSES } from "./rules";
+import { getSettings } from "../settings/service";
+import { ACTIVE_STATUSES, compareTasks, nextStepFor, parseVisitNumberQuery, type NextStep, type VisitStatus } from "./rules";
 import { updatesForVisit } from "./updates";
 
 type Item = typeof serviceItems.$inferSelect;
@@ -32,12 +34,22 @@ async function namesFor(ids: (string | null | undefined)[]) {
   return new Map(rows.map((r) => [r.id, r]));
 }
 
-export async function staffDirectory() {
-  return db
+/** Active staff. With an actor in the workshop view, colleagues come by first name only (lastName ""). */
+export async function staffDirectory(actor?: Actor) {
+  const rows = await db
     .select({ id: users.id, firstName: users.firstName, lastName: users.lastName, role: users.role })
     .from(users)
     .where(and(inArray(users.role, ["employee", "admin"]), eq(users.status, "active")))
     .orderBy(asc(users.firstName));
+  if (!actor || seesCustomerData(actor)) return rows;
+  return rows.map((r) => ({ ...r, lastName: "" }));
+}
+
+/** namesFor, with colleagues' surnames blanked for the workshop view. */
+async function namesForViewer(actor: Actor, ids: (string | null | undefined)[]) {
+  const names = await namesFor(ids);
+  if (seesCustomerData(actor)) return names;
+  return new Map([...names].map(([id, n]) => [id, { ...n, lastName: "" }]));
 }
 
 /** Everything the staff visit screen needs (tabs: Przegląd, Pozycje, Media, Aktualności, Kontrola). */
@@ -61,7 +73,7 @@ export async function getVisitForStaff(actor: Actor, visitId: string) {
     updatesForVisit(visitId),
     recommendationsForVehicle(row.vehicle.id),
   ]);
-  const names = await namesFor([
+  const names = await namesForViewer(actor, [
     ...items.map((i) => i.performedBy),
     ...changes.map((c) => c.by),
     ...row.visit.assignedEmployeeIds,
@@ -73,6 +85,8 @@ export async function getVisitForStaff(actor: Actor, visitId: string) {
   const approved = items.filter((i) => i.approvalStatus === "approved");
   return {
     ...row,
+    // Workshop view: the customer's first name only (owner feedback 26.11.2026).
+    customer: maskPerson(actor, row.customer),
     items: maskCosts(items, canSeeCosts),
     totals: canSeeCosts ? sumTotals(approved) : null,
     canSeeCosts,
@@ -109,7 +123,9 @@ export async function workshopBoard(actor: Actor, opts: { mine?: boolean } = {})
     .innerJoin(users, eq(users.id, visits.customerId))
     .innerJoin(customerProfiles, eq(customerProfiles.userId, users.id))
     .where(and(inArray(visits.status, ACTIVE_STATUSES), eq(visits.isBackfill, false)))
-    .orderBy(asc(visits.eta), asc(visits.checkedInAt));
+    .orderBy(asc(visits.eta), asc(visits.checkedInAt))
+    // Workshop view: the customer's first name only.
+    .then((list) => (seesCustomerData(actor) ? list : list.map((r) => ({ ...r, customerLast: "" }))));
   if (!opts.mine) return rows;
   const mine = await db
     .selectDistinct({ visitId: serviceItems.visitId })
@@ -117,6 +133,102 @@ export async function workshopBoard(actor: Actor, opts: { mine?: boolean } = {})
     .where(and(eq(serviceItems.performedBy, actor.user.id), inArray(serviceItems.visitId, rows.map((r) => r.id).concat("00000000-0000-0000-0000-000000000000"))));
   const mineIds = new Set(mine.map((m) => m.visitId));
   return rows.filter((r) => r.assignedEmployeeIds.includes(actor.user.id) || mineIds.has(r.id));
+}
+
+export type WorkshopTask = {
+  id: string;
+  number: string | null;
+  status: VisitStatus;
+  eta: string | null;
+  checkedInAt: Date;
+  customerRequest: string | null;
+  vehicleId: string;
+  make: string;
+  model: string;
+  plate: string | null;
+  /** The customer's first name only — never surname, phone or e-mail (owner decision 3). */
+  customerFirst: string;
+  vip: boolean;
+  /** Assigned to me, or I performed one of its items. */
+  mine: boolean;
+  /** Colleagues on the car, first names only. */
+  assigned: string[];
+  next: NextStep;
+  overdue: boolean;
+};
+
+/**
+ * "Zadania" (owner feedback 26.11.2026, F13): every car in the workshop with its
+ * next step, mine first, in task order (compareTasks). No customer data beyond
+ * the first name.
+ */
+export async function workshopTasks(actor: Actor): Promise<{ mine: WorkshopTask[]; others: WorkshopTask[] }> {
+  assertStaff(actor);
+  const rows = await db
+    .select({
+      id: visits.id,
+      number: visits.number,
+      status: visits.status,
+      eta: visits.eta,
+      checkedInAt: visits.checkedInAt,
+      customerRequest: visits.customerRequest,
+      assignedEmployeeIds: visits.assignedEmployeeIds,
+      intakeChecked: sql<string[] | null>`${visits.intakeChecklist}->'checked'`,
+      hasScopeApproval: sql<boolean>`${visits.scopeApproval} IS NOT NULL`,
+      hasNoVideoReason: sql<boolean>`coalesce(btrim(${visits.diagnosisNoVideoReason}), '') <> ''`,
+      hasDiagnosisVideo: sql<boolean>`EXISTS (SELECT 1 FROM media_assets m WHERE m.visit_id = ${visits.id} AND m.type = 'video' AND m.stage = 'diagnosis' AND m.status <> 'failed')`,
+      diagnosed: sql<boolean>`(${visits.status} = 'diagnosing' OR EXISTS (SELECT 1 FROM visit_status_changes c WHERE c.visit_id = ${visits.id} AND c."to" = 'diagnosing'))`,
+      pendingItems: sql<number>`(SELECT count(*)::int FROM service_items i WHERE i.visit_id = ${visits.id} AND i.approval_status = 'pending')`,
+      performedByMe: sql<boolean>`EXISTS (SELECT 1 FROM service_items i WHERE i.visit_id = ${visits.id} AND i.performed_by = ${actor.user.id})`,
+      vehicleId: vehicles.id,
+      make: vehicles.make,
+      model: vehicles.model,
+      plate: vehicles.plate,
+      customerFirst: users.firstName,
+      vip: customerProfiles.vip,
+    })
+    .from(visits)
+    .innerJoin(vehicles, eq(vehicles.id, visits.vehicleId))
+    .innerJoin(users, eq(users.id, visits.customerId))
+    .innerJoin(customerProfiles, eq(customerProfiles.userId, users.id))
+    .where(and(inArray(visits.status, ACTIVE_STATUSES), eq(visits.isBackfill, false)));
+  const [{ intake }, names] = await Promise.all([getSettings("checklists"), namesFor(rows.flatMap((r) => r.assignedEmployeeIds))]);
+  const caps = { canQc: hasCapability(actor.user, "quality.check"), canClose: hasCapability(actor.user, "records.close") };
+  const today = warsawDay(now());
+  const tasks: WorkshopTask[] = rows.map((r) => {
+    const checked = Array.isArray(r.intakeChecked) ? r.intakeChecked : [];
+    return {
+      id: r.id,
+      number: r.number,
+      status: r.status,
+      eta: r.eta,
+      checkedInAt: r.checkedInAt,
+      customerRequest: r.customerRequest,
+      vehicleId: r.vehicleId,
+      make: r.make,
+      model: r.model,
+      plate: r.plate,
+      customerFirst: r.customerFirst,
+      vip: r.vip,
+      mine: r.assignedEmployeeIds.includes(actor.user.id) || r.performedByMe,
+      assigned: r.assignedEmployeeIds.map((id) => names.get(id)?.firstName).filter((n): n is string => !!n),
+      next: nextStepFor(
+        {
+          status: r.status,
+          protected: intake.every((i) => checked.includes(i)),
+          hasScopeApproval: r.hasScopeApproval,
+          diagnosed: r.diagnosed,
+          hasDiagnosisVideo: r.hasDiagnosisVideo,
+          hasNoVideoReason: r.hasNoVideoReason,
+          pendingItems: Number(r.pendingItems),
+        },
+        caps,
+      ),
+      overdue: r.eta !== null && r.eta < today,
+    };
+  });
+  tasks.sort((a, b) => compareTasks(a, b, { today, canQc: caps.canQc }));
+  return { mine: tasks.filter((t) => t.mine), others: tasks.filter((t) => !t.mine) };
 }
 
 /**
@@ -130,17 +242,27 @@ export async function deliveredArchive(actor: Actor, opts: { q?: string | null; 
   const pageSize = opts.pageSize ?? 30;
   const page = Math.max(1, Math.floor(opts.page ?? 1));
   const q = opts.q?.trim().slice(0, 80) ?? "";
+  // An order number ("15/2026", or the old "JKN-2026-0003") matches exactly, so "5/2026" doesn't find "15/2026".
+  const asNumber = q ? parseVisitNumberQuery(q) : null;
+  // Workshop view: no search by the customer's name (and only first names come back).
+  const office = seesCustomerData(actor);
+  const nameFields = office ? sql`${users.firstName}, ${users.lastName},` : sql``;
   const where = and(
     eq(visits.status, "delivered"),
     isNull(visits.externalWorkshopName),
-    q
-      ? sql`unaccent(concat_ws(' ', ${vehicles.make}, ${vehicles.model}, ${vehicles.plate}, replace(coalesce(${vehicles.plate}, ''), ' ', ''), ${users.firstName}, ${users.lastName}, ${visits.number})) ilike unaccent(${`%${q.replace(/[%_\\]/g, (c) => `\\${c}`)}%`})`
-      : undefined,
+    asNumber
+      ? "number" in asNumber
+        ? eq(visits.number, asNumber.number)
+        : eq(visits.previousNumber, asNumber.previous)
+      : q
+        ? sql`unaccent(concat_ws(' ', ${vehicles.make}, ${vehicles.model}, ${vehicles.plate}, replace(coalesce(${vehicles.plate}, ''), ' ', ''), ${nameFields} ${visits.number}, ${visits.previousNumber})) ilike unaccent(${`%${q.replace(/[%_\\]/g, (c) => `\\${c}`)}%`})`
+        : undefined,
   );
   const base = db
     .select({
       id: visits.id,
       number: visits.number,
+      previousNumber: visits.previousNumber,
       deliveredAt: visits.deliveredAt,
       checkedInAt: visits.checkedInAt,
       mileageOutKm: visits.mileageOutKm,
@@ -159,7 +281,8 @@ export async function deliveredArchive(actor: Actor, opts: { q?: string | null; 
     .where(where);
   const [rows, [{ total }]] = await Promise.all([
     base
-      .orderBy(opts.oldestFirst ? asc(visits.deliveredAt) : desc(visits.deliveredAt), opts.oldestFirst ? asc(visits.number) : desc(visits.number))
+      // Never by the number text ("10/2026" < "9/2026"): the check-in time breaks ties.
+      .orderBy(opts.oldestFirst ? asc(visits.deliveredAt) : desc(visits.deliveredAt), opts.oldestFirst ? asc(visits.checkedInAt) : desc(visits.checkedInAt))
       .limit(pageSize)
       .offset((page - 1) * pageSize),
     db
@@ -180,12 +303,30 @@ export async function deliveredArchive(actor: Actor, opts: { q?: string | null; 
   return {
     rows: rows.map((r) => {
       const its = items.filter((i) => i.visitId === r.id);
-      return { ...r, itemNames: its.map((i) => i.name), gross: canSeeCosts ? sumTotals(its).gross : null };
+      return { ...r, customerLast: office ? r.customerLast : "", itemNames: its.map((i) => i.name), gross: canSeeCosts ? sumTotals(its).gross : null };
     }),
     total,
     page,
     pages: Math.max(1, Math.ceil(total / pageSize)),
   };
+}
+
+/**
+ * Staff search by order number (owner feedback 26.11.2026): "15/2026", "nr 15/2026" or
+ * the old "JKN-2026-0003" opens that zlecenie. Exact match on number or previous_number;
+ * null when the query isn't an order number or nothing matches. No customer fields.
+ */
+export async function findVisitByNumber(actor: Actor, raw: string) {
+  assertStaff(actor);
+  const parsed = parseVisitNumberQuery(raw.slice(0, 80));
+  if (!parsed) return null;
+  const [row] = await db
+    .select({ id: visits.id, number: visits.number, make: vehicles.make, model: vehicles.model, plate: vehicles.plate })
+    .from(visits)
+    .innerJoin(vehicles, eq(vehicles.id, visits.vehicleId))
+    .where("number" in parsed ? eq(visits.number, parsed.number) : eq(visits.previousNumber, parsed.previous))
+    .limit(1);
+  return row ?? null;
 }
 
 export async function vehicleHistoryForStaff(actor: Actor, vehicleId: string) {
@@ -222,9 +363,10 @@ export async function staffCounts(actor: Actor) {
 
 // ------------------------------------------------------------------ customer
 
-function customerMoney(items: Item[], isCompany: boolean) {
-  const t = sumTotals(items);
-  return { gross: t.gross, net: isCompany ? t.net : null, vat: isCompany ? t.vat : null };
+/** Customer total, or null when nothing is priced (F4: 0 grosze = no price, never shown). */
+function customerMoney(items: Item[], isCompany: boolean): { gross: number; net: number | null; vat: number | null } | null {
+  const t = pricedTotals(items);
+  return t ? { gross: t.gross, net: isCompany ? t.net : null, vat: isCompany ? t.vat : null } : null;
 }
 
 /** Garaż (home): one card per car, the workshop banner and next reminders. */
@@ -314,7 +456,18 @@ export async function customerVisitPage(actor: Actor, vehicleId: string, visitId
     .where(and(eq(visits.id, visitId), eq(visits.vehicleId, vehicleId), eq(visits.customerId, actor.user.id)))
     .limit(1);
   if (!row) throw new DomainError("not_found");
-  return visitViewForCustomer(row.visit, row.vehicle, actor.user.id, { withCosts: true });
+  return visitViewForCustomer(row.visit, vehicleAsSeenBy(row.vehicle, actor.user.id), actor.user.id, { withCosts: true });
+}
+
+/**
+ * A former owner keeps their own visits, but the car's nickname and plate
+ * are now the current owner's (who may have renamed or re-registered it).
+ */
+export function vehicleAsSeenBy<V extends { currentOwnerId: string | null; nickname: string | null; plate: string | null }>(
+  vehicle: V,
+  customerId: string,
+): V {
+  return vehicle.currentOwnerId === customerId ? vehicle : { ...vehicle, nickname: null, plate: null };
 }
 
 /** Shared by the signed-in view and read-only short links (which never show costs). */
@@ -362,13 +515,14 @@ export async function visitViewForCustomer(
           component: l.component,
           description: l.description,
           parts: l.parts,
-          gross: l.grossGrosze,
-          net: isCompany ? l.labourNetGrosze + l.partsNetGrosze : null,
-          vatRate: isCompany ? l.vatRate : null,
+          // F4: an unpriced line (0 grosze) carries no amount.
+          gross: priceOrNull(l.grossGrosze),
+          net: isCompany && l.grossGrosze > 0 ? l.labourNetGrosze + l.partsNetGrosze : null,
+          vatRate: isCompany && l.grossGrosze > 0 ? l.vatRate : null,
         })),
-        gross: q.grossGrosze,
-        net: isCompany ? q.netGrosze : null,
-        vat: isCompany ? q.grossGrosze - q.netGrosze : null,
+        gross: priceOrNull(q.grossGrosze),
+        net: isCompany && q.grossGrosze > 0 ? q.netGrosze : null,
+        vat: isCompany && q.grossGrosze > 0 ? q.grossGrosze - q.netGrosze : null,
         reason: q.reason,
         message: q.message,
         media: media.filter((m) => q.mediaIds.includes(m.id)),
@@ -379,20 +533,24 @@ export async function visitViewForCustomer(
     : [];
   const quoteWaiting = shownQuotes.some((q) => q.status === "sent" && q.validUntil >= today);
   const qcBy = visit.qualityCheck?.checkedBy ? (await namesFor([visit.qualityCheck.checkedBy])).get(visit.qualityCheck.checkedBy) : null;
-  const customerItems = items.map((i) => ({
-    id: i.id,
-    name: i.name,
-    kind: i.kind,
-    component: i.component,
-    description: i.description,
-    parts: i.parts,
-    performedBy: i.performedBy ? team.get(i.performedBy)?.firstName ?? null : null,
-    performedAt: i.performedAt,
-    torqueConfirmed: i.torqueConfirmed,
-    gross: opts.withCosts ? i.grossGrosze : null,
-    net: opts.withCosts && isCompany ? i.labourNetGrosze + i.partsNetGrosze : null,
-    vatRate: opts.withCosts && isCompany ? i.vatRate : null,
-  }));
+  const customerItems = items.map((i) => {
+    // F4: an unpriced item (0 grosze) shows no amount, never "0,00 zł".
+    const priced = opts.withCosts && i.grossGrosze > 0;
+    return {
+      id: i.id,
+      name: i.name,
+      kind: i.kind,
+      component: i.component,
+      description: i.description,
+      parts: i.parts,
+      performedBy: i.performedBy ? team.get(i.performedBy)?.firstName ?? null : null,
+      performedAt: i.performedAt,
+      torqueConfirmed: i.torqueConfirmed,
+      gross: priced ? i.grossGrosze : null,
+      net: priced && isCompany ? i.labourNetGrosze + i.partsNetGrosze : null,
+      vatRate: priced && isCompany ? i.vatRate : null,
+    };
+  });
   return {
     visit: {
       id: visit.id,

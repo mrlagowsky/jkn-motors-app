@@ -6,7 +6,7 @@ import { ChevronRightIcon } from "@/components/ui/icons";
 import { EmptyState, Page, ScreenHeader } from "@/components/ui/layout";
 import { Tabs } from "@/components/ui/tabs";
 import { formatDate, formatKm, formatMoney, formatMonthYear } from "@/lib/format";
-import { requireStaff } from "@/server/auth/next";
+import { requireOfficeView } from "@/server/auth/next";
 import { deliveredArchive, staffCounts } from "@/server/visits/queries";
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -20,7 +20,7 @@ export async function generateMetadata(): Promise<Metadata> {
  * by car, plate, customer or visit number.
  */
 export default async function ArchivePage({ searchParams }: PageProps<"/warsztat/archiwum">) {
-  const actor = await requireStaff();
+  const actor = await requireOfficeView();
   const sp = await searchParams;
   const q = typeof sp.q === "string" ? sp.q.trim() : "";
   const oldestFirst = sp.kolejnosc === "najstarsze";
@@ -95,7 +95,8 @@ export default async function ArchivePage({ searchParams }: PageProps<"/warsztat
                       <Link href={`/wizyty/${r.id}` as Route} className="flex min-h-touch items-center justify-between gap-3 py-3 hover:text-red2">
                         <span className="min-w-0 flex-1 space-y-0.5">
                           <span className="block text-[13px] font-semibold text-muted">
-                            {t("handedOver", { date: formatDate(r.deliveredAt ?? r.checkedInAt) })} · {r.number}
+                            {t("handedOver", { date: formatDate(r.deliveredAt ?? r.checkedInAt) })}
+                            {r.number ? ` · ${tl("orderNumber", { number: r.number })}` : ""}
                             {r.isBackfill ? ` · ${t("backfill")}` : ""}
                           </span>
                           <span className="block font-bold">{r.make} {r.model}</span>

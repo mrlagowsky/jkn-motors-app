@@ -56,6 +56,16 @@ const DOMAIN_ERROR_CODES = {
   booking_disabled: true,
   slot_unavailable: true,
   too_late_to_change: true,
+  vehicle_no_owner: true,
+  vin_ownerless: true,
+  quote_no_price: true,
+  interval_required: true,
+  interval_seasonal: true,
+  mileage_below_last: true,
+  lines_required: true,
+  too_many_lines: true,
+  duplicate_line: true,
+  batch_already_saved: true,
 } satisfies Record<DomainErrorCode, true>;
 
 const statuses = pl.statuses as unknown as Record<string, string> & { staff: Record<string, string> };

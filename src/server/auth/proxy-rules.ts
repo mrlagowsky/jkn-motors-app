@@ -2,6 +2,7 @@
  * Decisions taken by src/proxy.ts before a page renders. Plain functions, so
  * unit tests can check them without a server.
  */
+import { isWorkshopView } from "@/lib/capabilities";
 
 /** Customer screens: every folder of src/app/(customer), plus /witaj. A unit test keeps this complete. */
 export const CUSTOMER_PREFIXES = ["/garaz", "/terminy", "/wiadomosci", "/konto", "/umow", "/witaj", "/wydarzenia", "/kampania"];
@@ -20,6 +21,8 @@ export const STAFF_PREFIXES = [
   "/pojazdy",
   "/wizyty",
   "/szybkie-zdjecie",
+  "/zadania",
+  "/przyjecie",
 ];
 
 /**
@@ -27,6 +30,15 @@ export const STAFF_PREFIXES = [
  * request), so a stale or revoked session sent to sign-in comes back here.
  */
 export const PATH_HEADER = "x-jkn-path";
+
+/**
+ * Home screen after sign-in (spec §13, owner feedback 26.11.2026): customers → Garaż,
+ * the simple workshop view → Zadania, admins and the office → Szukaj.
+ */
+export function homePathFor(user: { role: string; capabilities: readonly string[] }): "/garaz" | "/zadania" | "/szukaj" {
+  if (user.role === "customer") return "/garaz";
+  return isWorkshopView(user) ? "/zadania" : "/szukaj";
+}
 
 export function matchesPrefix(pathname: string, prefixes: readonly string[]) {
   return prefixes.some((p) => pathname === p || pathname.startsWith(`${p}/`));

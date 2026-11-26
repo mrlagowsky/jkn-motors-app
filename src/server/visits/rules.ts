@@ -121,12 +121,144 @@ export function needsExtraApproval(input: { scopeApproved: boolean; isBackfill: 
   return input.scopeApproved && !input.isBackfill;
 }
 
+/**
+ * A closed visit asks for a reason (owner decision 26.11.2026, F1) only to
+ * change or delete existing work on a handed-over zlecenie: adding pozycje to
+ * any closed zlecenie, and any change to a historic entry, needs none. The
+ * audit keeps full before/after values either way.
+ */
+export function editReasonRequired(input: { locked: boolean; isBackfill: boolean; change: "create" | "update" | "delete" }): boolean {
+  return input.locked && !input.isBackfill && input.change !== "create";
+}
+
 /** R6: when parts were replaced, handover records that they were shown (or why not). */
 export function partsShownBlocker(input: { hasReplacedItems: boolean; partsShown: boolean; notShownReason: string | null }) {
   if (!input.hasReplacedItems) return null;
   return input.partsShown || input.notShownReason?.trim() ? null : ("rule_r6_parts_shown" as const);
 }
 
+/**
+ * Work-order number "N/YYYY", e.g. "15/2026" (owner feedback 26.11.2026): given at
+ * live check-in, consecutive per Europe/Warsaw year, no padding. Historic entries
+ * have none. Never sort by this text ("10/2026" < "9/2026"): sort by checkedInAt.
+ */
 export function formatVisitNumber(year: number, n: number): string {
-  return `JKN-${year}-${String(n).padStart(4, "0")}`;
+  return `${n}/${year}`;
+}
+
+/**
+ * A search query that is an order number: "15/2026", " nr 15 / 2026" → { number: "15/2026" };
+ * the pre-1.1 format "JKN-2026-0003", "jkn-2026-3", "jkn20263" → { previous: "JKN-2026-0003" }
+ * (matched against visits.previous_number). Anything else → null.
+ */
+export function parseVisitNumberQuery(raw: string): { number: string } | { previous: string } | null {
+  const q = raw.trim().toLowerCase().replace(/\s+/g, " ");
+  const current = /^(?:(?:nr|numer|zlecenie)\.?\s*)?0*(\d{1,6}) ?\/ ?(\d{4})$/.exec(q);
+  if (current && Number(current[1]) > 0) return { number: formatVisitNumber(Number(current[2]), Number(current[1])) };
+  const old = /^jkn[- ]?(\d{4})[- ]?(\d{1,4})$/.exec(q.replace(/^(?:nr|numer)\.?\s*/, ""));
+  if (old && Number(old[2]) > 0) return { previous: `JKN-${old[1]}-${old[2].padStart(4, "0")}` };
+  return null;
+}
+
+// ------------------------------------------------------------ workshop tasks
+
+/** What the workshop view says comes next on a zlecenie (owner feedback 26.11.2026, F13). */
+export const NEXT_STEP_KEYS = [
+  "protect",
+  "start",
+  "diagnosisVideo",
+  "awaitScope",
+  "awaitQuote",
+  "startRepair",
+  "work",
+  "awaitExtra",
+  "awaitParts",
+  "onHold",
+  "doQc",
+  "awaitQc",
+  "handover",
+  "awaitPickup",
+] as const;
+export type NextStepKey = (typeof NEXT_STEP_KEYS)[number];
+
+export type NextStep = { step: NextStepKey; /** Something this person can do now (vs. waiting for someone else). */ actionable: boolean };
+
+export type TaskFacts = {
+  status: VisitStatus;
+  /** R7: every required protection item ticked. */
+  protected: boolean;
+  /** R1. */
+  hasScopeApproval: boolean;
+  /** R3: the car was in diagnosis (now or before a stop). */
+  diagnosed: boolean;
+  hasDiagnosisVideo: boolean;
+  hasNoVideoReason: boolean;
+  /** R2: items waiting for the customer's decision. */
+  pendingItems: number;
+};
+
+/**
+ * The next step for one car, following the same rules the status machine enforces
+ * (R7 → R3 → R1 → R2 → R4 → handover), so the list never suggests a blocked move.
+ */
+export function nextStepFor(f: TaskFacts, caps: { canQc: boolean; canClose: boolean }): NextStep {
+  const act = (step: NextStepKey): NextStep => ({ step, actionable: true });
+  const wait = (step: NextStepKey): NextStep => ({ step, actionable: false });
+  switch (f.status) {
+    case "quote_pending":
+      return wait("awaitQuote");
+    case "waiting_parts":
+      return wait("awaitParts");
+    case "on_hold":
+      return wait("onHold");
+    case "quality_check":
+      return caps.canQc ? act("doQc") : wait("awaitQc");
+    case "ready":
+      return caps.canClose ? act("handover") : wait("awaitPickup");
+    case "checked_in":
+      return f.protected ? act("start") : act("protect");
+    case "diagnosing":
+      if (!f.protected) return act("protect");
+      if (!f.hasDiagnosisVideo && !f.hasNoVideoReason) return act("diagnosisVideo");
+      return f.hasScopeApproval ? act("startRepair") : act("awaitScope");
+    case "in_progress":
+      if (!f.protected) return act("protect");
+      return f.pendingItems > 0 ? wait("awaitExtra") : act("work");
+    default:
+      return wait("awaitPickup");
+  }
+}
+
+/** Work first: cars being repaired, then diagnosed, checked, waiting to start, then the ones waiting on others. */
+export const TASK_RANK: Partial<Record<VisitStatus, number>> = {
+  in_progress: 0,
+  diagnosing: 1,
+  quality_check: 2,
+  checked_in: 3,
+  on_hold: 4,
+  waiting_parts: 5,
+  quote_pending: 6,
+  ready: 7,
+};
+
+export type TaskOrderFacts = { status: VisitStatus; eta: string | null; checkedInAt: Date };
+
+/**
+ * Task order (r7 decision 7): by status rank (quality_check drops to 6 when I
+ * can't do QC), then an overdue ETA first, then ETA ascending (none last),
+ * then the earliest check-in. `today` is the Warsaw day "YYYY-MM-DD".
+ */
+export function compareTasks(a: TaskOrderFacts, b: TaskOrderFacts, ctx: { today: string; canQc: boolean }): number {
+  const rank = (t: TaskOrderFacts) => (t.status === "quality_check" && !ctx.canQc ? 6 : (TASK_RANK[t.status] ?? 9));
+  const byRank = rank(a) - rank(b);
+  if (byRank !== 0) return byRank;
+  const overdue = (t: TaskOrderFacts) => (t.eta !== null && t.eta < ctx.today ? 0 : 1);
+  const byOverdue = overdue(a) - overdue(b);
+  if (byOverdue !== 0) return byOverdue;
+  if (a.eta !== b.eta) {
+    if (a.eta === null) return 1;
+    if (b.eta === null) return -1;
+    return a.eta < b.eta ? -1 : 1;
+  }
+  return a.checkedInAt.getTime() - b.checkedInAt.getTime();
 }

@@ -62,6 +62,18 @@ export const settingsSchemas = {
     snoozeDays: z.number().int().min(1),
     dailyRunAt: time,
   }),
+  /**
+   * Periodic "jaki masz przebieg?" question (owner feedback 26.11.2026). Off until
+   * the admin switches it on; it goes out at reminders.dailyRunAt.
+   */
+  mileageRequests: z.object({
+    enabled: z.boolean(),
+    /** Ask when the last reading is older than this. */
+    everyMonths: z.number().int().min(1).max(24),
+    /** Messages per daily run at most (oldest readings first). */
+    maxPerDay: z.number().int().min(1),
+    channels: z.object({ push: z.boolean(), email: z.boolean(), sms: z.boolean() }),
+  }),
   quietHours: z.object({
     /** ISO weekdays allowed to send: 1 = Monday … 7 = Sunday. */
     days: z.array(z.number().int().min(1).max(7)),
@@ -90,6 +102,8 @@ export const settingsSchemas = {
   checklists: z.object({
     intake: z.array(z.string().min(1)).min(1),
     quality: z.array(z.string().min(1)).min(1),
+    /** R5 (owner, 26.11.2026): when false the torque tick is optional and never blocks. */
+    torqueRequired: z.boolean(),
   }),
   notifications: z.object({
     notifyStatuses: z.array(z.string()),
@@ -145,6 +159,8 @@ export const settingsSchemas = {
     horizonDays: z.number().int().min(1).max(180),
     minNoticeHours: z.number().int().min(0),
     changeUntilHours: z.number().int().min(0),
+    /** At check-in, a booking for the car up to this many days back (missed) or ahead is attached. */
+    checkInAttachDays: z.number().int().min(1).max(60),
     /** How long each bookable service holds a bay, in half-days (never shown to customers). */
     halfDays: z.object({
       serwis: z.number().int().min(1),
@@ -207,6 +223,7 @@ export const settingsDefaults: AllSettings = {
     snoozeDays: 30,
     dailyRunAt: "08:00",
   },
+  mileageRequests: { enabled: false, everyMonths: 6, maxPerDay: 20, channels: { push: true, email: true, sms: true } },
   quietHours: { days: [1, 2, 3, 4, 5, 6], start: "09:00", end: "19:00", skipPublicHolidays: true },
   caps: {
     reminderMinDaysPerCustomer: 7,
@@ -228,6 +245,7 @@ export const settingsDefaults: AllSettings = {
       "Wymienione części odłożone do pokazania klientowi",
       "Auto czyste, zabezpieczenia zdjęte",
     ],
+    torqueRequired: false,
   },
   notifications: { notifyStatuses: ["checked_in", "waiting_parts", "ready"] },
   display: { showVipLabelToCustomer: false },
@@ -253,6 +271,7 @@ export const settingsDefaults: AllSettings = {
     horizonDays: 28,
     minNoticeHours: 24,
     changeUntilHours: 24,
+    checkInAttachDays: 14,
     halfDays: { serwis: 2, ogledziny: 1, wulkanizacja: 1, klimatyzacja: 1, powypadkowa: 2, usa: 2, antykorozja: 4, tuning: 4 },
     bodywork: { serwis: false, ogledziny: false, wulkanizacja: false, klimatyzacja: false, powypadkowa: true, usa: false, antykorozja: true, tuning: false },
   },
@@ -266,6 +285,10 @@ export const settingsProposals: string[] = [
   "sms.keepPolishLettersDefault",
   "pricing.defaultVatRate",
   "checklists.quality",
+  "checklists.torqueRequired",
+  "mileageRequests.everyMonths",
+  "mileageRequests.maxPerDay",
+  "mileageRequests.channels.*",
   "notifications.notifyStatuses",
   "display.showVipLabelToCustomer",
   "links.*",
@@ -278,6 +301,7 @@ export const settingsProposals: string[] = [
   "booking.horizonDays",
   "booking.minNoticeHours",
   "booking.changeUntilHours",
+  "booking.checkInAttachDays",
   "booking.halfDays.*",
   "booking.bodywork.*",
 ];

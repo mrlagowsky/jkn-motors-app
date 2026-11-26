@@ -15,7 +15,7 @@ import {
 } from "@/server/booking/service";
 import { setClock } from "@/server/clock";
 import { closeDb, db } from "@/server/db/client";
-import { appointments, bays, outboundMessages, reminders, settings } from "@/server/db/schema";
+import { appointments, bays, outboundMessages, reminders, settings, vehicles } from "@/server/db/schema";
 import { stopProducer } from "@/server/jobs/boss";
 import { createManualReminder } from "@/server/reminders/service";
 import { confirmAppointment, createAppointmentRequest } from "@/server/requests/service";
@@ -113,6 +113,9 @@ describe("online booking (phase 3, US-C03, US-S01; owner's changes 02.11.2026)",
     // Staff may book with a description only.
     const staffBooked = await bookAppointment(S, { vehicleId: people[1].vehicle.id, services: [], what: "Stuki w zawieszeniu", arrival: { day: THU, time: "08:00" } });
     expect(staffBooked).toMatchObject({ services: [], what: "Stuki w zawieszeniu", halfDays: 2, source: "staff" });
+    // A car without an owner (owner feedback 26.11.2026) is attached to a customer first.
+    await db.update(vehicles).set({ currentOwnerId: null }).where(eq(vehicles.id, people[2].vehicle.id));
+    await expect(bookAppointment(S, { vehicleId: people[2].vehicle.id, services: SERWIS, arrival: { day: THU, time: "08:00" } })).rejects.toMatchObject({ code: "vehicle_no_owner" });
   });
 
   it("four lifts full on Thursday morning: the morning is refused, the afternoon still offered; nobody books another's car", async () => {

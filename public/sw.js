@@ -5,7 +5,8 @@
  * photo/video upload queue (spec §10, §13).
  */
 // Bumping it drops every cache once; the static cache also renews itself per build (checkBuild).
-const VERSION = "jkn-v5";
+// jkn-v6 (1.1.0): drops pages cached before the workshop view, which could hold customers' surnames.
+const VERSION = "jkn-v6";
 // Registered as /sw.js?dev=1 by `next dev`, whose chunk URLs are not
 // content-hashed: caching them would serve stale code after every edit.
 const DEV = new URL(self.location.href).searchParams.has("dev");
@@ -62,9 +63,21 @@ async function checkBuild() {
       await Promise.all(PRECACHE.map((p) => fetch(p, { cache: "no-store" }).then((r) => (r.ok ? cache.put(p, r) : undefined)).catch(() => undefined)));
     }
     await meta.put(BUILD_URL, new Response(JSON.stringify({ build }), { headers: { "Content-Type": "application/json" } }));
+    // Pages still open from the previous build reload themselves, or offer to (components/pwa/build-watcher.tsx).
+    if (knownBuild) await announceBuild(build);
   } catch {
     // Offline, or the server is restarting: the next navigation tries again.
     lastBuildCheck = 0;
+  }
+}
+
+async function announceBuild(build) {
+  if (!self.clients) return;
+  try {
+    const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    for (const client of windows) client.postMessage({ type: "jkn:new-build", build });
+  } catch {
+    // No window to tell: the next page load is the new build anyway.
   }
 }
 
@@ -140,7 +153,7 @@ self.addEventListener("fetch", (event) => {
   // revoked (a lost phone) ends up there, and its pages must not stay readable offline.
   if (request.mode === "navigate") {
     if (/^\/(logowanie|zespol\/logowanie|aktywacja)(\/|$)/.test(url.pathname)) event.waitUntil(caches.delete(PAGES_CACHE));
-    const readable = /^\/(klienci|pojazdy|wizyty|garaz|warsztat)(\/|$)/.test(url.pathname);
+    const readable = /^\/(klienci|pojazdy|wizyty|garaz|warsztat|zadania)(\/|$)/.test(url.pathname);
     const cachedPage = async () => (readable && (await caches.match(request, { cacheName: PAGES_CACHE }))) || undefined;
     event.respondWith(
       fetch(request)

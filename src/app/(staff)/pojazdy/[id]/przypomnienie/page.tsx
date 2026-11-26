@@ -4,7 +4,7 @@ import { notFound } from "next/navigation";
 import { ActionForm } from "@/components/ui/action-form";
 import { Field, TextArea } from "@/components/ui/field";
 import { Page, ScreenHeader } from "@/components/ui/layout";
-import { requireStaff } from "@/server/auth/next";
+import { requireOfficeView } from "@/server/auth/next";
 import { isDomainError } from "@/server/errors";
 import { getVehicleForStaff } from "@/server/vehicles/service";
 import { addReminderAction } from "../actions";
@@ -16,7 +16,7 @@ export async function generateMetadata(): Promise<Metadata> {
 
 /** Manual reminder (spec §5: an employee adds one — title, date and/or mileage, note). */
 export default async function AddReminderPage({ params }: PageProps<"/pojazdy/[id]/przypomnienie">) {
-  const actor = await requireStaff();
+  const actor = await requireOfficeView();
   const { id } = await params;
   let data;
   try {

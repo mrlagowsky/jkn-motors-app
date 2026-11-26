@@ -3,7 +3,7 @@ import { getTranslations } from "next-intl/server";
 import { notFound } from "next/navigation";
 import { Notice, Page, ScreenHeader } from "@/components/ui/layout";
 import { formatPhone } from "@/lib/identity";
-import { requireStaff } from "@/server/auth/next";
+import { requireOfficeView } from "@/server/auth/next";
 import { isDomainError } from "@/server/errors";
 import { customSmsContext } from "@/server/messaging/custom-sms";
 import { SmsComposer } from "./sms-composer";
@@ -15,7 +15,7 @@ export async function generateMetadata(): Promise<Metadata> {
 
 /** "Wyślij SMS" from the customer card or the car page (spec §6, needs sms.send). */
 export default async function CustomSmsPage({ params, searchParams }: PageProps<"/klienci/[id]/sms">) {
-  const actor = await requireStaff();
+  const actor = await requireOfficeView();
   const { id } = await params;
   const { auto } = await searchParams;
   const t = await getTranslations("customSms");
