@@ -36,7 +36,8 @@ export function WorkPicker({
   frequentIds: string[];
   selectedIds: ReadonlySet<string>;
   onToggle: (action: CatalogAction) => void;
-  onAddCustom: () => void;
+  /** Optional "+ Wpisz własną pozycję" at the end (BatchEditor shows its own above the list). */
+  onAddCustom?: () => void;
 }) {
   const t = useTranslations("itemsBatch");
   const intervalText = useIntervalText();
@@ -132,9 +133,11 @@ export function WorkPicker({
       )}
       {searching && visible.length === 0 && <p className="text-muted">{t("searchEmpty", { q: query.trim() })}</p>}
 
-      <button type="button" onClick={onAddCustom} className="min-h-touch w-full rounded-full border border-dashed border-line px-4 font-semibold hover:border-muted">
-        {t("custom")}
-      </button>
+      {onAddCustom && (
+        <button type="button" onClick={onAddCustom} className="min-h-touch w-full rounded-full border border-dashed border-line px-4 font-semibold hover:border-muted">
+          {t("custom")}
+        </button>
+      )}
     </div>
   );
 }

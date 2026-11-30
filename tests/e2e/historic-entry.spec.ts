@@ -149,3 +149,52 @@ test("a quick-add chip brings back the zlecenie's unsent draft with its pozycja 
   await expect(page.getByLabel("Robocizna netto (zł)").first()).toHaveValue("120");
   await expect(page.getByRole("button", { name: "Zapisz 2 pozycje" })).toBeVisible();
 });
+
+test("own pozycje open right under their button, newest first, and Enter adds the next one (375 px)", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  const { h, kuba, vehicleId } = await world();
+  const { checkIn } = await import("@/server/visits/service");
+  const visit = await checkIn(h.actorFor(kuba), vehicleId, { mileage: { value: 81000, unit: "km" } });
+  await staffSignIn(page, "kuba@e2e.test", kuba.id);
+  await page.goto(`/wizyty/${visit.id}/pozycje/nowa`);
+  await page.waitForLoadState("networkidle");
+
+  const button = page.getByRole("button", { name: "+ Wpisz własną pozycję" });
+  // The button sits above the catalogue, not at its end.
+  const search = await page.getByLabel("Szukaj w katalogu").boundingBox();
+  expect((await button.boundingBox())!.y).toBeLessThan(search!.y);
+
+  await button.click();
+  const names = page.getByLabel("Nazwa pozycji");
+  await expect(names.first()).toBeFocused();
+  await page.keyboard.type("Wymiana wycieraczek");
+  // Enter opens the next one, right under the button, focused; the form is not sent.
+  await page.keyboard.press("Enter");
+  await expect(names).toHaveCount(2);
+  await expect(names.first()).toBeFocused();
+  await expect(names.first()).toHaveValue("");
+  await page.keyboard.type("Uzupełnienie płynu do spryskiwaczy");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Smarowanie zawiasów");
+  await expect(names).toHaveCount(3);
+  await expect(page).toHaveURL(/\/pozycje\/nowa$/);
+  // Newest first, the newest card directly below the button, without scrolling.
+  await expect(names.nth(0)).toHaveValue("Smarowanie zawiasów");
+  await expect(names.nth(2)).toHaveValue("Wymiana wycieraczek");
+  const b = (await button.boundingBox())!;
+  const first = (await names.first().boundingBox())!;
+  expect(first.y - (b.y + b.height)).toBeLessThan(160);
+  await expect(names.first()).toBeInViewport();
+  // Enter on an empty name adds nothing.
+  await page.keyboard.press("Control+A");
+  await page.keyboard.press("Delete");
+  await page.keyboard.press("Enter");
+  await expect(names).toHaveCount(3);
+  await names.first().fill("Smarowanie zawiasów");
+
+  await page.getByRole("button", { name: "Zapisz 3 pozycje" }).click();
+  await expect(page).toHaveURL(/tab=pozycje$/);
+  for (const name of ["Wymiana wycieraczek", "Uzupełnienie płynu do spryskiwaczy", "Smarowanie zawiasów"]) {
+    await expect(page.getByText(name, { exact: true }).first()).toBeVisible();
+  }
+});

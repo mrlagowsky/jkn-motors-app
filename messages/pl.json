@@ -2025,6 +2025,8 @@
     "frequent": "Najczęstsze",
     "others": "Pozostałe",
     "custom": "+ Wpisz własną pozycję",
+    "customEnterHint": "Wpisz nazwę i naciśnij Enter — od razu pojawi się pole na kolejną.",
+    "customListTitle": "Własne pozycje ({n})",
     "forCar": "dla tego auta",
     "selectedCount": "{n, plural, =0 {Nic nie wybrano} one {Wybrano # pozycję} few {Wybrano # pozycje} many {Wybrano # pozycji} other {Wybrano # pozycji}}",
     "selected": "Wybrane",

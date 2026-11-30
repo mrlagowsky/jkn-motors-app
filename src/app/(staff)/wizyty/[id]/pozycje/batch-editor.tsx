@@ -58,8 +58,37 @@ export function BatchEditor({
 }) {
   const t = useTranslations("itemsBatch");
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
+  // The own pozycja just added: its name field takes the focus.
+  const [focusUid, setFocusUid] = useState<string | null>(null);
   const selectedIds = new Set(draft.lines.map((l) => l.serviceActionId).filter(Boolean));
   const actionOf = (id: string) => catalog.find((a) => a.id === id) ?? null;
+  // Own pozycje sit right under their button, the newest first, so typing 20–30 of them never needs scrolling.
+  const ownLines = draft.lines.filter((l) => !l.serviceActionId).reverse();
+  const catalogLines = draft.lines.filter((l) => l.serviceActionId);
+  const addOwn = () => {
+    setFocusUid(`c-${draft.nextCustom}`);
+    onChange((d) => addCustomLine(d));
+  };
+  const card = (l: BatchLine) => (
+    <LineCard
+      key={l.uid}
+      line={l}
+      action={l.serviceActionId ? actionOf(l.serviceActionId) : null}
+      errors={errors.get(l.uid) ?? {}}
+      dueAt={dueAt}
+      canEditCosts={canEditCosts}
+      labourRateGrosze={labourRateGrosze}
+      vatRate={vatRate}
+      torque={torque}
+      recommendations={recommendations}
+      open={open.has(l.uid)}
+      onOpen={(o) => setOpen((prev) => (o ? new Set([...prev, l.uid]) : new Set([...prev].filter((x) => x !== l.uid))))}
+      onChange={(patch) => onChange((d) => updateLine(d, l.uid, patch))}
+      onRemove={() => onChange((d) => removeLine(d, l.uid))}
+      autoFocus={l.uid === focusUid}
+      onEnter={l.serviceActionId ? undefined : addOwn}
+    />
+  );
 
   // A line whose detail fields have errors opens by itself.
   useEffect(() => {
@@ -86,7 +115,7 @@ export function BatchEditor({
         >
           <p className="label mb-1 flex min-h-touch items-center justify-between gap-3 text-muted" aria-live="polite">
             <span>{t("selectedCount", { n: draft.lines.length })}</span>
-            {draft.lines.length > 0 && (
+            {catalogLines.length > 0 && (
               <a href="#wybrane" className="inline-flex min-h-touch items-center px-1 underline underline-offset-4">
                 {t("selected")} ↓
               </a>
@@ -114,47 +143,41 @@ export function BatchEditor({
             ))}
           </ul>
         </div>
+        <div className="space-y-3">
+          {ownLines.length > 0 && (
+            <div>
+              <p className="label text-muted">{t("customListTitle", { n: ownLines.length })}</p>
+              <p className="mt-1 text-[13px] text-muted">{t("customEnterHint")}</p>
+            </div>
+          )}
+          <button type="button" onClick={addOwn} className="min-h-touch w-full rounded-full border border-dashed border-line px-4 font-semibold hover:border-muted">
+            {t("custom")}
+          </button>
+          {ownLines.length > 0 && <ul className="space-y-3">{ownLines.map(card)}</ul>}
+        </div>
         <WorkPicker
           catalog={catalog}
           categories={categories}
           frequentIds={frequentIds}
           selectedIds={selectedIds}
           onToggle={(a) => onChange((d) => toggleAction(d, a))}
-          onAddCustom={() => onChange((d) => addCustomLine(d))}
         />
       </section>
 
-      <section id="wybrane" aria-labelledby="selected-title" className="scroll-mt-24 space-y-3">
-        <Eyebrow>
-          <span id="selected-title">
-            {t("selected")} ({draft.lines.length})
-          </span>
-        </Eyebrow>
-        {draft.lines.length === 0 ? (
-          <p className="rounded-card border border-dashed border-line px-4 py-6 text-center text-muted">{t("noneSelected")}</p>
-        ) : (
-          <ul className="space-y-3">
-            {draft.lines.map((l) => (
-              <LineCard
-                key={l.uid}
-                line={l}
-                action={l.serviceActionId ? actionOf(l.serviceActionId) : null}
-                errors={errors.get(l.uid) ?? {}}
-                dueAt={dueAt}
-                canEditCosts={canEditCosts}
-                labourRateGrosze={labourRateGrosze}
-                vatRate={vatRate}
-                torque={torque}
-                recommendations={recommendations}
-                open={open.has(l.uid)}
-                onOpen={(o) => setOpen((prev) => (o ? new Set([...prev, l.uid]) : new Set([...prev].filter((x) => x !== l.uid))))}
-                onChange={(patch) => onChange((d) => updateLine(d, l.uid, patch))}
-                onRemove={() => onChange((d) => removeLine(d, l.uid))}
-              />
-            ))}
-          </ul>
-        )}
-      </section>
+      {(catalogLines.length > 0 || draft.lines.length === 0) && (
+        <section id="wybrane" aria-labelledby="selected-title" className="scroll-mt-24 space-y-3">
+          <Eyebrow>
+            <span id="selected-title">
+              {t("selected")} ({catalogLines.length})
+            </span>
+          </Eyebrow>
+          {catalogLines.length === 0 ? (
+            <p className="rounded-card border border-dashed border-line px-4 py-6 text-center text-muted">{t("noneSelected")}</p>
+          ) : (
+            <ul className="space-y-3">{catalogLines.map(card)}</ul>
+          )}
+        </section>
+      )}
     </>
   );
 }
@@ -173,7 +196,12 @@ function LineCard({
   onOpen,
   onChange,
   onRemove,
+  autoFocus = false,
+  onEnter,
 }: {
+  autoFocus?: boolean;
+  /** Own pozycja: Enter in its name adds the next one. */
+  onEnter?: () => void;
   line: BatchLine;
   action: CatalogAction | null;
   errors: Record<string, string>;
@@ -203,6 +231,9 @@ function LineCard({
   const setDue = (patch: Partial<{ date: string; km: string }>) =>
     onChange({ due: { date: l.due?.date ?? due.date ?? "", km: l.due?.km ?? (due.km != null ? String(due.km) : ""), ...patch } });
   const gross = canEditCosts ? lineGross(l, vatRate, labourRateGrosze) : 0;
+  useEffect(() => {
+    if (autoFocus) document.getElementById(`${p}-name`)?.focus();
+  }, [autoFocus, p]);
   const torqueToggle = (
     <div className={`rounded-card border px-4 ${torque === "required" && !l.torqueConfirmed ? "border-warning/70" : "border-line"}`}>
       <Toggle
@@ -222,7 +253,22 @@ function LineCard({
         <div className="min-w-0 flex-1">
           <p className="label text-muted">{tl(`kinds.${l.kind}`)}</p>
           {custom ? (
-            <Field id={`${p}-name`} label={t("customName")} value={l.name} onChange={(ev) => onChange({ name: ev.target.value })} error={e.name} className="mt-2" />
+            <Field
+              id={`${p}-name`}
+              label={t("customName")}
+              value={l.name}
+              enterKeyHint="next"
+              autoComplete="off"
+              onChange={(ev) => onChange({ name: ev.target.value })}
+              // Enter never sends the whole form here: it opens the next own pozycja.
+              onKeyDown={(ev) => {
+                if (ev.key !== "Enter") return;
+                ev.preventDefault();
+                if (l.name.trim()) onEnter?.();
+              }}
+              error={e.name}
+              className="mt-2"
+            />
           ) : (
             <p className="font-bold">{l.name}</p>
           )}
