@@ -541,7 +541,11 @@ PowerShell **as Administrator**:
 powershell -ExecutionPolicy Bypass -File scripts\windows\update-app.ps1
 ```
 
-(For the update to 1.1.0: with `-Branch feature-builder`, see above.) It asks for administrator rights and shows each step in Polish:
+(For the update to 1.1.0: with `-Branch feature-builder`, see above.)
+
+Or without typing anything: double-click the desktop shortcut **JKN Motors - aktualizacja**, or `aktualizuj-aplikacje.cmd` in the app folder. Both run the same script. `setup.ps1` creates the shortcut; on servers installed earlier the first update run by a script that knows about it (1.1.2 or later) adds it once. A shortcut you delete is not added again (only `setup.ps1` would).
+
+It asks for administrator rights and shows each step in Polish:
 
 1. Checks git, that nobody changed files in the app folder, the branch it follows, that no other update is running (a second one is refused: "Aktualizacja już trwa…"), and the server.
 2. `git fetch`. With nothing new it stops here and changes nothing (no downtime). Then, still before any downtime, it stops with a message and changes nothing when:

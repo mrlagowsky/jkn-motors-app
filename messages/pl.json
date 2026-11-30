@@ -62,6 +62,7 @@
       "identifierPlaceholder": "np. jan@kowalski.pl lub 600 100 200",
       "submit": "Wyślij kod",
       "staffLink": "Logowanie dla zespołu",
+      "staffHint": "Pracujesz w JKN Motors? Logujesz się hasłem i kodem z aplikacji — kod z e-maila jest tylko dla klientów.",
       "invalidIdentifier": "Wpisz poprawny e-mail albo numer telefonu.",
       "rateLimited": "Za dużo prób. Spróbuj ponownie za kilka minut."
     },

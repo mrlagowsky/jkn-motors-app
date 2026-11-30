@@ -1459,5 +1459,22 @@ function Get-JknIcon {
 $script:JknShortcutNames = @{
   Restart = "JKN Motors - restart serwera.lnk"
   Status = "JKN Motors - stan serwera.lnk"
+  Update = "JKN Motors - aktualizacja.lnk"
   App = "JKN Motors - aplikacja.url"
+}
+
+<#
+  The "JKN Motors - aktualizacja" desktop shortcut: double-click runs update-app.ps1
+  as administrator. Created by setup.ps1 and, when missing, by update-app.ps1 itself
+  (servers installed before it existed). Returns the shortcut's path.
+#>
+function Install-JknUpdateShortcut {
+  param([Parameter(Mandatory = $true)][string]$AppDir, [string]$Dir = "")
+  if (-not $Dir) { $Dir = [Environment]::GetFolderPath("CommonDesktopDirectory") }
+  if (-not (Test-Path -LiteralPath $Dir)) { New-Item -ItemType Directory -Path $Dir -Force | Out-Null }
+  $path = Join-Path $Dir $script:JknShortcutNames.Update
+  $powershellExe = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
+  New-JknShortcut -Path $path -Target $powershellExe -Arguments "-NoProfile -ExecutionPolicy Bypass -File `"$AppDir\scripts\windows\update-app.ps1`"" `
+    -WorkingDirectory $AppDir -Icon (Get-JknIcon $AppDir) -Description "Aktualizacja aplikacji JKN Motors do najnowszej wersji" -RunAsAdmin
+  return $path
 }

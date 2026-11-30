@@ -173,6 +173,20 @@ try {
     Write-JknInfo "Log: $logPath"
   }
   Write-JknInfo "Folder aplikacji: $app"
+  # Servers set up before the update shortcut existed get it here, once (a deleted one comes back only with setup.ps1).
+  $updateLnk = Join-Path ([Environment]::GetFolderPath("CommonDesktopDirectory")) $script:JknShortcutNames.Update
+  if (-not $DryRun -and $isAdmin -and -not (Test-Path -LiteralPath (Join-Path $run "update-shortcut.done"))) {
+    try {
+      if (-not (Test-Path -LiteralPath $updateLnk)) {
+        [void](Install-JknUpdateShortcut -AppDir $app)
+        Write-JknOk "Dodano skrót na pulpicie: `„JKN Motors - aktualizacja`” – następnym razem wystarczy go kliknąć dwukrotnie."
+      }
+      if (-not (Test-Path -LiteralPath $run)) { New-Item -ItemType Directory -Path $run -Force | Out-Null }
+      Set-Content -LiteralPath (Join-Path $run "update-shortcut.done") -Value (Get-Date -Format o) -Encoding ASCII
+    } catch {
+      Write-JknWarn "Nie udało się dodać skrótu aktualizacji na pulpicie: $($_.Exception.Message)"
+    }
+  }
 
   # ---- 1. Checks ---------------------------------------------------------------
   Write-JknStep 1 $total "Sprawdzam folder, git, gałąź i serwer"

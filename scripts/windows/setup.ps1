@@ -29,7 +29,7 @@
     9. npm run build
    10. the first administrator (npm run admin:create prints the invite link)
    11. automatic start (install-autostart.ps1: Task Scheduler task "JKN Motors")
-   12. desktop shortcuts: restart, status, the app
+   12. desktop shortcuts: restart, update, status, the app
    13. power settings (-ConfigurePower) and Windows Update advice
    14. start, wait until the app answers, summary
 
@@ -900,6 +900,9 @@ try {
       New-JknShortcut -Path $restartLnk -Target $powershellExe -Arguments "-NoProfile -ExecutionPolicy Bypass -File `"$app\scripts\windows\restart-app.ps1`"" `
         -WorkingDirectory $app -Icon $icon -Description "Szybki restart serwera aplikacji JKN Motors" -RunAsAdmin
       if (-not (Test-JknShortcutRunsAsAdmin $restartLnk)) { Write-JknWarn "Nie udało się ustawić `„Uruchom jako administrator`” w skrócie restartu (skrypt i tak poprosi o uprawnienia)." }
+    }
+    Invoke-JknAction "Skrót `„$($script:JknShortcutNames.Update)`” (uruchamia jako administrator update-app.ps1)" {
+      [void](Install-JknUpdateShortcut -AppDir $app -Dir $desktop)
     }
     Invoke-JknAction "Skrót `„$($script:JknShortcutNames.Status)`” (status-app.ps1 -Watch)" {
       New-JknShortcut -Path $statusLnk -Target $powershellExe -Arguments "-NoProfile -ExecutionPolicy Bypass -File `"$app\scripts\windows\status-app.ps1`" -Watch" `

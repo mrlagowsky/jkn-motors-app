@@ -187,6 +187,10 @@ The owner's feedback after the first live week, with his decisions of 26.11.2026
 - No production build, no browser check and **no Playwright run** for 1.1.0 yet. New specs to run: `check-in-mobile`, `historic-entry`, `mileage-intervals`, `ownership`, `prices`, `workshop` (and the updated `phase0`, `phase1`); 375 px checks of the batch form, the sticky bars, `/zadania`, `/przyjecie`, the owner and interval cards.
 - The new `update-app.ps1` has not had a real (non-dry) run; its first real use is the update after 1.1.0. A rehearsal as Administrator on a second folder is recommended.
 
+### 1.1.1 – 1.1.2 (30.11.2026)
+- 1.1.1: own pozycje open right under "+ Wpisz własną pozycję" (above the catalogue search), newest first, with focus; Enter adds the next one (e2e `historic-entry`).
+- 1.1.2: `/logowanie` shows staff a full-width "Logowanie dla zespołu" button with a hint (the customer form never sends staff a code); desktop shortcut "JKN Motors - aktualizacja" (setup.ps1, or added once by update-app.ps1) and `aktualizuj-aplikacje.cmd` in the app folder (e2e `phase0` green).
+
 ### Missing / next
 - "Zmień datę wpisu" for historic entries (Q70); owner dashboard and revenue shares (Q71).
 - After the update the admin checks Zespół, Do kontaktu assignments, the mileage-question templates and cars archived as sold — see the release notes.

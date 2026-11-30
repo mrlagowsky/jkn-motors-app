@@ -99,6 +99,17 @@ test("a returning customer signs in with a 6-digit code", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Cześć, Marcin" })).toBeVisible();
 });
 
+test("the customer sign-in page sends staff to their own sign-in with a full-width button (375 px)", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto("/");
+  await expect(page).toHaveURL(/\/logowanie$/);
+  const staff = page.getByRole("link", { name: "Logowanie dla zespołu" });
+  await expect(staff).toBeVisible();
+  expect((await staff.boundingBox())!.height).toBeGreaterThanOrEqual(48);
+  await staff.click();
+  await expect(page).toHaveURL(/\/zespol\/logowanie$/);
+});
+
 test("deactivating an employee signs them out at once (spec §15 scenario 9)", async ({ page, browser }) => {
   const h = await helpers();
   const admin = await h.createStaff({ email: "admin2@e2e.test", role: "admin", firstName: "Kuba" });

@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { getTranslations } from "next-intl/server";
 import { redirect } from "next/navigation";
+import { ButtonLink } from "@/components/ui/button";
 import { getActor, homeFor } from "@/server/auth/next";
 import { SignInForm } from "./sign-in-form";
 
@@ -22,11 +22,13 @@ export default async function SignInPage({ searchParams }: PageProps<"/logowanie
         <p className="text-muted">{t("lead")}</p>
       </div>
       <SignInForm next={typeof next === "string" ? next : ""} />
-      <p className="text-center text-[15px]">
-        <Link href="/zespol/logowanie" className="text-muted underline underline-offset-4 hover:text-ink">
+      {/* Staff sign in with password + 2FA on their own page; this form never sends them a code. */}
+      <div className="space-y-3 border-t border-line pt-6">
+        <p className="text-center text-[15px] text-muted">{t("staffHint")}</p>
+        <ButtonLink href="/zespol/logowanie" variant="secondary" block>
           {t("staffLink")}
-        </Link>
-      </p>
+        </ButtonLink>
+      </div>
     </div>
   );
 }
