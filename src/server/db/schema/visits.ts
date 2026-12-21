@@ -48,6 +48,29 @@ export type Approval = {
   quoteId?: string | null;
 };
 export type IntakeChecklist = { checked: string[]; by: string; at: string };
+
+/** What the customer wants done with the replaced parts (owner feedback 15.12.2026). */
+export const OLD_PARTS_CHOICES = ["dispose", "leave_in_car"] as const;
+export type OldPartsChoice = (typeof OLD_PARTS_CHOICES)[number];
+
+/**
+ * The intake protocol (owner feedback 15.12.2026): the customer's choices at
+ * check-in, shown to the mechanic and the customer and printed for signing.
+ * `null` = not agreed yet.
+ */
+export type IntakeProtocol = {
+  /** The customer allows a test drive. */
+  testDrive: boolean | null;
+  /** The customer wants the car washed (paid, see settings intakeProtocol). */
+  wash: boolean | null;
+  oldParts: OldPartsChoice | null;
+  /** The car came in dirty: paint damage can't be judged reliably. */
+  dirty: boolean;
+  /** Damage noticed, things left in the car, anything else agreed. */
+  notes: string | null;
+  by: string;
+  at: string;
+};
 export type QualityCheck = {
   checkedBy: string;
   at: string;
@@ -97,6 +120,8 @@ export const visits = pgTable(
     customerRequest: text(),
     /** R7: protection checklist ticked at check-in. */
     intakeChecklist: jsonb().$type<IntakeChecklist>(),
+    /** The customer's choices at check-in (test drive, wash, old parts); release 1.2. */
+    intakeProtocol: jsonb().$type<IntakeProtocol>(),
     /** R1: scope approved by the customer (method, time, employee). */
     scopeApproval: jsonb().$type<Approval>(),
     assignedEmployeeIds: uuid().array().notNull().default(sql`'{}'::uuid[]`),
@@ -180,6 +205,13 @@ export const serviceItems = pgTable(
     partsNetGrosze: integer().notNull().default(0),
     vatRate: numeric({ precision: 5, scale: 2, mode: "number" }).notNull().default(23),
     grossGrosze: integer().notNull().default(0),
+    /**
+     * A price range (owner feedback 15.12.2026): the upper end, gross; the lower
+     * end is grossGrosze. NULL = one price.
+     */
+    grossMaxGrosze: integer(),
+    /** "Koszt szacunkowy": the labour cost is an estimate, and the customer is told so. */
+    priceEstimated: boolean().notNull().default(false),
     performedBy: uuid().references(() => users.id),
     performedAt: ts(),
     /** R5. */

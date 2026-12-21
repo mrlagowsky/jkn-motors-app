@@ -4,14 +4,14 @@ import { Eyebrow } from "@/components/brand/speed-lines";
 import { ActionForm } from "@/components/ui/action-form";
 import { Select, TextArea } from "@/components/ui/field";
 import { Card, Collapsible, Notice } from "@/components/ui/layout";
-import { formatDate, formatDateTime, formatMoney } from "@/lib/format";
+import { formatDate, formatDateTime, formatPriceRange } from "@/lib/format";
 import type { QuoteLine } from "@/server/db/schema";
 import type { Quote } from "@/server/quotes/service";
 import { quoteDecisionAction, sendQuoteAction, withdrawQuoteAction } from "./actions";
 
 type Media = { id: string; type: string; stage: string | null; thumbUrl: string | null; caption: string | null; visibleToCustomer: boolean; status: string };
 /** `totals` is null for staff without costs.view (quotesForStaff blanks the money). */
-type Next = { lines: QuoteLine[]; totals: { net: number; vat: number; gross: number } | null; hiddenWithCost?: number };
+type Next = { lines: QuoteLine[]; totals: { net: number; vat: number; gross: number; grossMax: number | null } | null; hiddenWithCost?: number };
 
 const day = (d: string) => d.split("-").reverse().join(".");
 
@@ -61,7 +61,10 @@ export async function QuotePanel({
           </span>
           {canSeeCosts &&
             (l.grossGrosze > 0 ? (
-              <span className="shrink-0 tabular-nums">{formatMoney(l.grossGrosze)}</span>
+              <span className="shrink-0 text-right tabular-nums">
+                {formatPriceRange(l.grossGrosze, l.grossMaxGrosze)}
+                {l.priceEstimated && <span className="block text-[12px] text-muted">{tl("estimated")}</span>}
+              </span>
             ) : (
               <span className="shrink-0 text-muted">{t("noPrice")}</span>
             ))}
@@ -83,7 +86,7 @@ export async function QuotePanel({
       <>
         <p className="display flex justify-between text-2xl">
           <span>{tl("gross")}</span>
-          <span>{formatMoney(n.totals.gross)}</span>
+          <span>{formatPriceRange(n.totals.gross, n.totals.grossMax)}</span>
         </p>
         {unpriced(n) > 0 && <p className="text-[15px] text-muted">{t("someUnpriced", { n: unpriced(n) })}</p>}
       </>
@@ -109,7 +112,7 @@ export async function QuotePanel({
     <div key={q.id} className="space-y-3">
       <Notice tone="info">
         {canSeeCosts && q.grossGrosze > 0
-          ? t("waiting", { date: formatDateTime(q.sentAt), name: names.get(q.sentBy)?.firstName ?? "", until: day(q.validUntil), amount: formatMoney(q.grossGrosze) })
+          ? t("waiting", { date: formatDateTime(q.sentAt), name: names.get(q.sentBy)?.firstName ?? "", until: day(q.validUntil), amount: formatPriceRange(q.grossGrosze, q.grossMaxGrosze) })
           : t("waitingNoAmount", { date: formatDateTime(q.sentAt), name: names.get(q.sentBy)?.firstName ?? "", until: day(q.validUntil) })}
       </Notice>
       {q.reason && <p className="text-[15px]"><span className="text-muted">{t("reason")}: </span>{q.reason}</p>}
@@ -204,7 +207,7 @@ export async function QuotePanel({
                   <span className="font-semibold">
                     {t("versionLine", { version: q.version, type: t(`type_${q.type}`) })} · {t(`status_${q.status}`)}
                   </span>
-                  {canSeeCosts && q.grossGrosze > 0 && <span className="tabular-nums">{formatMoney(q.grossGrosze)}</span>}
+                  {canSeeCosts && q.grossGrosze > 0 && <span className="tabular-nums">{formatPriceRange(q.grossGrosze, q.grossMaxGrosze)}</span>}
                 </p>
                 <p className="text-muted">{t("sentLine", { date: formatDateTime(q.sentAt), name: names.get(q.sentBy)?.firstName ?? "", until: formatDate(new Date(`${q.validUntil}T12:00:00Z`)) })}</p>
                 {q.decision && (

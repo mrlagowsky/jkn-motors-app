@@ -51,8 +51,8 @@ const messagesOf = (userId: string, templateKey: string) =>
 describe("appointment requests (spec §8)", () => {
   it("only for the customer's own car and reminder; confirming books the reminder, sends the date and a reminder before the visit", async () => {
     const { admin, ewa, bogdan, porsche, bmw, reminder } = await world();
-    // A day without an hour: "jeszcze nie wiem — w godzinach otwarcia".
-    const slots = [{ date: "2027-02-08", time: null }];
+    // A day without an hour: "jeszcze nie wiem — w godzinach otwarcia" (the day confirmed below, so no "another date" message).
+    const slots = [{ date: "2027-02-10", time: null }];
 
     // Another customer's car, or their reminder on one's own car: not found.
     await expect(createAppointmentRequest(actorFor(bogdan), { vehicleId: porsche.id, what: "Opony", slots })).rejects.toMatchObject({ code: "not_found" });

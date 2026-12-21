@@ -3,7 +3,7 @@
 import { getTranslations } from "next-intl/server";
 import { redirect } from "next/navigation";
 import { dynamicRoute, requireStaff } from "@/server/auth/next";
-import { intOrNull } from "@/server/form-input";
+import { intOrNull, readIntakeProtocol } from "@/server/form-input";
 import { deleteMedia, updateMedia, type MediaStage } from "@/server/media/service";
 import { recordQuoteDecision, sendQuote, withdrawQuote } from "@/server/quotes/service";
 import { deleteItem } from "@/server/visits/items";
@@ -17,6 +17,7 @@ import {
   recordScopeApproval,
   setDiagnosisNoVideoReason,
   setIntakeChecklist,
+  setIntakeProtocol,
   setSelfAssigned,
   updateVisitDetails,
 } from "@/server/visits/service";
@@ -49,6 +50,13 @@ export async function changeStatusAction(_prev: FormState, form: FormData): Prom
 export async function intakeAction(_prev: FormState, form: FormData): Promise<FormState> {
   const actor = await requireStaff();
   return run(() => setIntakeChecklist(actor, str(form, "id"), strings(form, "intake")));
+}
+
+export async function intakeProtocolAction(_prev: FormState, form: FormData): Promise<FormState> {
+  const actor = await requireStaff();
+  // The card always sends the "protocol" marker; without it every answer reads as "not asked".
+  const protocol = readIntakeProtocol(form) ?? { testDrive: "", wash: "", oldParts: "", dirty: false, notes: "" };
+  return run(() => setIntakeProtocol(actor, str(form, "id"), protocol));
 }
 
 export async function scopeAction(_prev: FormState, form: FormData): Promise<FormState> {

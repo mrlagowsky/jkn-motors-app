@@ -8,10 +8,11 @@ import { Card, Page, ScreenHeader } from "@/components/ui/layout";
 import { staffStatusLabel } from "@/components/ui/status";
 import { describeJob } from "@/lib/booking";
 import { isWorkshopView } from "@/lib/capabilities";
-import { formatDate, formatDayLong, formatHour, formatInt } from "@/lib/format";
+import { formatDate, formatDateTime, formatDayLong, formatHour, formatInt } from "@/lib/format";
 import { requireStaff } from "@/server/auth/next";
 import { appointmentForCheckIn, arrivalLabel, bookingConfig } from "@/server/booking/service";
 import { isDomainError } from "@/server/errors";
+import { requestDateForCheckIn } from "@/server/requests/service";
 import { getSettings } from "@/server/settings/service";
 import { getVehicleForStaff } from "@/server/vehicles/service";
 import { staffDirectory } from "@/server/visits/queries";
@@ -34,7 +35,7 @@ export async function generateMetadata(): Promise<Metadata> {
 export default async function NewVisitPage({ params, searchParams }: PageProps<"/pojazdy/[id]/nowa-wizyta">) {
   const actor = await requireStaff();
   const { id } = await params;
-  const { wpis, rezerwacja } = await searchParams;
+  const { wpis, rezerwacja, prosba } = await searchParams;
   let data;
   try {
     data = await getVehicleForStaff(actor, id);
@@ -102,13 +103,17 @@ export default async function NewVisitPage({ params, searchParams }: PageProps<"
   }
 
   const one = (v: string | string[] | undefined) => (typeof v === "string" ? v : null);
-  const [staff, checklists, appointment, booking] = await Promise.all([
+  const [staff, checklists, appointment, booking, protocol] = await Promise.all([
     // The workshop view assigns the car to whoever checks it in: no list.
     workshop ? Promise.resolve([] as Awaited<ReturnType<typeof staffDirectory>>) : staffDirectory(actor),
     getSettings("checklists"),
     appointmentForCheckIn(id, one(rezerwacja)),
     bookingConfig(),
+    getSettings("intakeProtocol"),
   ]);
+  // Without a booking: a date the office confirmed on a request ("Prośba o termin") — also when the car
+  // comes a day early (owner's feedback 15.12.2026), so the customer doesn't keep seeing tomorrow's date.
+  const requestDate = appointment ? null : await requestDateForCheckIn(id, one(prosba));
   const tb = await getTranslations("customer.appointments");
   const ts = await getTranslations("bookingServices");
   // Colleagues by first name (owner feedback 26.11.2026); a shared first name gets the surname's initial.
@@ -130,12 +135,21 @@ export default async function NewVisitPage({ params, searchParams }: PageProps<"
         booking={
           appointment
             ? {
+                kind: "appointment",
                 id: appointment.id,
                 what: describeJob(appointment.services, appointment.what, (k) => ts(k)),
                 when: `${formatDayLong(appointment.day)}, ${appointment.arrivalTime ? tb("atHour", { time: formatHour(appointment.arrivalTime) }) : tb("anyHour", { hours: arrivalLabel(booking, null) })}`,
               }
-            : null
+            : requestDate
+              ? {
+                  kind: "request",
+                  id: requestDate.id,
+                  what: describeJob(requestDate.payload.services ?? [], requestDate.payload.what ?? null, (k) => ts(k)),
+                  when: formatDateTime(requestDate.appointmentAt!),
+                }
+              : null
         }
+        protocol={protocol}
       />
     </Page>
   );

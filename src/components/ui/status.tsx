@@ -25,11 +25,15 @@ export function StatusChip({ status, className = "", audience = "staff" }: { sta
 
 /**
  * The customer's status timeline: Polish labels, current step highlighted (spec §8).
- * The quote step shows only for visits that went through an online quote.
+ * The quote step shows only for visits that went through an online quote; diagnosis and the
+ * quality check only where the visit went through them (owner 15.12.2026: the customer sees
+ * przyjęte → w naprawie → do odbioru → wydane).
  */
+const OPTIONAL_STEPS: string[] = ["quote_pending", "diagnosing", "quality_check"];
+
 export function StatusTimeline({ status, reached }: { status: string; reached: string[] }) {
   const t = useTranslations("statuses");
-  const steps: VisitStatus[] = CUSTOMER_TIMELINE.filter((s) => s !== "quote_pending" || status === s || reached.includes(s));
+  const steps: VisitStatus[] = CUSTOMER_TIMELINE.filter((s) => !OPTIONAL_STEPS.includes(s) || status === s || reached.includes(s));
   const side = status === "waiting_parts" || status === "on_hold" ? status : null;
   const currentIndex = side ? steps.indexOf("in_progress") : steps.indexOf(status as VisitStatus);
   return (

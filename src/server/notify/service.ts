@@ -37,6 +37,8 @@ export async function notifyCustomer(
     prefType?: MessageType;
     /** Only these channels may be used (e.g. the ones an admin enabled for this message); default all. */
     channels?: readonly Channel[];
+    /** Send the SMS too, not only when push and e-mail can't reach the customer ("ready for pickup"). */
+    alsoSms?: boolean;
   },
 ): Promise<string[]> {
   const [row] = await tx
@@ -74,7 +76,7 @@ export async function notifyCustomer(
     } else {
       if (ok("push")) out.push("push");
       if (ok("email")) out.push("email");
-      if (out.length === 0 && ok("sms")) out.push("sms");
+      if ((out.length === 0 || input.alsoSms) && ok("sms")) out.push("sms");
     }
     return out;
   };

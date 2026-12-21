@@ -38,6 +38,7 @@ export async function bookAction(_prev: FormState, form: FormData): Promise<Form
         services: all(form, "services"),
         what: str(form, "what"),
         reminderId: str(form, "reminderId") || null,
+        reminderIds: all(form, "reminderIds"),
         recommendationId: str(form, "recommendationId") || null,
         campaignId: str(form, "campaignId") || null,
         slots: slots.filter((s) => s.date),
@@ -63,6 +64,7 @@ export async function bookOnlineAction(_prev: FormState, form: FormData): Promis
         note: str(form, "note") || null,
         arrival: arrivalOf(form),
         reminderId: str(form, "reminderId") || null,
+        reminderIds: all(form, "reminderIds"),
         recommendationId: str(form, "recommendationId") || null,
       }),
     );

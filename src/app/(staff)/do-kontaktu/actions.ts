@@ -6,6 +6,7 @@ import { requireOfficeView } from "@/server/auth/next";
 import {
   answerQuestion,
   assignCallRow,
+  attachRequestToActiveVisit,
   assignRequest,
   cancelConfirmedDate,
   closeRequest,
@@ -27,14 +28,22 @@ async function done(key: string): Promise<FormState> {
 export async function logContactAction(_prev: FormState, form: FormData): Promise<FormState> {
   const actor = await requireOfficeView();
   try {
+    const outcome = str(form, "outcome") as ContactOutcome;
+    const callbackOn = str(form, "callbackOn") || null;
     await logContact(actor, {
       customerId: str(form, "customerId"),
       reminderId: str(form, "reminderId") || null,
       recommendationId: str(form, "recommendationId") || null,
-      outcome: str(form, "outcome") as ContactOutcome,
+      outcome,
       note: str(form, "note") || null,
-      callbackOn: str(form, "callbackOn") || null,
+      callbackOn,
     });
+    // Say where the row went, so it doesn't look lost (owner 15.12.2026).
+    if (callbackOn && (outcome === "call_back" || outcome === "no_answer")) {
+      revalidatePath("/do-kontaktu");
+      const t = await getTranslations("staff.toContact");
+      return { ok: true, message: t("loggedCallback", { date: callbackOn.split("-").reverse().join(".") }) };
+    }
     return done("logged");
   } catch (err) {
     return formError(err);
@@ -100,6 +109,18 @@ export async function cancelDateAction(_prev: FormState, form: FormData): Promis
   try {
     await cancelConfirmedDate(actor, str(form, "id"), { reason: str(form, "reason") || null, notify: bool(form, "notify") });
     return done("dateCancelled");
+  } catch (err) {
+    return formError(err);
+  }
+}
+
+/** "Połącz ze zleceniem": the car of a confirmed date is already in (checked in without the date). */
+export async function linkRequestAction(_prev: FormState, form: FormData): Promise<FormState> {
+  const actor = await requireOfficeView();
+  try {
+    await attachRequestToActiveVisit(actor, str(form, "id"));
+    revalidatePath("/warsztat");
+    return done("linked");
   } catch (err) {
     return formError(err);
   }

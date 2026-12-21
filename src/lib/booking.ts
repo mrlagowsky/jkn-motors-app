@@ -63,6 +63,23 @@ export function dropOffHours(from: string, to: string): string[] {
 export function describeJob(services: readonly string[], what: string | null | undefined, label: (s: BookingService) => string) {
   return [services.filter(isBookingService).map(label).join(", "), what?.trim()].filter(Boolean).join(" — ");
 }
+
+/** A day a customer asked for: with an hour, or none ("w godzinach otwarcia", or an old morning/afternoon). */
+type AskedDay = { date: string; time?: string | null };
+
+/** "23.12" or "23.12, 27.12": the days a customer asked for, as messages and Terminy name them. */
+export function requestedDays(slots: readonly AskedDay[]) {
+  return [...new Set(slots.map((s) => `${s.date.slice(8, 10)}.${s.date.slice(5, 7)}`))].join(", ");
+}
+
+/**
+ * Whether a date staff confirm is one the customer asked for (owner
+ * 22.12.2026): the same day, and the same hour when they named one — a day
+ * without an hour takes any. No days at all: nothing to differ from.
+ */
+export function isRequestedDate(slots: readonly AskedDay[], at: { day: string; time: string }) {
+  return slots.length === 0 || slots.some((s) => s.date === at.day && (!s.time || s.time === at.time));
+}
 export type CapacityBay = { id: string; type: BayType };
 /** A booking holds its bay from (day, part) to (endDay, endPart), inclusive. */
 export type CapacityBooking = { id?: string; bayId: string | null; day: string; part: DayPart; endDay: string; endPart: DayPart };

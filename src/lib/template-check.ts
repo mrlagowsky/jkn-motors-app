@@ -29,6 +29,13 @@ export const SAMPLE_VARS: Record<string, string> = {
   /** Events: title and eventDateLabel. */
   wydarzenie: "Dzień otwarty JKN Motors",
   data_wydarzenia: "sobota, 14.11.2026, 10:00",
+  /** Another date than asked for: the customer's days. */
+  prośba: "23.12",
+  /** For the office: who accepted, the order number, which quote, what next. */
+  klient: "Anna Kowalska",
+  numer: "15/2026",
+  rodzaj: "dodatkowa",
+  dalej: "Auto czeka na zaplanowanie naprawy.",
 };
 
 /**

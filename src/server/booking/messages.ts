@@ -50,21 +50,23 @@ export async function cancelAppointmentReminders(tx: Tx, customerId: string, pat
 
 /**
  * `time` null: the customer comes some time during opening hours — the
- * messages say "godz. 08:00–18:00".
+ * messages say "godz. 08:00–18:00". `proposedInsteadOf`: none of the
+ * customer's days was free, this one is the workshop's proposal — the message
+ * says their date ("23.12") is taken (owner 22.12.2026).
  */
 export async function sendAppointmentMessages(
   tx: Tx,
-  opts: { customerId: string; vehicleId: string; day: string; time: string | null; path: string; senderId: string | null },
+  opts: { customerId: string; vehicleId: string; day: string; time: string | null; path: string; senderId: string | null; proposedInsteadOf?: string | null },
 ) {
   const { openFrom, openTo } = await getSettings("booking", tx);
   const at = warsawTime(opts.day, opts.time ?? openFrom);
   const [vehicle] = await tx.select().from(vehicles).where(eq(vehicles.id, opts.vehicleId)).limit(1);
-  const [customer] = await tx.select({ phone: users.phone }).from(users).where(eq(users.id, opts.customerId)).limit(1);
+  const [customer] = await tx.select({ phone: users.phone, firstName: users.firstName }).from(users).where(eq(users.id, opts.customerId)).limit(1);
   const vars = { data: appointmentVars(at).data, godzina: opts.time ?? `${openFrom}–${openTo}`, pojazd: vehicle ? vehicleLabel(vehicle) : "" };
   await notifyCustomer(tx, {
     customerId: opts.customerId,
-    templateKey: "appointment_confirmed",
-    vars,
+    templateKey: opts.proposedInsteadOf ? "appointment_proposed" : "appointment_confirmed",
+    vars: opts.proposedInsteadOf ? { ...vars, imię: customer?.firstName ?? "", prośba: opts.proposedInsteadOf } : vars,
     path: opts.path,
     scope: { type: "garage" },
     choice: "auto",

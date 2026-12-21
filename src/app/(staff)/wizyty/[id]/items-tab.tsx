@@ -5,7 +5,8 @@ import { ActionForm } from "@/components/ui/action-form";
 import { buttonClass } from "@/components/ui/button-styles";
 import { Field } from "@/components/ui/field";
 import { Card, EmptyState, Notice } from "@/components/ui/layout";
-import { formatDate, formatKm, formatMoney } from "@/lib/format";
+import { formatDate, formatKm, formatMoney, formatPriceRange } from "@/lib/format";
+import { rangeTopOf } from "@/lib/money";
 import type { Actor } from "@/server/authz/actor";
 import { hasCapability } from "@/server/authz/capabilities";
 import { quickAddActions } from "@/server/visits/items";
@@ -88,7 +89,8 @@ export async function ItemsTab({
                 {canSeeCosts &&
                   (i.grossGrosze > 0 ? (
                     <span className={i.approvalStatus === "declined" ? "line-through" : ""}>
-                      {formatMoney(i.grossGrosze)} {tl("gross")}
+                      {formatPriceRange(i.grossGrosze, i.grossMaxGrosze)} {tl("gross")}
+                      {i.priceEstimated ? ` · ${tl("estimated")}` : ""}
                     </span>
                   ) : (
                     <span className="normal-case tracking-normal text-muted/80">{t("noPrice")}</span>
@@ -141,7 +143,7 @@ export async function ItemsTab({
           <Card>
             <p className="flex justify-between"><span>{t("totals")} {tl("net")}</span><span>{formatMoney(totals.net)}</span></p>
             <p className="flex justify-between text-muted"><span>{tl("vat")}</span><span>{formatMoney(totals.vat)}</span></p>
-            <p className="display mt-2 flex justify-between text-2xl"><span>{tl("gross")}</span><span>{formatMoney(totals.gross)}</span></p>
+            <p className="display mt-2 flex justify-between text-2xl"><span>{tl("gross")}</span><span>{formatPriceRange(totals.gross, rangeTopOf(items.filter((i) => i.approvalStatus === "approved")))}</span></p>
           </Card>
         )
       ) : (

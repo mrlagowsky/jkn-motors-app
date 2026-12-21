@@ -5,15 +5,15 @@ import { DEFAULT_EMPLOYEE_CAPABILITIES, NO_COSTS_CAPABILITIES } from "@/server/a
 import { setClock } from "@/server/clock";
 import { createCustomerWithVehicle } from "@/server/customers/service";
 import { closeDb, db } from "@/server/db/client";
-import { customerRequests, outboundMessages, quotes, reminders, serviceItems, users, visits } from "@/server/db/schema";
+import { customerRequests, outboundMessages, quotes, reminders, serviceItems, settings, users, visits } from "@/server/db/schema";
 import { stopProducer } from "@/server/jobs/boss";
-import { decideQuote, expireQuotes, quotesForStaff, recordQuoteDecision, sendQuote, withdrawQuote } from "@/server/quotes/service";
+import { decideQuote, expireQuotes, quotesBoard, quotesForStaff, recordQuoteDecision, sendQuote, withdrawQuote } from "@/server/quotes/service";
 import { addItem, updateItem } from "@/server/visits/items";
 import { customerVisitPage, getVisitForStaff, staffCounts } from "@/server/visits/queries";
 import { changeStatus, checkIn, recordScopeApproval, setDiagnosisNoVideoReason } from "@/server/visits/service";
 import { actorFor, createCustomerRow, createStaff, resetDb, seedCatalog } from "../helpers/db";
 
-const INTAKE = ["Pokrowce na fotele", "Folia na kierownicę", "Rękawiczki"];
+const INTAKE = ["Pokrowce na fotele", "Folia na kierownicę", "Dywaniki ochronne"];
 
 beforeEach(async () => {
   setClock(null);
@@ -49,8 +49,8 @@ async function world() {
 const visitRow = async (id: string) => (await db.select().from(visits).where(eq(visits.id, id)))[0];
 
 describe("online quotes (phase 3, package US-C06/C07)", () => {
-  it("initial quote: R3 first; sent to the customer; items frozen; accepting records R1 from the app and starts the repair", async () => {
-    const { A, C, visit, oil } = await world();
+  it("initial quote: R3 first; sent to the customer; items frozen; accepting records R1 from the app, tells the office and leaves the car to be planned", async () => {
+    const { A, C, visit, oil, admin } = await world();
 
     // R3: the diagnosis video (or a reason) comes before the quote.
     await expect(sendQuote(A, visit.id, { type: "initial" })).rejects.toMatchObject({ code: "rule_r3_diagnosis_video" });
@@ -74,15 +74,42 @@ describe("online quotes (phase 3, package US-C06/C07)", () => {
     const accepted = await decideQuote(C, quote.id, { accept: true });
     expect(accepted).toMatchObject({ status: "accepted", decision: { by: C.user.id, method: "app", ip: "127.0.0.1", userAgent: "vitest" } });
     const v = await visitRow(visit.id);
-    expect(v.status).toBe("in_progress");
+    // Not straight into the repair (owner 22.12.2026): the car waits until the office plans it.
+    expect(v.status).toBe("checked_in");
     expect(v.scopeApproval).toMatchObject({ method: "app", employeeId: null, customerId: C.user.id, quoteId: quote.id });
     await expect(decideQuote(C, quote.id, { accept: false })).rejects.toMatchObject({ code: "quote_not_open" });
+    // The office is told — an e-mail to the admin (no push device here), none to the mechanic's workshop view.
+    const office = await db.select().from(outboundMessages).where(eq(outboundMessages.templateKey, "quote_accepted_office"));
+    expect(office.map((m) => [m.userId, m.channel])).toEqual([[admin.id, "email"]]);
+    expect(office[0].bodyRendered).toContain("Marcin Kowalski");
+    expect(office[0].bodyRendered).toContain(`/wizyty/${visit.id}`);
+    // On "W warsztacie → Wyceny" until the repair starts; then the repair can start.
+    expect((await quotesBoard(A)).accepted.map((q) => q.id)).toEqual([quote.id]);
+    await changeStatus(A, visit.id, "in_progress");
+    expect((await quotesBoard(A)).accepted).toHaveLength(0);
+  });
+
+  it("a quote accepted by phone tells nobody; with both office channels off, an app acceptance doesn't either", async () => {
+    const { A, C, visit } = await world();
+    await setDiagnosisNoVideoReason(A, visit.id, "Widać gołym okiem");
+    const quote = await sendQuote(A, visit.id, { type: "initial" });
+    expect((await quotesBoard(A)).waiting.map((q) => q.id)).toEqual([quote.id]);
+    await recordQuoteDecision(A, quote.id, { accept: true, method: "phone" });
+    expect(await db.select().from(outboundMessages).where(eq(outboundMessages.templateKey, "quote_accepted_office"))).toHaveLength(0);
+
+    await changeStatus(A, visit.id, "in_progress");
+    await db.insert(settings).values({ key: "notifications", value: { officeQuoteAccepted: { push: false, email: false } } });
+    await addItem(A, visit.id, { name: "Pióra wycieraczek", kind: "replaced", partsNetGrosze: 8000, extraApproval: { method: "quote" } });
+    const extra = await sendQuote(A, visit.id, { type: "additional", reason: "Smugi na szybie" });
+    await decideQuote(C, extra.id, { accept: true });
+    expect(await db.select().from(outboundMessages).where(eq(outboundMessages.templateKey, "quote_accepted_office"))).toHaveLength(0);
   });
 
   it("additional quote: pending work blocks the quality check; a rejection declines it, keeps it off the bill and asks staff to call", async () => {
     const { A, C, visit } = await world();
     await setDiagnosisNoVideoReason(A, visit.id, "Widać gołym okiem");
     await decideQuote(C, (await sendQuote(A, visit.id, { type: "initial" })).id, { accept: true });
+    await changeStatus(A, visit.id, "in_progress");
 
     // Found during the repair: it waits for the customer instead of needing a phone approval.
     const extra = await addItem(A, visit.id, { name: "Tuleje wahacza", kind: "replaced", labourNetGrosze: 40000, partsNetGrosze: 20000, extraApproval: { method: "quote" } });

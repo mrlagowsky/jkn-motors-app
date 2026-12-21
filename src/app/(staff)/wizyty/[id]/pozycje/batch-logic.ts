@@ -28,6 +28,10 @@ export type BatchLine = {
   labourHours: string;
   labourNet: string;
   partsNet: string;
+  /** The top of a price range, gross ("" = one price). */
+  grossMax: string;
+  /** "Koszt szacunkowy" for the customer. */
+  priceEstimated: boolean;
   torqueConfirmed: boolean;
   /** null: from the car's interval (the server counts it the same way); set: typed by hand ("" = none). */
   due: { date: string; km: string } | null;
@@ -88,6 +92,8 @@ export function lineFromAction(action: Pick<CatalogAction, "id" | "namePl" | "de
     labourHours: "",
     labourNet: "",
     partsNet: "",
+    grossMax: "",
+    priceEstimated: false,
     torqueConfirmed: false,
     due: null,
     visible,

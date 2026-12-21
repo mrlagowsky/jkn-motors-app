@@ -36,19 +36,25 @@ export default async function ToContactPage({ searchParams }: PageProps<"/do-kon
   const sp = await searchParams;
   const tab: Tab = TABS.includes(sp.tab as Tab) ? (sp.tab as Tab) : "telefony";
   const mine = sp.moje === "1";
+  // Telefony: "Do zadzwonienia" (default) or "Zaplanowane" — call-backs set for later and snoozed rows.
+  const scheduled = tab === "telefony" && sp.widok === "zaplanowane";
   const t = await getTranslations("staff.toContact");
   const tl = await getTranslations("labels");
   const ts = await getTranslations("bookingServices");
   const td = await getTranslations("deliveryErrors");
-  const [calls, requests, issues, staff, dates] = await Promise.all([
+  const [calls, later, requests, issues, staff, dates] = await Promise.all([
     callList(actor, { mine }),
+    tab === "telefony" ? callList(actor, { mine, scheduled: true }) : Promise.resolve([] as CallRow[]),
     openRequests(actor, { mine }),
     problems(actor),
     staffDirectory(),
     tab === "prosby" ? confirmedDates(actor, { mine }) : Promise.resolve([]),
   ]);
   const nameOf = (id: string | null) => staff.find((s) => s.id === id)?.firstName ?? null;
-  const tabQuery = tab !== "telefony" ? `tab=${tab}` : "";
+  // One half of a two-way switch.
+  const segment = (active: boolean) =>
+    `inline-flex min-h-touch items-center px-4 text-[15px] font-semibold transition-colors ${active ? "bg-red/15 text-ink" : "text-muted hover:text-ink"}`;
+  const tabQuery = tab !== "telefony" ? `tab=${tab}` : scheduled ? "widok=zaplanowane" : "";
   const mineToggle = `/do-kontaktu${mine ? (tabQuery ? `?${tabQuery}` : "") : `?${tabQuery ? `${tabQuery}&` : ""}moje=1`}`;
 
   return (
@@ -70,7 +76,23 @@ export default async function ToContactPage({ searchParams }: PageProps<"/do-kon
         ]}
       />
 
+      {tab === "telefony" && (
+        <div className="mb-4 inline-flex overflow-hidden rounded-full border border-line" role="group" aria-label={t("tabCalls")}>
+          <Link href={(mine ? "/do-kontaktu?moje=1" : "/do-kontaktu") as Route} aria-current={!scheduled ? "page" : undefined} className={segment(!scheduled)}>
+            {t("callsNow")} <span className="ml-2 rounded-full bg-bg3 px-1.5 text-[12px]">{calls.length}</span>
+          </Link>
+          <Link
+            href={`/do-kontaktu?widok=zaplanowane${mine ? "&moje=1" : ""}` as Route}
+            aria-current={scheduled ? "page" : undefined}
+            className={`${segment(scheduled)} border-l border-line`}
+          >
+            {t("callsScheduled")} <span className="ml-2 rounded-full bg-bg3 px-1.5 text-[12px]">{later.length}</span>
+          </Link>
+        </div>
+      )}
+
       {tab === "telefony" &&
+        !scheduled &&
         (calls.length === 0 ? (
           <EmptyState>{t("callsEmpty")}</EmptyState>
         ) : (
@@ -80,6 +102,21 @@ export default async function ToContactPage({ searchParams }: PageProps<"/do-kon
             ))}
           </ul>
         ))}
+
+      {scheduled && (
+        <>
+          <p className="mb-3 text-[15px] text-muted">{t("scheduledHint")}</p>
+          {later.length === 0 ? (
+            <EmptyState>{t("scheduledEmpty")}</EmptyState>
+          ) : (
+            <ul className="space-y-3">
+              {later.map((row) => (
+                <CallCard key={`${row.kind}-${row.id}`} row={row} staff={staff} assigned={nameOf(row.assignedTo)} />
+              ))}
+            </ul>
+          )}
+        </>
+      )}
 
       {tab === "prosby" && (
         <div className="space-y-8">
@@ -132,6 +169,11 @@ export default async function ToContactPage({ searchParams }: PageProps<"/do-kon
                         <span className="block truncate text-[15px] text-muted">
                           {[vehicleLabel(vehicle), vehicle.plate, describeJob(r.payload.services ?? [], r.payload.what, (k) => ts(k))].filter(Boolean).join(" · ")}
                         </span>
+                        {r.payload.proposal && !missed && (
+                          <span className={`block text-[15px] font-semibold ${r.payload.proposal.acceptedAt ? "text-success" : "text-warning"}`}>
+                            {r.payload.proposal.acceptedAt ? t("proposalAcceptedShort") : t("proposalWaitingShort")}
+                          </span>
+                        )}
                       </span>
                       <ChevronRightIcon className="shrink-0 text-muted" />
                     </Link>
@@ -195,6 +237,7 @@ async function CallCard({ row, staff, assigned }: { row: CallRow; staff: { id: s
   const due = [row.due ? day(row.due) : null, row.dueKm != null ? formatKm(row.dueKm) : null].filter(Boolean).join(" · ");
   return (
     <Card as="li" className={row.state === "overdue" ? "border-danger/50" : row.vipCall ? "border-red/60" : ""}>
+      {row.scheduledOn && <p className="mb-1 font-bold text-warning">{t("scheduledOn", { date: day(row.scheduledOn) })}</p>}
       <p className="label mb-1 flex flex-wrap gap-x-2 text-muted">
         {row.vip && <span className="font-bold text-red2">VIP</span>}
         <span className={row.state === "overdue" ? "text-danger" : ""}>{t(`states.${row.state}`)}</span>

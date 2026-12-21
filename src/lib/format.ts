@@ -58,6 +58,12 @@ export function formatMoney(grosze: number | null | undefined): string {
   return `${nbsp(moneyFmt.format(grosze / 100))} zł`;
 }
 
+/** A price or a price range: "1 200,00 zł", or "1 200,00–1 800,00 zł" when the top lies above it. */
+export function formatPriceRange(grosze: number, maxGrosze: number | null | undefined): string {
+  if (maxGrosze == null || maxGrosze <= grosze) return formatMoney(grosze);
+  return `${nbsp(moneyFmt.format(grosze / 100))}–${nbsp(moneyFmt.format(maxGrosze / 100))} zł`;
+}
+
 /** 12345 → "12 345". */
 export function formatInt(n: number): string {
   return nbsp(intFmt.format(n));

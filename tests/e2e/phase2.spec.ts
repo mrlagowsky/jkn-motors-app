@@ -30,7 +30,7 @@ async function workingDayAfter(min: number) {
 
 const ddmm = (day: string) => `${day.slice(8, 10)}.${day.slice(5, 7)}.${day.slice(0, 4)}`;
 
-test("Scenario 4: a reminder without consent reaches the call list; the customer books from Terminy; staff confirm the date", async ({ page, browser }) => {
+test("Scenario 4: a reminder without consent reaches the call list; the customer books from the car's page; staff confirm the date", async ({ page, browser }) => {
   const h = await helpers();
   const { addDaysToDay, warsawDay } = await import("@/lib/calendar");
   const kuba = await h.createStaff({ email: "kuba@e2e.test", role: "admin", firstName: "Kuba" });
@@ -53,11 +53,13 @@ test("Scenario 4: a reminder without consent reaches the call list; the customer
   await expect(row).toContainText("Ewa");
   await expect(row.getByRole("link", { name: "Zadzwoń" })).toHaveAttribute("href", "tel:+48600800900");
 
-  // Ewa books from Terminy, with the reminder filled in.
+  // Ewa books from her car's page with the one "Umów wizytę" button: what is due is filled in.
   const customer = await newPhone(browser);
   await customerSignIn(customer.page, "600 800 900");
   await customer.page.goto("/terminy");
-  await customer.page.locator("li").filter({ hasText: "Wymiana opon na zimowe" }).getByRole("link", { name: "Umów" }).click();
+  await expect(customer.page.locator("li").filter({ hasText: "Wymiana opon na zimowe" }).getByRole("link", { name: "Umów" })).toHaveCount(0);
+  await customer.page.goto(`/garaz/${vehicle.id}`);
+  await customer.page.getByRole("link", { name: "Umów wizytę", exact: true }).click();
   await expect(customer.page.getByLabel("Opisz krótko, co się dzieje (opcjonalnie)")).toHaveValue("Wymiana opon na zimowe");
   const day = await workingDayAfter(3);
   await customer.page.getByLabel("Dzień 1").fill(day);

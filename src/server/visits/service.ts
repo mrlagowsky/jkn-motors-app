@@ -5,6 +5,7 @@ import { toKm, vehicleLabel } from "@/lib/vehicle";
 import { recordAudit } from "../audit/log";
 import { assertAdmin, assertCapability, assertStaff, auditContext, type Actor } from "../authz/actor";
 import { attachVisit } from "../booking/service";
+import { attachRequestDate } from "../requests/service";
 import { hasCapability } from "../authz/capabilities";
 import { now } from "../clock";
 import { db, type Tx } from "../db/client";
@@ -18,7 +19,10 @@ import {
   visitCounters,
   visits,
   visitStatusChanges,
+  OLD_PARTS_CHOICES,
   type Approval,
+  type IntakeProtocol,
+  type OldPartsChoice,
 } from "../db/schema";
 import { DomainError, validationError } from "../errors";
 import { notifyCustomer } from "../notify/service";
@@ -33,6 +37,7 @@ import {
   partsShownBlocker,
   qualityCheckBlocker,
   transitionBlocker,
+  type Flow,
   type VisitStatus,
 } from "./rules";
 
@@ -119,7 +124,7 @@ async function notifyStatus(
   extra: { parts?: string | null; partsEta?: string | null } = {},
 ) {
   if (visit.isBackfill) return;
-  const { notifyStatuses } = await getSettings("notifications", tx);
+  const { notifyStatuses, readySms } = await getSettings("notifications", tx);
   if (!notifyStatuses.includes(to)) return;
   const business = await getSettings("business", tx);
   const key = to === "checked_in" || to === "waiting_parts" || to === "ready" ? `visit_${to}` : "visit_status_changed";
@@ -136,6 +141,8 @@ async function notifyStatus(
     path: customerVisitPath(vehicle.id, visit.id),
     scope: { type: "visit", visitId: visit.id },
     senderId: actorId,
+    // "Gotowe do odbioru" also by SMS, next to push/e-mail (owner 15.12.2026; Ustawienia → Powiadomienia).
+    alsoSms: to === "ready" && readySms,
   });
   if (ids.length) await tx.update(visitStatusChanges).set({ notified: true }).where(eq(visitStatusChanges.id, changeId));
 }
@@ -152,6 +159,10 @@ export type CheckInInput = {
   backfill?: { date: string; externalWorkshopName?: string | null } | null;
   /** The booking the car came for (phase 3): it is marked as arrived. */
   appointmentId?: string | null;
+  /** The date confirmed on a request the car came for (also early): it is marked as arrived. */
+  requestId?: string | null;
+  /** The customer's choices at check-in (owner feedback 15.12.2026). */
+  protocol?: IntakeProtocolForm | null;
 };
 
 /** The customer whose ownership period (vehicle_ownerships) covers `at`, if any. */
@@ -228,6 +239,7 @@ export async function checkIn(
         intakeChecklist: input.intakeChecked?.length
           ? { checked: input.intakeChecked, by: actor.user.id, at: now().toISOString() }
           : null,
+        intakeProtocol: input.protocol && !backfill ? intakeProtocolFrom(input.protocol, actor.user.id) : null,
         assignedEmployeeIds: assigned,
         isBackfill: !!backfill,
         externalWorkshopName: backfill?.externalWorkshopName?.trim() || null,
@@ -236,6 +248,7 @@ export async function checkIn(
       .returning();
     const changeId = await writeChange(tx, visit.id, null, status, actor.user.id, backfill ? "Wpis historyczny" : null);
     if (input.appointmentId && !backfill) await attachVisit(tx, input.appointmentId, vehicleId, visit.id);
+    else if (input.requestId && !backfill) await attachRequestDate(tx, input.requestId, vehicleId, visit.id);
     if (input.mileage) {
       await addMileageReading(tx, {
         vehicleId,
@@ -250,7 +263,17 @@ export async function checkIn(
       entity: "visit",
       entityId: visit.id,
       action: backfill ? "backfill" : "check_in",
-      after: { number, vehicleId, mileageKm, eta: visit.eta, assigned, externalWorkshopName: visit.externalWorkshopName },
+      after: {
+        number,
+        vehicleId,
+        mileageKm,
+        eta: visit.eta,
+        assigned,
+        externalWorkshopName: visit.externalWorkshopName,
+        appointmentId: backfill ? null : (input.appointmentId ?? null),
+        requestId: backfill || input.appointmentId ? null : (input.requestId ?? null),
+        intakeProtocol: visit.intakeProtocol,
+      },
     });
     if (hooks.inTransaction) await hooks.inTransaction(tx, visit);
     if (!backfill) await notifyStatus(tx, visit, vehicle, "checked_in", changeId, actor.user.id);
@@ -330,6 +353,39 @@ export async function setIntakeChecklist(actor: Actor, visitId: string, checked:
       before: visit.intakeChecklist,
       after: value,
     });
+  });
+}
+
+// ---------------------------------------------------------- intake protocol
+
+/** The protocol's choices as a form sends them: "yes" / "no" / "" (not agreed yet). */
+export type IntakeProtocolForm = { testDrive: string; wash: string; oldParts: string; dirty: boolean; notes: string };
+
+const yesNo = (v: string): boolean | null => (v === "yes" ? true : v === "no" ? false : null);
+
+/** The customer's choices (owner feedback 15.12.2026); unknown values count as "not agreed yet". */
+export function intakeProtocolFrom(f: IntakeProtocolForm, actorId: string): IntakeProtocol {
+  return {
+    testDrive: yesNo(f.testDrive),
+    wash: yesNo(f.wash),
+    oldParts: (OLD_PARTS_CHOICES as readonly string[]).includes(f.oldParts) ? (f.oldParts as OldPartsChoice) : null,
+    dirty: f.dirty,
+    notes: f.notes.trim().slice(0, 2000) || null,
+    by: actorId,
+    at: now().toISOString(),
+  };
+}
+
+/** Change the intake protocol of an open zlecenie (the customer changed their mind, a call). Audited. */
+export async function setIntakeProtocol(actor: Actor, visitId: string, form: IntakeProtocolForm) {
+  assertStaff(actor);
+  await db.transaction(async (tx) => {
+    const { visit } = await lockVisit(tx, visitId);
+    assertEditable(actor, visit);
+    if (visit.isBackfill) throw new DomainError("invalid_state");
+    const value = intakeProtocolFrom(form, actor.user.id);
+    await tx.update(visits).set({ intakeProtocol: value }).where(eq(visits.id, visitId));
+    await recordAudit(tx, auditContext(actor), { entity: "visit", entityId: visitId, action: "intake_protocol", before: visit.intakeProtocol, after: value });
   });
 }
 
@@ -450,6 +506,12 @@ export async function diagnosisFacts(tx: Tx, visit: Pick<Visit, "id" | "status">
   return { diagnosed, hasDiagnosisVideo: diagnosed ? await hasDiagnosisVideo(tx, visit.id) : false };
 }
 
+/** The optional steps of a zlecenie (settings "workflow", owner feedback 15.12.2026). */
+export async function getFlow(conn: Parameters<typeof getSettings>[1] = db): Promise<Flow> {
+  const w = await getSettings("workflow", conn);
+  return { diagnosis: w.diagnosisStep, qualityCheck: w.qualityCheckStep };
+}
+
 async function pendingItemCount(tx: Tx, visitId: string) {
   const rows = await tx
     .select({ id: serviceItems.id })
@@ -472,6 +534,7 @@ export async function changeStatus(
     const { visit, vehicle } = await lockVisit(tx, visitId);
     if (visit.lockedAt || visit.isBackfill) throw new DomainError("visit_locked");
     const { intake } = await getSettings("checklists", tx);
+    const flow = await getFlow(tx);
     const blocker = transitionBlocker({
       from: visit.status,
       to,
@@ -480,7 +543,8 @@ export async function changeStatus(
       hasScopeApproval: !!visit.scopeApproval,
       ...(AFTER_DIAGNOSIS.includes(to) ? await diagnosisFacts(tx, visit) : { diagnosed: false, hasDiagnosisVideo: false }),
       hasNoVideoReason: !!visit.diagnosisNoVideoReason?.trim(),
-      pendingItems: to === "quality_check" ? await pendingItemCount(tx, visitId) : 0,
+      pendingItems: to === "quality_check" || to === "ready" ? await pendingItemCount(tx, visitId) : 0,
+      flow,
     });
     if (blocker) throw new DomainError(blocker, { from: visit.status, to });
     const comment = to === "waiting_parts" && input.parts ? [input.parts, input.comment].filter(Boolean).join(" — ") : input.comment;
@@ -590,24 +654,29 @@ export async function handOver(
     if (!Number.isFinite(outKm) || outKm < 0 || (visit.mileageInKm != null && outKm < visit.mileageInKm)) {
       throw validationError([{ field: "mileageOut", code: "invalid_mileage" }]);
     }
-    const replaced = await tx
-      .select({ id: serviceItems.id })
-      .from(serviceItems)
-      .where(and(eq(serviceItems.visitId, visitId), eq(serviceItems.kind, "replaced"), eq(serviceItems.approvalStatus, "approved")))
-      .limit(1);
-    const blocker = partsShownBlocker({
-      hasReplacedItems: replaced.length > 0,
-      partsShown: input.partsShown,
-      notShownReason: input.partsNotShownReason ?? null,
-    });
-    if (blocker) throw new DomainError(blocker);
+    // R6 only while the admin asks for it (owner 15.12.2026: old parts follow the intake protocol instead).
+    const { partsShownRequired } = await getSettings("checklists", tx);
+    if (partsShownRequired) {
+      const replaced = await tx
+        .select({ id: serviceItems.id })
+        .from(serviceItems)
+        .where(and(eq(serviceItems.visitId, visitId), eq(serviceItems.kind, "replaced"), eq(serviceItems.approvalStatus, "approved")))
+        .limit(1);
+      const blocker = partsShownBlocker({
+        hasReplacedItems: replaced.length > 0,
+        partsShown: input.partsShown,
+        notShownReason: input.partsNotShownReason ?? null,
+      });
+      if (blocker) throw new DomainError(blocker);
+    }
     const at = now();
     const next = {
       status: "delivered" as const,
       deliveredAt: at,
       lockedAt: at,
       mileageOutKm: outKm,
-      partsShown: input.partsShown,
+      // Not asked (R6 off): nothing is recorded either way.
+      partsShown: partsShownRequired || input.partsShown ? input.partsShown : null,
       partsNotShownReason: input.partsShown ? null : input.partsNotShownReason?.trim() || null,
       summaryForCustomer: input.summary?.trim() || null,
     };
@@ -621,7 +690,8 @@ export async function handOver(
       customerId: visit.customerId,
       templateKey: "visit_summary",
       vars: { pojazd: vehicleLabel(vehicle) },
-      path: customerVisitPath(vehicle.id, visit.id),
+      // "Terminy kolejnych przeglądów znajdziesz tutaj" — the link opens Terminy (owner 15.12.2026).
+      path: "/terminy",
       scope: { type: "visit", visitId },
       senderId: actor.user.id,
     });

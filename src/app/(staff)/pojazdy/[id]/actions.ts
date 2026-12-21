@@ -4,7 +4,7 @@ import { getTranslations } from "next-intl/server";
 import { redirect } from "next/navigation";
 import { isWorkshopView } from "@/lib/capabilities";
 import { dynamicRoute, requireStaff } from "@/server/auth/next";
-import { intOrNull, mileageOrNull, moneyOrNull, readVehicleInput } from "@/server/form-input";
+import { intOrNull, mileageOrNull, moneyOrNull, readIntakeProtocol, readVehicleInput } from "@/server/form-input";
 import { setCoverPhoto } from "@/server/media/service";
 import { createManualReminder } from "@/server/reminders/service";
 import { setVehicleArchived, updateVehicle } from "@/server/vehicles/service";
@@ -57,8 +57,10 @@ export async function checkInAction(_prev: FormState, form: FormData): Promise<F
       eta: workshop ? null : str(form, "eta") || null,
       assignedEmployeeIds: workshop ? [actor.user.id] : form.getAll("assigned").filter((v): v is string => typeof v === "string"),
       intakeChecked: form.getAll("intake").filter((v): v is string => typeof v === "string"),
-      // "Nie łącz z rezerwacją": the booking stays as it is.
+      // "Nie łącz z rezerwacją": the booking (or the date confirmed on a request) stays as it is.
       appointmentId: bool(form, "noBooking") ? null : str(form, "appointmentId") || null,
+      requestId: bool(form, "noBooking") ? null : str(form, "requestId") || null,
+      protocol: readIntakeProtocol(form),
     });
     visitId = visit.id;
   } catch (err) {

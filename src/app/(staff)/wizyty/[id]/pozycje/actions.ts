@@ -33,6 +33,9 @@ function readItem(form: FormData): ItemInput {
     labourHours: num(decimalOrNull(str(form, "labourHours")), "labourHours"),
     labourNetGrosze: num(moneyOrNull(str(form, "labourNet")), "labourNetGrosze"),
     partsNetGrosze: num(moneyOrNull(str(form, "partsNet")), "partsNetGrosze"),
+    // Price range (owner 15.12.2026): the gross top, and whether the price is an estimate.
+    grossMaxGrosze: num(moneyOrNull(str(form, "grossMax")), "grossMax"),
+    priceEstimated: bool(form, "priceEstimated"),
     vatRate: num(decimalOrNull(str(form, "vatRate")), "vatRate"),
     // Always explicit: an empty choice means nobody yet (proposed work) or unknown (a past record),
     // never the employee typing it in (what the domain assumes when it is left out).

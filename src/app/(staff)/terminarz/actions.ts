@@ -14,6 +14,7 @@ import {
   removeClosure,
   rescheduleAppointment,
 } from "@/server/booking/service";
+import { bookDateForCustomer } from "@/server/requests/service";
 import { formError, str, type FormState } from "@/server/actions";
 
 /** The day and hour fields ("" hour: the customer comes some time during opening hours). */
@@ -48,6 +49,29 @@ export async function staffBookAction(_prev: FormState, form: FormData): Promise
     return formError(err);
   }
   redirect(dynamicRoute(`/terminarz/${id}`));
+}
+
+/**
+ * A date for a customer who called, while the Terminarz with bays is off
+ * (owner 22.12.2026): confirmed at once; the request's page moves or cancels it.
+ */
+export async function staffBookDateAction(_prev: FormState, form: FormData): Promise<FormState> {
+  const actor = await requireStaff();
+  let id: string;
+  try {
+    const row = await bookDateForCustomer(actor, {
+      vehicleId: str(form, "vehicleId"),
+      services: form.getAll("services").filter((v): v is string => typeof v === "string"),
+      what: str(form, "what"),
+      note: str(form, "note") || null,
+      day: str(form, "day"),
+      time: str(form, "time"),
+    });
+    id = row.id;
+  } catch (err) {
+    return formError(err);
+  }
+  redirect(dynamicRoute(`/do-kontaktu/prosby/${id}?umowiono=1`));
 }
 
 export async function staffRescheduleAction(_prev: FormState, form: FormData): Promise<FormState> {

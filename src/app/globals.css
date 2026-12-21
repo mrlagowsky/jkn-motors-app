@@ -262,6 +262,23 @@
   }
 }
 
+/* Printouts (the intake protocol): only the sheet, black on white; the app's chrome stays off paper. */
+@media print {
+  body:has(.print-sheet) {
+    background: #fff !important;
+    color: #000 !important;
+  }
+  body:has(.print-sheet) *:not(:has(.print-sheet)):not(.print-sheet):not(.print-sheet *) {
+    display: none !important;
+  }
+  .print-sheet,
+  .print-sheet * {
+    color: #000 !important;
+    background: transparent !important;
+    border-color: #000 !important;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

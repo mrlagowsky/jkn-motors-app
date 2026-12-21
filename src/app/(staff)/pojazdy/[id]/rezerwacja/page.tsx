@@ -13,7 +13,7 @@ import { bookingConfig, listBays } from "@/server/booking/service";
 import { now } from "@/server/clock";
 import { isDomainError } from "@/server/errors";
 import { getVehicleForStaff } from "@/server/vehicles/service";
-import { staffBookAction } from "../../../terminarz/actions";
+import { staffBookAction, staffBookDateAction } from "../../../terminarz/actions";
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getTranslations("booking");
@@ -26,7 +26,9 @@ const LENGTHS = [1, 2, 3, 4, 6, 10, 20];
 /**
  * Booking made by staff (US-S01): what the car needs, the day and hour (or
  * none yet), a bay or none, and — for long jobs such as a renovation — how
- * long it holds the bay. The customer is told at once.
+ * long it holds the bay. The customer is told at once. Without the Terminarz
+ * (no booking days set) the office still books a customer who called: a
+ * confirmed date with an hour (owner 22.12.2026).
  */
 export default async function StaffBookingPage({ params }: PageProps<"/pojazdy/[id]/rezerwacja">) {
   const actor = await requireOfficeView();
@@ -47,7 +49,7 @@ export default async function StaffBookingPage({ params }: PageProps<"/pojazdy/[
 
   return (
     <Page narrow>
-      <ScreenHeader eyebrow={`${vehicle.make} ${vehicle.model}${vehicle.plate ? ` · ${vehicle.plate}` : ""}${owner ? ` · ${owner.firstName} ${owner.lastName}` : ""}`.trim()} title={t("newTitle")} lead={t("newLead")} />
+      <ScreenHeader eyebrow={`${vehicle.make} ${vehicle.model}${vehicle.plate ? ` · ${vehicle.plate}` : ""}${owner ? ` · ${owner.firstName} ${owner.lastName}` : ""}`.trim()} title={t("newTitle")} lead={config.enabled ? t("newLead") : undefined} />
       {!owner ? (
         // A car without an owner can't be booked (vehicle_no_owner): attach it first.
         <Notice tone="warning">
@@ -57,12 +59,34 @@ export default async function StaffBookingPage({ params }: PageProps<"/pojazdy/[
           )}
         </Notice>
       ) : !config.enabled ? (
-        <Notice tone="warning">
-          {t("disabled")}{" "}
+        // Without the Terminarz (no booking days set): a confirmed date, as when answering a request (owner 22.12.2026).
+        <div className="space-y-4">
+          <Notice tone="info">{t("dateOnlyLead")}</Notice>
+          <ActionForm action={staffBookDateAction} submitLabel={t("dateOnlySubmit")} variant="primary">
+            <input type="hidden" name="vehicleId" value={vehicle.id} />
+            <fieldset>
+              <legend className="label mb-1 text-muted">{t("services")}</legend>
+              <div className="grid sm:grid-cols-2">
+                {BOOKING_SERVICES.map((s) => (
+                  <Checkbox key={s} id={`service-${s}`} name="services" value={s} label={ts(s)} />
+                ))}
+              </div>
+              <GroupError name="services" />
+            </fieldset>
+            <TextArea id="what" name="what" label={t("what")} rows={2} />
+            <div className="grid grid-cols-[1fr_auto] gap-2">
+              <Field id="day" name="day" type="date" min={warsawDay(now())} label={t("day")} defaultValue={tomorrow} />
+              <Field id="time" name="time" type="time" label={t("hour")} defaultValue="09:00" />
+            </div>
+            <TextArea id="note" name="note" label={t("note")} rows={2} />
+          </ActionForm>
           {actor.user.role === "admin" && (
-            <Link href={"/admin/ustawienia" as Route} className="font-semibold underline underline-offset-4">{t("openSettings")}</Link>
+            <p className="text-[15px] text-muted">
+              {t("dateOnlyAdmin")}{" "}
+              <Link href={"/admin/ustawienia" as Route} className="font-semibold text-ink underline underline-offset-4">{t("openSettings")}</Link>
+            </p>
           )}
-        </Notice>
+        </div>
       ) : (
         <ActionForm action={staffBookAction} submitLabel={t("submit")} variant="primary">
           <input type="hidden" name="vehicleId" value={vehicle.id} />

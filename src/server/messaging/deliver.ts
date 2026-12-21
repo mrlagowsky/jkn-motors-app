@@ -8,6 +8,7 @@ import { customerProfiles, outboundMessages, pushSubscriptions, users } from "..
 import { outboxEnabled } from "../env";
 import { channelAllowed, MILEAGE_REQUEST_TEMPLATE, prefTypeForTemplate } from "../notify/prefs";
 import { createShortLink } from "../notify/short-links";
+import { STAFF_TEMPLATE_KEYS } from "../notify/staff";
 import { getSettings } from "../settings/service";
 import { channelLive } from "./channels";
 import { renderEmailHtml } from "./email-html";
@@ -186,6 +187,8 @@ async function deliverPush(msg: Message): Promise<string> {
  */
 async function fallback(msg: Message, replaces: boolean): Promise<boolean> {
   if (msg.kind !== "operational" || !msg.userId || msg.channel === "email") return false;
+  // A message for the team (a push to the office): it went by the channels the admin chose, or not at all.
+  if (msg.templateKey && STAFF_TEMPLATE_KEYS.has(msg.templateKey)) return false;
   const [user] = await db
     .select({ email: users.email, phone: users.phone, status: users.status, prefs: customerProfiles.notificationPrefs })
     .from(users)

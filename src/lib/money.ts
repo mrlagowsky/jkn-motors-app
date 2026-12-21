@@ -19,6 +19,15 @@ export function sumTotals(items: { labourNetGrosze: number; partsNetGrosze: numb
   return { net, vat: gross - net, gross };
 }
 
+/**
+ * The top of the items' total when some are priced as a range ("od … do …", owner 15.12.2026):
+ * each line's top, or its gross for a single price; null when no line has a range.
+ */
+export function rangeTopOf(items: { grossGrosze: number; grossMaxGrosze?: number | null }[]): number | null {
+  if (!items.some((i) => i.grossMaxGrosze != null && i.grossMaxGrosze > i.grossGrosze)) return null;
+  return items.reduce((a, i) => a + Math.max(i.grossGrosze, i.grossMaxGrosze ?? 0), 0);
+}
+
 /** 0 grosze = price not entered (F4): never shown to the customer. */
 export const priceOrNull = (grosze: number): number | null => (grosze > 0 ? grosze : null);
 

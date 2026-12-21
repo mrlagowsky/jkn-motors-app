@@ -23,6 +23,8 @@ const blank: ItemDraft = {
   labourNet: "",
   partsNet: "",
   vatRate: "23",
+  grossMax: "",
+  priceEstimated: false,
   performedBy: "",
   performedAt: "2026-11-18",
   torqueConfirmed: false,

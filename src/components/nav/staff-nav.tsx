@@ -32,7 +32,7 @@ const under = (pathname: string, href: string) => pathname === href || pathname.
  * Staff bottom navigation in the lower third, within thumb reach (spec §9).
  * The red centre button: in the workshop view it goes straight to "Przyjmij
  * auto" (/przyjecie); in the office view it opens a menu with "Przyjmij auto"
- * first, then "Nowy klient" (customers.create) and "Szybkie zdjęcie".
+ * first, then "Umów wizytę", "Nowy klient" (customers.create) and "Szybkie zdjęcie".
  */
 export function StaffNav({ mode, canCreateCustomers }: { mode: "workshop" | "office"; canCreateCustomers: boolean }) {
   const t = useTranslations("nav.staff");
@@ -111,6 +111,8 @@ export function StaffNav({ mode, canCreateCustomers }: { mode: "workshop" | "off
                   {(
                     [
                       ["newVisit", "/przyjecie", true],
+                      // A customer on the phone: find the car and give a date (owner 22.12.2026).
+                      ["book", "/terminarz/umow", true],
                       ["newCustomer", "/nowy-klient", canCreateCustomers],
                       ["quickPhoto", "/szybkie-zdjecie", true],
                     ] as const

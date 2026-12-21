@@ -34,6 +34,10 @@ export type ItemLineInput = {
   /** Explicit labour amount; when null, hours × configured rate (if known). */
   labourNetGrosze?: number | null;
   partsNetGrosze?: number | null;
+  /** The top of a price range, gross ("od … do …", owner 15.12.2026); null = one price. Above the line's gross. */
+  grossMaxGrosze?: number | null;
+  /** The price is an estimate ("szacowany koszt robocizny"), said so to the customer. */
+  priceEstimated?: boolean;
   torqueConfirmed?: boolean;
   /** undefined = from the car's effective interval (nextDueFor); null = cleared. */
   nextDueDate?: string | null;
@@ -81,6 +85,7 @@ function validateLine(input: ItemLineInput, at: (field: string) => string) {
   for (const [f, v] of [
     ["labourNetGrosze", input.labourNetGrosze],
     ["partsNetGrosze", input.partsNetGrosze],
+    ["grossMaxGrosze", input.grossMaxGrosze],
   ] as const) {
     if (v != null && (!Number.isInteger(v) || v < 0 || v > 100_000_000)) issues.push({ field: at(f), code: "invalid_amount" });
   }
@@ -162,7 +167,28 @@ async function assertRecommendation(tx: Tx, vehicleId: string, recommendationId:
 
 type Pricing = Settings<"pricing">;
 
-function computeMoney(pricing: Pricing, actor: Actor, input: Pick<ItemInput, "labourHours" | "labourNetGrosze" | "partsNetGrosze" | "vatRate">, previous?: typeof serviceItems.$inferSelect) {
+/**
+ * The line's money: net amounts, VAT, the gross, and an optional range top. The range top must lie
+ * above the gross (else `field` gets "max_below_min"); without a gross there is no range either.
+ */
+function computeMoney(
+  pricing: Pricing,
+  actor: Actor,
+  input: Pick<ItemInput, "labourHours" | "labourNetGrosze" | "partsNetGrosze" | "vatRate" | "grossMaxGrosze" | "priceEstimated">,
+  previous?: typeof serviceItems.$inferSelect,
+  field = "grossMax",
+) {
+  const net = netMoney(pricing, actor, input, previous);
+  const grossGrosze = grossOf(net.labourNetGrosze + net.partsNetGrosze, net.vatRate);
+  if (!hasCapability(actor.user, "costs.edit")) {
+    return { ...net, grossGrosze, grossMaxGrosze: previous?.grossMaxGrosze ?? null, priceEstimated: previous?.priceEstimated ?? false };
+  }
+  const max = input.grossMaxGrosze ?? null;
+  if (max != null && max <= grossGrosze) throw validationError([{ field, code: "max_below_min" }]);
+  return { ...net, grossGrosze, grossMaxGrosze: max, priceEstimated: !!input.priceEstimated };
+}
+
+function netMoney(pricing: Pricing, actor: Actor, input: Pick<ItemInput, "labourHours" | "labourNetGrosze" | "partsNetGrosze" | "vatRate">, previous?: typeof serviceItems.$inferSelect) {
   // Without costs.edit, money fields are kept (update) or left empty (create).
   if (!hasCapability(actor.user, "costs.edit")) {
     return {
@@ -295,7 +321,7 @@ export async function insertItems(
     // The car's own interval (F7) where it has one, else the catalogue's.
     const effective = action ? withVehicleIntervals([action], overrides)[0] : null;
     const due = nextDueFor({ performedDay, mileageInKm: visit.mileageInKm }, effective);
-    const money = computeMoney(pricing, actor, { ...l, vatRate: shared.vatRate });
+    const money = computeMoney(pricing, actor, { ...l, vatRate: shared.vatRate }, undefined, fieldOf(i, "grossMax"));
     return {
       visitId: visit.id,
       vehicleId: visit.vehicleId,
@@ -307,7 +333,6 @@ export async function insertItems(
       description: l.description?.trim() || null,
       parts: l.parts,
       ...money,
-      grossGrosze: grossOf(money.labourNetGrosze + money.partsNetGrosze, money.vatRate),
       performedBy,
       performedAt,
       torqueConfirmed: !!l.torqueConfirmed,
@@ -502,7 +527,6 @@ export async function updateItem(actor: Actor, itemId: string, input: ItemInput)
       description: input.description?.trim() || null,
       parts,
       ...money,
-      grossGrosze: grossOf(money.labourNetGrosze + money.partsNetGrosze, money.vatRate),
       performedBy,
       performedAt: input.performedAt ? new Date(`${input.performedAt}T12:00:00Z`) : before.performedAt,
       torqueConfirmed: !!input.torqueConfirmed,

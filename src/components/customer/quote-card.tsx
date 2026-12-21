@@ -8,7 +8,7 @@ import { ActionForm } from "@/components/ui/action-form";
 import { buttonClass } from "@/components/ui/button-styles";
 import { TextArea } from "@/components/ui/field";
 import { Card, Notice } from "@/components/ui/layout";
-import { formatDate, formatMoney } from "@/lib/format";
+import { formatDate, formatMoney, formatPriceRange } from "@/lib/format";
 import type { visitViewForCustomer } from "@/server/visits/queries";
 
 type View = Awaited<ReturnType<typeof visitViewForCustomer>>;
@@ -26,6 +26,7 @@ const day = (d: string) => d.split("-").reverse().join(".");
 export async function QuoteCards({ view, part }: { view: View; part: "open" | "history" }) {
   const t = await getTranslations("quotes");
   const tl = await getTranslations("labels");
+  const tv = await getTranslations("customerVisit");
   const open = part === "open" ? view.quotes.filter((q) => q.status === "sent") : [];
   const past = part === "history" ? view.quotes.filter((q) => q.status !== "sent") : [];
   if (open.length === 0 && past.length === 0) return null;
@@ -39,9 +40,11 @@ export async function QuoteCards({ view, part }: { view: View; part: "open" | "h
           <li key={l.itemId} className="py-3">
             <p className="flex justify-between gap-3">
               <span className="font-semibold">{l.name}</span>
-              {l.gross != null && <span className="shrink-0 tabular-nums">{formatMoney(l.gross)}</span>}
+              {l.gross != null && <span className="shrink-0 text-right tabular-nums">{formatPriceRange(l.gross, l.grossMax)}</span>}
             </p>
-            <p className="text-[15px] text-muted">{[tl(`kindsPlanned.${l.kind}`), l.component].filter(Boolean).join(" · ")}</p>
+            {/* No kind word for "other": "Inne" says nothing to a customer (owner 15.12.2026). */}
+            <p className="text-[15px] text-muted">{[l.kind === "other" ? null : tl(`kindsPlanned.${l.kind}`), l.component].filter(Boolean).join(" · ")}</p>
+            {l.estimated && <p className="text-[13px] text-warning">{tv("estimated")}</p>}
             {l.description && <p className="text-[15px]">{l.description}</p>}
             {l.net != null && <p className="text-[13px] text-muted">{formatMoney(l.net)} {tl("net")} · {tl("vat")} {l.vatRate}%</p>}
           </li>
@@ -51,7 +54,8 @@ export async function QuoteCards({ view, part }: { view: View; part: "open" | "h
         <div className="mt-3 border-t border-line pt-3">
           {q.net != null && <p className="flex justify-between text-muted"><span>{tl("net")}</span><span>{formatMoney(q.net)}</span></p>}
           {q.vat != null && <p className="flex justify-between text-muted"><span>{tl("vat")}</span><span>{formatMoney(q.vat)}</span></p>}
-          <p className="display mt-1 flex justify-between text-2xl"><span>{tl("gross")}</span><span>{formatMoney(q.gross)}</span></p>
+          <p className="display mt-1 flex justify-between text-2xl"><span>{tl("gross")}</span><span>{formatPriceRange(q.gross, q.grossMax)}</span></p>
+          {q.grossMax != null && <p className="mt-1 text-[13px] text-muted">{tv("rangeNote")}</p>}
         </div>
       )}
     </>
@@ -95,7 +99,7 @@ export async function QuoteCards({ view, part }: { view: View; part: "open" | "h
               <li key={q.id} className="py-3">
                 <p className="flex justify-between gap-3">
                   <span className="font-semibold">{q.type === "initial" ? t("c_historyInitial") : t("c_historyAdditional")}</span>
-                  {q.gross != null && <span className="shrink-0 tabular-nums">{formatMoney(q.gross)}</span>}
+                  {q.gross != null && <span className="shrink-0 tabular-nums">{formatPriceRange(q.gross, q.grossMax)}</span>}
                 </p>
                 <p className={q.status === "accepted" ? "text-success" : "text-muted"}>
                   {q.status === "accepted"

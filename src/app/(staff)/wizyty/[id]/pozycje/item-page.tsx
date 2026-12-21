@@ -60,6 +60,8 @@ export async function ItemPage({ visitId, itemId, actionId, duplicateOf }: { vis
         labourNet: canEditCosts && source.labourNetGrosze ? moneyToInput(source.labourNetGrosze) : "",
         partsNet: canEditCosts && source.partsNetGrosze ? moneyToInput(source.partsNetGrosze) : "",
         vatRate: String(source.vatRate ?? pricing.defaultVatRate),
+        grossMax: canEditCosts && source.grossMaxGrosze ? moneyToInput(source.grossMaxGrosze) : "",
+        priceEstimated: source.priceEstimated,
         performedBy: itemId ? source.performedBy ?? "" : defaults.performedBy,
         // F5: a historic entry's pozycje keep their date; the form shows it, never sends it.
         performedAt: visit.isBackfill ? "" : itemId ? (source.performedAt ? warsawDay(source.performedAt) : "") : defaults.performedAt,
@@ -84,6 +86,8 @@ export async function ItemPage({ visitId, itemId, actionId, duplicateOf }: { vis
         labourNet: "",
         partsNet: "",
         vatRate: String(pricing.defaultVatRate),
+        grossMax: "",
+        priceEstimated: false,
         performedBy: defaults.performedBy,
         performedAt: visit.isBackfill ? "" : defaults.performedAt,
         torqueConfirmed: false,

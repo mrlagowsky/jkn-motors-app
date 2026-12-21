@@ -4,7 +4,7 @@ import { getTranslations } from "next-intl/server";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { dynamicRoute, requireCustomer } from "@/server/auth/next";
-import { askForNewDate, cancelConfirmedDate } from "@/server/requests/service";
+import { acceptProposedDate, askForNewDate, cancelConfirmedDate } from "@/server/requests/service";
 import { formError, str, type FormState } from "@/server/actions";
 
 /** "Odwołaj" on a date confirmed on the customer's request (up to the change deadline). */
@@ -15,6 +15,19 @@ export async function cancelDateAction(_prev: FormState, form: FormData): Promis
     revalidatePath("/terminy");
     const t = await getTranslations("customer.appointments");
     return { ok: true, message: t("cancelledOk") };
+  } catch (err) {
+    return formError(err);
+  }
+}
+
+/** "Pasuje mi" on a date the workshop proposed instead of the customer's days. */
+export async function acceptProposedDateAction(_prev: FormState, form: FormData): Promise<FormState> {
+  const actor = await requireCustomer();
+  try {
+    await acceptProposedDate(actor, str(form, "id"));
+    revalidatePath("/terminy");
+    const t = await getTranslations("customer.appointments");
+    return { ok: true, message: t("proposedAcceptedOk") };
   } catch (err) {
     return formError(err);
   }

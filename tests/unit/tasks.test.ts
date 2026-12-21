@@ -28,6 +28,11 @@ describe("nextStepFor", () => {
     expect(step({})).toEqual({ step: "start", actionable: true });
   });
 
+  it("a car whose quote was accepted waits checked in, with the repair as the next step (owner 22.12.2026)", () => {
+    expect(step({ hasScopeApproval: true, diagnosed: true, hasNoVideoReason: true })).toEqual({ step: "startRepair", actionable: true });
+    expect(step({ hasScopeApproval: true, protected: false })).toEqual({ step: "protect", actionable: true });
+  });
+
   it("R3 then R1 while diagnosing", () => {
     expect(step({ status: "diagnosing", diagnosed: true })).toEqual({ step: "diagnosisVideo", actionable: true });
     expect(step({ status: "diagnosing", diagnosed: true, hasDiagnosisVideo: true })).toEqual({ step: "awaitScope", actionable: true });
@@ -54,6 +59,27 @@ describe("nextStepFor", () => {
   it("handover with records.close, otherwise the car waits for pick-up", () => {
     expect(step({ status: "ready" })).toEqual({ step: "handover", actionable: true });
     expect(step({ status: "ready" }, { canQc: true, canClose: false })).toEqual({ step: "awaitPickup", actionable: false });
+  });
+
+  describe("without diagnosis and quality check (owner feedback 15.12.2026, the default)", () => {
+    const simple = { diagnosis: false, qualityCheck: false };
+    const s = (f: Partial<TaskFacts>, caps = all) => nextStepFor({ ...base, ...f }, caps, simple);
+
+    it("a checked-in car goes from protection and the customer's approval straight to the repair", () => {
+      expect(s({ protected: false })).toEqual({ step: "protect", actionable: true });
+      expect(s({})).toEqual({ step: "awaitScope", actionable: true });
+      expect(s({ hasScopeApproval: true })).toEqual({ step: "startRepair", actionable: true });
+    });
+
+    it("a car left in diagnosis needs no video (R3 is off with the step)", () => {
+      expect(s({ status: "diagnosing", diagnosed: true, hasScopeApproval: true })).toEqual({ step: "startRepair", actionable: true });
+    });
+
+    it("the repair ends with 'finish' (straight to ready), still after R2", () => {
+      expect(s({ status: "in_progress", hasScopeApproval: true })).toEqual({ step: "finish", actionable: true });
+      expect(s({ status: "in_progress", hasScopeApproval: true, pendingItems: 1 })).toEqual({ step: "awaitExtra", actionable: false });
+      expect(s({ status: "quality_check" }, { canQc: false, canClose: true })).toEqual({ step: "finish", actionable: true });
+    });
   });
 
   it("every step has a title and a hint in pl.json", () => {

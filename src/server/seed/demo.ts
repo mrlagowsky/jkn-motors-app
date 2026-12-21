@@ -40,7 +40,7 @@ import { postProgressUpdate } from "../visits/updates";
  * the real workshop); cars are taken 8–18 (owner).
  */
 
-const INTAKE = ["Pokrowce na fotele", "Folia na kierownicę", "Rękawiczki"];
+const INTAKE = ["Pokrowce na fotele", "Folia na kierownicę", "Dywaniki ochronne"];
 
 function actorOf(u: typeof users.$inferSelect): Actor {
   const user: SessionUser = {
@@ -121,6 +121,13 @@ export async function seedDemoWorkshop() {
     await updateSettings("booking", { ...booking, days: [1, 2, 3, 4, 5] }, auditContext(K));
     console.log(`✓ demo booking days: Mon–Fri, cars taken ${booking.openFrom}–${booking.openTo}`);
   }
+
+  // The demo history goes through diagnosis and the quality check: both steps on while it is
+  // written, then back to what the admin had (off by default since 1.2.0).
+  // (A failed run leaves them on: switch them off in Ustawienia → Etapy zlecenia.)
+  const workflow = await getSettings("workflow");
+  const fullFlow = workflow.diagnosisStep && workflow.qualityCheckStep;
+  if (!fullFlow) await updateSettings("workflow", { diagnosisStep: true, qualityCheckStep: true }, auditContext(K));
 
   // ---- History, oldest first.
   // Marcin, Porsche 911: last spring's service.
@@ -266,6 +273,8 @@ export async function seedDemoWorkshop() {
   const days = (await getSettings("booking")).days;
   while (!isOpenDay(later, days)) later = addDaysToDay(later, 1);
   await bookAppointment(K, { vehicleId: porsche.id, services: ["tuning"], what: "Montaż wydechu sportowego i geometria", arrival: { day: later, time: "09:00" }, bay: "auto" });
+
+  if (!fullFlow) await updateSettings("workflow", workflow, auditContext(K));
 
   console.log(`✓ demo workshop: 4 cars with their history, visits, a waiting quote, a car ready for handover, bookings (clock ${now().toISOString().slice(0, 10)})`);
 }

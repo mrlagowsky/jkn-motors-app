@@ -3,6 +3,7 @@ import { parseMoneyInput } from "@/lib/money";
 import { readConsentChoices, type ConsentChoices } from "@/lib/consents";
 import type { NewCustomerInput } from "./customers/service";
 import type { VehicleInput } from "./vehicles/service";
+import type { IntakeProtocolForm } from "./visits/service";
 import { bool, str } from "./actions";
 
 /** Parse a whole number typed with spaces ("60 000"); null when empty, NaN when invalid. */
@@ -81,4 +82,16 @@ export function readCustomerInput(form: FormData): NewCustomerInput {
 /** The consent toggles (prefix "consent_") the form showed; one it didn't show stays unchanged. */
 export function readConsents(form: FormData): ConsentChoices {
   return readConsentChoices(form, "consent_");
+}
+
+/** The intake protocol fields (check-in and the zlecenie's card); null when the form had none. */
+export function readIntakeProtocol(form: FormData): IntakeProtocolForm | null {
+  if (!form.has("protocol")) return null;
+  return {
+    testDrive: str(form, "testDrive"),
+    wash: str(form, "wash"),
+    oldParts: str(form, "oldParts"),
+    dirty: bool(form, "dirty"),
+    notes: str(form, "protocolNotes"),
+  };
 }

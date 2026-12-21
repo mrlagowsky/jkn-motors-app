@@ -22,7 +22,9 @@ export type VisitStatus =
  * checked_in → diagnosing → (quote_pending) → in_progress (⇄ waiting_parts,
  * on_hold) → quality_check → ready → delivered, plus cancelled. A simple job
  * (e.g. an oil change) may skip diagnosing. quote_pending (phase 3) is
- * entered only by sending a quote; the customer's acceptance moves it on.
+ * entered only by sending a quote; the customer's acceptance puts the car
+ * back to "checked_in" with the scope approved, and staff start the repair
+ * when it is planned (owner 22.12.2026).
  * Bookings live in their own table, so requested / scheduled stay unused.
  */
 export const TRANSITIONS: Record<VisitStatus, VisitStatus[]> = {
@@ -42,6 +44,39 @@ export const TRANSITIONS: Record<VisitStatus, VisitStatus[]> = {
 
 /** Reached only through their own flows: the quote, the quality check, the handover. */
 export const FLOW_ONLY_STATUSES: VisitStatus[] = ["quote_pending", "ready", "delivered"];
+
+/**
+ * Which optional steps a zlecenie goes through (settings "workflow", owner
+ * feedback 15.12.2026: both off for now).
+ */
+export type Flow = { diagnosis: boolean; qualityCheck: boolean };
+
+/** The full process, as before 15.12.2026 (tests, and the default for callers that don't say). */
+export const FULL_FLOW: Flow = { diagnosis: true, qualityCheck: true };
+
+/**
+ * The statuses a car may move to under this flow. Without the diagnosis step
+ * nothing goes into "Diagnoza w toku" (a car already there can still leave);
+ * without the quality check, "Naprawa w toku" (and a car still waiting for a
+ * check) moves straight to "ready" ("Prace zakończone").
+ */
+export function allowedTargets(from: VisitStatus, flow: Flow): VisitStatus[] {
+  let targets = TRANSITIONS[from] ?? [];
+  if (!flow.diagnosis) targets = targets.filter((s) => s !== "diagnosing");
+  if (!flow.qualityCheck) {
+    targets = targets.flatMap((s) => (s === "quality_check" ? ["ready" as const] : [s]));
+    if (from === "quality_check" && !targets.includes("ready")) targets = [...targets, "ready"];
+  }
+  return [...new Set(targets)];
+}
+
+/** Statuses staff pick from the status buttons: "ready" too when no quality check stands in the way. */
+export function pickableTargets(from: VisitStatus, flow: Flow): VisitStatus[] {
+  return allowedTargets(from, flow).filter((s) => !FLOW_ONLY_STATUSES.includes(s) || (s === "ready" && !flow.qualityCheck));
+}
+
+/** Where a withdrawn initial quote leaves the car: back in diagnosis, or just checked in without that step. */
+export const afterWithdrawnQuote = (flow: Flow): VisitStatus => (flow.diagnosis ? "diagnosing" : "checked_in");
 
 export const ACTIVE_STATUSES: VisitStatus[] = [
   "checked_in",
@@ -79,6 +114,8 @@ export type TransitionFacts = {
   pendingItems?: number;
   /** Set by the flow that owns the target status (the quote service for quote_pending). */
   via?: "quote";
+  /** Optional steps (settings "workflow"); the full process when not given. */
+  flow?: Flow;
 };
 
 /**
@@ -87,7 +124,8 @@ export type TransitionFacts = {
  * so a detour through "Wstrzymane" (on_hold) can't skip them.
  */
 export function transitionBlocker(f: TransitionFacts): DomainErrorCode | null {
-  if (!TRANSITIONS[f.from]?.includes(f.to)) return "transition_not_allowed";
+  const flow = f.flow ?? FULL_FLOW;
+  if (!allowedTargets(f.from, flow).includes(f.to)) return "transition_not_allowed";
   if (f.to === "cancelled") return null;
   if (f.to === "quote_pending" && f.via !== "quote") return "transition_not_allowed";
   // R7: the car is protected (covers, steering-wheel film, gloves) before any work.
@@ -95,13 +133,16 @@ export function transitionBlocker(f: TransitionFacts): DomainErrorCode | null {
     return "rule_r7_protection";
   }
   // R3: a diagnosis closes with a video report or a written reason — also before the quote goes out.
-  if ((f.from === "diagnosing" || f.diagnosed) && AFTER_DIAGNOSIS.includes(f.to) && !f.hasDiagnosisVideo && !f.hasNoVideoReason) {
+  // Not while the diagnosis step is switched off (a car still in diagnosis then just moves on).
+  if (flow.diagnosis && (f.from === "diagnosing" || f.diagnosed) && AFTER_DIAGNOSIS.includes(f.to) && !f.hasDiagnosisVideo && !f.hasNoVideoReason) {
     return "rule_r3_diagnosis_video";
   }
   // R1: no repair work without the customer's approval of the scope.
   if (f.to === "in_progress" && !f.hasScopeApproval) return "rule_r1_scope_approval";
-  // R2: the quality check waits until the customer has decided on all extra work.
-  if (f.to === "quality_check" && (f.pendingItems ?? 0) > 0) return "rule_r2_pending";
+  // R2: finishing (the quality check, or "ready" without it) waits until the customer has decided on all extra work.
+  if ((f.to === "quality_check" || f.to === "ready") && (f.pendingItems ?? 0) > 0) return "rule_r2_pending";
+  // Without the quality-check step the work is simply finished; otherwise ready goes through the check.
+  if (f.to === "ready" && !flow.qualityCheck) return null;
   // ready and delivered go through the quality-check and handover flows only.
   if (f.to === "ready" || f.to === "delivered") return "transition_not_allowed";
   return null;
@@ -171,6 +212,7 @@ export const NEXT_STEP_KEYS = [
   "awaitQuote",
   "startRepair",
   "work",
+  "finish",
   "awaitExtra",
   "awaitParts",
   "onHold",
@@ -201,9 +243,11 @@ export type TaskFacts = {
  * The next step for one car, following the same rules the status machine enforces
  * (R7 → R3 → R1 → R2 → R4 → handover), so the list never suggests a blocked move.
  */
-export function nextStepFor(f: TaskFacts, caps: { canQc: boolean; canClose: boolean }): NextStep {
+export function nextStepFor(f: TaskFacts, caps: { canQc: boolean; canClose: boolean }, flow: Flow = FULL_FLOW): NextStep {
   const act = (step: NextStepKey): NextStep => ({ step, actionable: true });
   const wait = (step: NextStepKey): NextStep => ({ step, actionable: false });
+  // Without the diagnosis step the repair is next once the car is protected and the customer agreed (R1).
+  const toRepair = () => (!f.protected ? act("protect") : f.hasScopeApproval ? act("startRepair") : act("awaitScope"));
   switch (f.status) {
     case "quote_pending":
       return wait("awaitQuote");
@@ -212,18 +256,23 @@ export function nextStepFor(f: TaskFacts, caps: { canQc: boolean; canClose: bool
     case "on_hold":
       return wait("onHold");
     case "quality_check":
+      if (!flow.qualityCheck) return f.pendingItems > 0 ? wait("awaitExtra") : act("finish");
       return caps.canQc ? act("doQc") : wait("awaitQc");
     case "ready":
       return caps.canClose ? act("handover") : wait("awaitPickup");
     case "checked_in":
+      // An accepted quote leaves the car here until the office plans the repair (owner 22.12.2026): that is next.
+      if (!flow.diagnosis || f.hasScopeApproval) return toRepair();
       return f.protected ? act("start") : act("protect");
     case "diagnosing":
+      if (!flow.diagnosis) return toRepair();
       if (!f.protected) return act("protect");
       if (!f.hasDiagnosisVideo && !f.hasNoVideoReason) return act("diagnosisVideo");
       return f.hasScopeApproval ? act("startRepair") : act("awaitScope");
     case "in_progress":
       if (!f.protected) return act("protect");
-      return f.pendingItems > 0 ? wait("awaitExtra") : act("work");
+      if (f.pendingItems > 0) return wait("awaitExtra");
+      return act(flow.qualityCheck ? "work" : "finish");
     default:
       return wait("awaitPickup");
   }

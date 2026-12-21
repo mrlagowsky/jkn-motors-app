@@ -9,6 +9,7 @@ import { Notice, Page } from "@/components/ui/layout";
 import { staffStatusLabel } from "@/components/ui/status";
 import { Tabs } from "@/components/ui/tabs";
 import { describeJob } from "@/lib/booking";
+import { warsawClock, warsawDay } from "@/lib/calendar";
 import { formatDate, formatDayLong, formatHour, formatKm } from "@/lib/format";
 import { formatPhone } from "@/lib/identity";
 import { requireStaff } from "@/server/auth/next";
@@ -16,6 +17,7 @@ import { hasCapability, isWorkshopView } from "@/server/authz/capabilities";
 import { arrivalLabel, bookingConfig, nextAppointmentForVehicle } from "@/server/booking/service";
 import { isDomainError } from "@/server/errors";
 import { coverUrlFor } from "@/server/media/service";
+import { nextConfirmedDateForVehicle } from "@/server/requests/service";
 import { recordRecentView } from "@/server/search/service";
 import { getVehicleForStaff } from "@/server/vehicles/service";
 import { DaneTab } from "./dane-tab";
@@ -64,7 +66,7 @@ export default async function VehiclePage({ params, searchParams }: PageProps<"/
   const covers = await coverUrlFor([vehicle.coverPhotoId]);
   const coverUrl = vehicle.coverPhotoId ? covers.get(vehicle.coverPhotoId) : null;
   const canCosts = hasCapability(actor.user, "costs.view");
-  const [booking, nextBooking] = await Promise.all([bookingConfig(), nextAppointmentForVehicle(id)]);
+  const [booking, nextBooking, nextDate] = await Promise.all([bookingConfig(), nextAppointmentForVehicle(id), nextConfirmedDateForVehicle(id)]);
   const tb = await getTranslations("booking");
   const tsv = await getTranslations("bookingServices");
   const tw = await getTranslations("workshopView");
@@ -145,6 +147,20 @@ export default async function VehiclePage({ params, searchParams }: PageProps<"/
           <ChevronRightIcon />
         </Link>
       )}
+      {nextDate && !nextBooking && !activeVisit && (
+        // A date confirmed on a request (or booked by phone) while the Terminarz is off.
+        <Link
+          href={(simple ? `/pojazdy/${vehicle.id}/nowa-wizyta?prosba=${nextDate.id}` : `/do-kontaktu/prosby/${nextDate.id}`) as Route}
+          className="mb-5 flex min-h-touch items-center justify-between gap-3 rounded-card border border-line bg-bg2 px-4 py-3 hover:border-muted"
+        >
+          <span>
+            <span className="label block text-muted">{tb("nextConfirmed")}</span>
+            <span className="font-bold">{`${formatDayLong(warsawDay(nextDate.appointmentAt!))}, ${tb("atHour", { time: formatHour(warsawClock(nextDate.appointmentAt!)) })}`}</span>
+            <span className="block text-[15px] text-muted">{describeJob(nextDate.payload.services ?? [], nextDate.payload.what ?? "", (k) => tsv(k))}</span>
+          </span>
+          <ChevronRightIcon />
+        </Link>
+      )}
       {/* Why this car can't be checked in, and what to do about it (F9, F6). */}
       {!activeVisit && archived && (
         <div className="mb-5">
@@ -169,7 +185,8 @@ export default async function VehiclePage({ params, searchParams }: PageProps<"/
         ) : !archived && !owner && isAdmin ? (
           <Link href={`/pojazdy/${vehicle.id}/wlasciciel` as Route} className={`${buttonClass("primary")} col-span-2 sm:col-span-1`}>{tw("vehicle.assignOwner")}</Link>
         ) : null}
-        {!simple && booking.enabled && canCheckIn && (
+        {/* Also without the Terminarz: a customer who calls gets a date, not a car on the yard (owner 22.12.2026). */}
+        {!simple && canCheckIn && (
           <Link href={`/pojazdy/${vehicle.id}/rezerwacja` as Route} className={buttonClass("secondary")}>{tb("newTitle")}</Link>
         )}
         {!simple && <Link href={`/pojazdy/${vehicle.id}/przypomnienie` as Route} className={buttonClass("secondary")}>{t("addReminder")}</Link>}

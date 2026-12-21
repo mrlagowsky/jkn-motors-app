@@ -1,7 +1,7 @@
-import { and, desc, eq, inArray, lt, max } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, lt, max, or, sql } from "drizzle-orm";
 import { addDaysToDay, warsawDay } from "@/lib/calendar";
-import { formatMoney } from "@/lib/format";
-import { sumTotals } from "@/lib/money";
+import { formatPriceRange } from "@/lib/format";
+import { rangeTopOf, sumTotals } from "@/lib/money";
 import { vehicleLabel } from "@/lib/vehicle";
 import { recordAudit } from "../audit/log";
 import { assertCapability, assertStaff, auditContext, type Actor } from "../authz/actor";
@@ -9,11 +9,13 @@ import { hasCapability } from "../authz/capabilities";
 import { now } from "../clock";
 import { db, type Tx } from "../db/client";
 import {
+  customerProfiles,
   customerRequests,
   mediaAssets,
   quotes,
   serviceItems,
   users,
+  vehicles,
   visits,
   type Approval,
   type QuoteDecision,
@@ -21,19 +23,21 @@ import {
 } from "../db/schema";
 import { DomainError, validationError } from "../errors";
 import { notifyCustomer } from "../notify/service";
+import { notifyOffice } from "../notify/staff";
 import { syncVisitReminders } from "../reminders/lifecycle";
 import { removeSourceReminder } from "../reminders/service";
 import { getSettings } from "../settings/service";
 import { syncItemReminder } from "../visits/items";
-import { ACTIVE_STATUSES, transitionBlocker } from "../visits/rules";
-import { customerVisitPath, diagnosisFacts, lockVisit, writeChange, type Visit } from "../visits/service";
+import { ACTIVE_STATUSES, afterWithdrawnQuote, transitionBlocker } from "../visits/rules";
+import { customerVisitPath, diagnosisFacts, getFlow, lockVisit, writeChange, type Visit } from "../visits/service";
 
 /**
  * Online quotes (phase 3, package US-C06/C07, US-S04).
  *
  * - initial: the visit's items before the scope is approved. Sending moves the
  *   visit to "Wycena czeka na Twoją decyzję"; accepting records R1 (method
- *   "app", the customer, the device) and starts the repair.
+ *   "app", the customer, the device) and returns the car to "Auto przyjęte"
+ *   until the repair is planned (owner 22.12.2026). The office is told.
  * - additional: items added after approval and marked "pending" (R2), with a
  *   reason and photos or video. Accepting approves them; rejecting declines
  *   them (not done, not billed).
@@ -64,6 +68,9 @@ function toLine(i: Item): QuoteLine {
     partsNetGrosze: i.partsNetGrosze,
     vatRate: i.vatRate,
     grossGrosze: i.grossGrosze,
+    // A range ("od … do …") and "koszt szacunkowy" (owner 15.12.2026); left out when not used.
+    ...(i.grossMaxGrosze != null && i.grossMaxGrosze > i.grossGrosze ? { grossMaxGrosze: i.grossMaxGrosze } : {}),
+    ...(i.priceEstimated ? { priceEstimated: true } : {}),
   };
 }
 
@@ -90,7 +97,7 @@ async function candidates(tx: Tx, visitId: string, type: QuoteType) {
 }
 
 /** A line without its money, for staff without costs.view (spec §2). */
-const maskLine = (l: QuoteLine): QuoteLine => ({ ...l, labourNetGrosze: 0, partsNetGrosze: 0, vatRate: 0, grossGrosze: 0 });
+const maskLine = (l: QuoteLine): QuoteLine => ({ ...l, labourNetGrosze: 0, partsNetGrosze: 0, vatRate: 0, grossGrosze: 0, grossMaxGrosze: null });
 
 /**
  * Staff preview of the next quote of each type, and every quote of the visit.
@@ -110,14 +117,14 @@ export async function quotesForStaff(actor: Actor, visitId: string) {
       ? new Map((await tx.select({ id: users.id, firstName: users.firstName, role: users.role }).from(users).where(inArray(users.id, deciders))).map((u) => [u.id, u]))
       : new Map<string, { id: string; firstName: string; role: string }>();
     const lines = (items: Item[]) => (canSeeCosts ? items.map(toLine) : items.map((i) => maskLine(toLine(i))));
-    const totals = (items: Item[]) => (canSeeCosts ? sumTotals(items) : null);
+    const totals = (items: Item[]) => (canSeeCosts ? { ...sumTotals(items), grossMax: rangeTopOf(items) } : null);
     return {
       canSeeCosts,
       next: {
         initial: { lines: lines(initial.items), totals: totals(initial.items), hiddenWithCost: initial.hiddenWithCost },
         additional: { lines: lines(additional.items), totals: totals(additional.items) },
       },
-      quotes: canSeeCosts ? all : all.map((q) => ({ ...q, netGrosze: 0, grossGrosze: 0, lines: q.lines.map(maskLine) })),
+      quotes: canSeeCosts ? all : all.map((q) => ({ ...q, netGrosze: 0, grossGrosze: 0, grossMaxGrosze: null, lines: q.lines.map(maskLine) })),
       names,
     };
   });
@@ -152,6 +159,7 @@ export async function sendQuote(actor: Actor, visitId: string, input: SendQuoteI
           ...(await diagnosisFacts(tx, visit)),
           hasNoVideoReason: !!visit.diagnosisNoVideoReason?.trim(),
           via: "quote",
+          flow: await getFlow(tx),
         });
         if (blocker) throw new DomainError(blocker);
       }
@@ -175,6 +183,7 @@ export async function sendQuote(actor: Actor, visitId: string, input: SendQuoteI
     const [{ last }] = await tx.select({ last: max(quotes.version) }).from(quotes).where(eq(quotes.visitId, visitId));
     const { validityDays } = await getSettings("quotes", tx);
     const totals = sumTotals(items);
+    const top = rangeTopOf(items);
     const at = now();
     const [quote] = await tx
       .insert(quotes)
@@ -185,6 +194,7 @@ export async function sendQuote(actor: Actor, visitId: string, input: SendQuoteI
         lines: items.map(toLine),
         netGrosze: totals.net,
         grossGrosze: totals.gross,
+        grossMaxGrosze: top,
         reason,
         message: input.message?.trim() || null,
         mediaIds: media.map((m) => m.id),
@@ -205,7 +215,8 @@ export async function sendQuote(actor: Actor, visitId: string, input: SendQuoteI
       vars: {
         imię: customer?.firstName ?? "",
         pojazd: vehicleLabel(vehicle),
-        kwota: formatMoney(totals.gross),
+        // "1 200,00–1 800,00 zł" for a range.
+        kwota: formatPriceRange(totals.gross, top),
         termin: quote.validUntil.split("-").reverse().join("."),
         powód: reason,
       },
@@ -249,10 +260,11 @@ async function applyDecision(tx: Tx, visit: Visit, quote: Quote, input: Decision
   if (quote.type === "initial") {
     if (input.accept) {
       await tx.update(visits).set({ scopeApproval: approval }).where(eq(visits.id, visit.id));
-      // US-C06: after acceptance the repair starts.
+      // Not straight into the repair (owner 22.12.2026, replacing US-C06's "the repair starts"): the car
+      // waits with the scope approved until the office plans it and staff start it ("Naprawa w toku").
       if (visit.status === "quote_pending") {
-        await tx.update(visits).set({ status: "in_progress" }).where(eq(visits.id, visit.id));
-        await writeChange(tx, visit.id, "quote_pending", "in_progress", decision.by, null);
+        await tx.update(visits).set({ status: "checked_in" }).where(eq(visits.id, visit.id));
+        await writeChange(tx, visit.id, "quote_pending", "checked_in", decision.by, null);
       }
     } else if (visit.status === "quote_pending") {
       await tx.update(visits).set({ status: "on_hold" }).where(eq(visits.id, visit.id));
@@ -293,6 +305,8 @@ async function applyDecision(tx: Tx, visit: Visit, quote: Quote, input: Decision
       createdBy: decision.by,
     });
   }
+  // A "yes" from the app: the office is told, so the repair (or the extra work) gets planned (owner 22.12.2026).
+  if (input.accept && decision.method === "app") await tellOfficeAccepted(tx, visit, quote);
   await recordAudit(tx, auditContext(actor), {
     entity: "quote",
     entityId: quote.id,
@@ -301,6 +315,31 @@ async function applyDecision(tx: Tx, visit: Visit, quote: Quote, input: Decision
     after: { status: saved.status, decision },
   });
   return saved;
+}
+
+async function tellOfficeAccepted(tx: Tx, visit: Visit, quote: Quote) {
+  const { officeQuoteAccepted } = await getSettings("notifications", tx);
+  if (!officeQuoteAccepted.push && !officeQuoteAccepted.email) return;
+  const [row] = await tx
+    .select({ vehicle: vehicles, firstName: users.firstName, lastName: users.lastName })
+    .from(vehicles)
+    .innerJoin(users, eq(users.id, visit.customerId))
+    .where(eq(vehicles.id, visit.vehicleId))
+    .limit(1);
+  const initial = quote.type === "initial";
+  await notifyOffice(tx, {
+    templateKey: "quote_accepted_office",
+    vars: {
+      klient: row ? `${row.firstName} ${row.lastName}`.trim() : "",
+      pojazd: row ? `${vehicleLabel(row.vehicle)}${row.vehicle.plate ? ` ${row.vehicle.plate}` : ""}` : "",
+      numer: visit.number,
+      kwota: formatPriceRange(quote.grossGrosze, quote.grossMaxGrosze),
+      rodzaj: initial ? null : "dodatkowa",
+      dalej: initial ? "Auto czeka na zaplanowanie naprawy." : "Dodatkowe prace można wykonać.",
+    },
+    path: `/wizyty/${visit.id}?tab=pozycje#wycena`,
+    channels: officeQuoteAccepted,
+  });
 }
 
 /**
@@ -354,8 +393,10 @@ export async function withdrawQuote(actor: Actor, quoteId: string) {
     if (quote.status !== "sent") throw new DomainError("quote_not_open");
     await tx.update(quotes).set({ status: "withdrawn" }).where(eq(quotes.id, quote.id));
     if (quote.type === "initial" && visit.status === "quote_pending") {
-      await tx.update(visits).set({ status: "diagnosing" }).where(eq(visits.id, visit.id));
-      await writeChange(tx, visit.id, "quote_pending", "diagnosing", actor.user.id, null);
+      // Back to diagnosis — or, without that step (owner 15.12.2026), to "Auto przyjęte".
+      const back = afterWithdrawnQuote(await getFlow(tx));
+      await tx.update(visits).set({ status: back }).where(eq(visits.id, visit.id));
+      await writeChange(tx, visit.id, "quote_pending", back, actor.user.id, null);
     }
     await recordAudit(tx, auditContext(actor), { entity: "quote", entityId: quote.id, action: "withdraw", before: { status: "sent" }, after: { status: "withdrawn" } });
   });
@@ -374,6 +415,71 @@ export async function expireQuotes() {
 /** The visit's quotes for its customer, with the media shown alongside. */
 export async function quotesForCustomer(visitId: string) {
   return db.select().from(quotes).where(and(eq(quotes.visitId, visitId), inArray(quotes.status, ["sent", "accepted", "rejected", "expired"]))).orderBy(desc(quotes.version));
+}
+
+/** How long an accepted extra quote stays on the Wyceny list (the main one stays until the repair starts). */
+const ACCEPTED_EXTRA_DAYS = 7;
+
+/**
+ * "W warsztacie → Wyceny" (owner 22.12.2026: the "Wyceny czekają na klienta"
+ * tile opens the quotes, not the cars): quotes waiting for the customer, soonest
+ * to expire first, and accepted ones still to be planned — a main quote until
+ * the repair starts, an extra one for a week. Amounts only with costs.view.
+ */
+export async function quotesBoard(actor: Actor) {
+  assertStaff(actor);
+  const canSeeCosts = hasCapability(actor.user, "costs.view");
+  const since = new Date(now().getTime() - ACCEPTED_EXTRA_DAYS * 86_400_000);
+  const rows = await db
+    .select({
+      id: quotes.id,
+      type: quotes.type,
+      version: quotes.version,
+      status: quotes.status,
+      grossGrosze: quotes.grossGrosze,
+      grossMaxGrosze: quotes.grossMaxGrosze,
+      sentAt: quotes.sentAt,
+      validUntil: quotes.validUntil,
+      decidedAt: quotes.decidedAt,
+      method: sql<string | null>`${quotes.decision}->>'method'`,
+      visitId: visits.id,
+      number: visits.number,
+      visitStatus: visits.status,
+      make: vehicles.make,
+      model: vehicles.model,
+      plate: vehicles.plate,
+      customerFirst: users.firstName,
+      customerLast: users.lastName,
+      vip: customerProfiles.vip,
+    })
+    .from(quotes)
+    .innerJoin(visits, eq(visits.id, quotes.visitId))
+    .innerJoin(vehicles, eq(vehicles.id, visits.vehicleId))
+    .innerJoin(users, eq(users.id, visits.customerId))
+    .leftJoin(customerProfiles, eq(customerProfiles.userId, users.id))
+    .where(
+      and(
+        isNull(visits.lockedAt),
+        inArray(visits.status, ACTIVE_STATUSES),
+        or(
+          eq(quotes.status, "sent"),
+          and(eq(quotes.status, "accepted"), eq(quotes.type, "initial"), eq(visits.status, "checked_in")),
+          and(eq(quotes.status, "accepted"), eq(quotes.type, "additional"), gte(quotes.decidedAt, since)),
+        ),
+      ),
+    )
+    .orderBy(asc(quotes.validUntil), asc(quotes.sentAt));
+  const out = rows.map((r) => ({
+    ...r,
+    vip: !!r.vip,
+    grossGrosze: canSeeCosts ? r.grossGrosze : null,
+    grossMaxGrosze: canSeeCosts ? r.grossMaxGrosze : null,
+  }));
+  return {
+    canSeeCosts,
+    waiting: out.filter((r) => r.status === "sent"),
+    accepted: out.filter((r) => r.status === "accepted").sort((a, b) => (b.decidedAt?.getTime() ?? 0) - (a.decidedAt?.getTime() ?? 0)),
+  };
 }
 
 /** Open quotes across the workshop: today's counts and "W warsztacie". */

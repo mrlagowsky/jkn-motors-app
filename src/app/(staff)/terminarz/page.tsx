@@ -40,6 +40,7 @@ export default async function SchedulePage({ searchParams }: PageProps<"/termina
   const tw = await getTranslations("staff.workshop");
   const ts = await getTranslations("bookingServices");
   const ta = await getTranslations("archive");
+  const tqb = await getTranslations("quotesBoard");
   const [board, week, counts] = await Promise.all([dayBoard(actor, day), weekStrip(actor, monday), staffCounts(actor)]);
   const isAdmin = actor.user.role === "admin";
   const href = (d: string) => `/terminarz?dzien=${d}` as Route;
@@ -91,6 +92,7 @@ export default async function SchedulePage({ searchParams }: PageProps<"/termina
         items={[
           { key: "auta", label: t("tabCars"), href: "/warsztat", count: counts.inWorkshop },
           { key: "terminarz", label: t("title"), href: "/terminarz" },
+          { key: "wyceny", label: tqb("title"), href: "/warsztat/wyceny" },
           { key: "archiwum", label: ta("title"), href: "/warsztat/archiwum" },
         ]}
       />

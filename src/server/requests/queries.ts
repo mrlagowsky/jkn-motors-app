@@ -44,6 +44,8 @@ export type CallRow = {
   assignedTo: string | null;
   lastContact: { outcome: string; at: Date; employee: string; callbackOn: string | null; note: string | null } | null;
   consents: { service_reminders: boolean; marketing_sms: boolean; marketing_email: boolean };
+  /** The later day it comes back on the list: a call-back date, or the end of "Odłóż o miesiąc". */
+  scheduledOn: string | null;
 };
 
 /**
@@ -51,9 +53,10 @@ export type CallRow = {
  * waiting before the first notice, reminders no message can reach (no
  * consent or channel) from their first notice, open urgent recommendations —
  * VIPs first, then by due date. Snoozed rows and call-backs set for later
- * are hidden.
+ * are hidden — with `scheduled`, only those are listed ("Zaplanowane", owner
+ * 15.12.2026: a call-back set for later must not just vanish), by that day.
  */
-export async function callList(actor: Actor, opts: { mine?: boolean } = {}): Promise<CallRow[]> {
+export async function callList(actor: Actor, opts: { mine?: boolean; scheduled?: boolean } = {}): Promise<CallRow[]> {
   assertStaff(actor);
   assertCustomerData(actor);
   const today = warsawDay(now());
@@ -81,7 +84,7 @@ export async function callList(actor: Actor, opts: { mine?: boolean } = {}): Pro
         eq(vehicles.status, "active"),
         ne(owner.status, "deactivated"),
         isNull(reminders.customerReportedDoneAt),
-        or(isNull(reminders.snoozedUntil), sql`${reminders.snoozedUntil} <= ${today}`),
+        opts.scheduled ? undefined : or(isNull(reminders.snoozedUntil), sql`${reminders.snoozedUntil} <= ${today}`),
         or(inArray(reminders.state, ["due", "overdue"]), and(eq(reminders.state, "due_soon"), or(vipCallPending, unreachable))),
         opts.mine ? eq(reminders.assignedTo, actor.user.id) : undefined,
       ),
@@ -103,7 +106,7 @@ export async function callList(actor: Actor, opts: { mine?: boolean } = {}): Pro
         ne(owner.status, "deactivated"),
         eq(recommendations.severity, "urgent"),
         eq(recommendations.status, "open"),
-        or(isNull(recommendations.snoozedUntil), sql`${recommendations.snoozedUntil} <= ${today}`),
+        opts.scheduled ? undefined : or(isNull(recommendations.snoozedUntil), sql`${recommendations.snoozedUntil} <= ${today}`),
         opts.mine ? eq(recommendations.assignedTo, actor.user.id) : undefined,
       ),
     );
@@ -137,10 +140,16 @@ export async function callList(actor: Actor, opts: { mine?: boolean } = {}): Pro
     return { service_reminders: c.service_reminders.granted, marketing_sms: c.marketing_sms.granted, marketing_email: c.marketing_email.granted };
   };
   const label = (v: { make: string; model: string; nickname: string | null }) => v.nickname || `${v.make} ${v.model}`;
+  // The later of a call-back ahead and a snooze ahead: when the row is back on the list.
+  const scheduledOn = (callbackOn: string | null | undefined, snoozedUntil: string | null) => {
+    const ahead = [callbackOn, snoozedUntil].filter((d): d is string => !!d && d > today).sort();
+    return ahead[ahead.length - 1] ?? null;
+  };
 
   const rows: CallRow[] = [
     ...rem.map((x) => {
       const due = [x.r.dueDate, x.r.projectedDueDate].filter((d): d is string => !!d).sort()[0] ?? null;
+      const lastContact = latest("reminderId", x.r.id, x.owner.id);
       return {
         kind: "reminder" as const,
         id: x.r.id,
@@ -154,8 +163,9 @@ export async function callList(actor: Actor, opts: { mine?: boolean } = {}): Pro
         customer: { id: x.owner.id, name: `${x.owner.firstName} ${x.owner.lastName}`.trim(), phone: x.owner.phone },
         vehicle: { id: x.vehicle.id, label: label(x.vehicle), plate: x.vehicle.plate },
         assignedTo: x.r.assignedTo,
-        lastContact: latest("reminderId", x.r.id, x.owner.id),
+        lastContact,
         consents: consentsOf(x.owner.id),
+        scheduledOn: scheduledOn(lastContact?.callbackOn, x.r.snoozedUntil),
       };
     }),
     ...recs.map((x) => ({
@@ -174,10 +184,12 @@ export async function callList(actor: Actor, opts: { mine?: boolean } = {}): Pro
       assignedTo: x.rec.assignedTo,
       lastContact: latest("recommendationId", x.rec.id, x.owner.id),
       consents: consentsOf(x.owner.id),
+      scheduledOn: scheduledOn(latest("recommendationId", x.rec.id, x.owner.id)?.callbackOn, x.rec.snoozedUntil),
     })),
   ];
+  if (opts.scheduled) return rows.filter((r) => r.scheduledOn).sort((a, b) => a.scheduledOn!.localeCompare(b.scheduledOn!));
   return rows
-    .filter((r) => !(r.lastContact?.callbackOn && r.lastContact.callbackOn > today))
+    .filter((r) => !r.scheduledOn)
     .sort((a, b) => Number(b.vip) - Number(a.vip) || (a.due ?? "9999").localeCompare(b.due ?? "9999"));
 }
 
@@ -328,7 +340,19 @@ export async function bookingContext(
       what = what || action?.name || c.name;
     }
   }
-  return { cars, vehicleId, what, reminderId, recommendationId, campaignId };
+  // "Umów wizytę" from a car's page (owner 22.12.2026: one button, not one per reminder): what is due on it.
+  let reminderIds: string[] = reminderId ? [reminderId] : [];
+  if (!reminderId && !recommendationId && !campaignId && q.vehicleId && vehicleId === q.vehicleId) {
+    const due = await db
+      .select({ id: reminders.id, title: reminders.title })
+      .from(reminders)
+      .where(and(eq(reminders.vehicleId, vehicleId), inArray(reminders.state, ["due_soon", "due", "overdue"])))
+      .orderBy(asc(reminders.dueDate))
+      .limit(10);
+    reminderIds = due.map((r) => r.id);
+    what = [...new Set(due.map((r) => r.title))].join(", ");
+  }
+  return { cars, vehicleId, what, reminderId, reminderIds, recommendationId, campaignId };
 }
 
 /** Logged calls with one customer, newest first (customer card). */

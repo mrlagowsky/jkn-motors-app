@@ -73,6 +73,11 @@ export type RequestPayload = {
   /** "quote": the rejected quote and its visit. */
   quoteId?: string | null;
   visitId?: string | null;
+  /**
+   * The date staff confirmed is none of the customer's days (owner 22.12.2026):
+   * the days they asked for ("23.12, 27.12") and when they agreed ("Pasuje mi").
+   */
+  proposal?: { requested: string; acceptedAt: string | null } | null;
 };
 
 /** Appointment requests, questions, "already done", deletion requests — they feed "Do kontaktu" (spec §8, §9, §11). */

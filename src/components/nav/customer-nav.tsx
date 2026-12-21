@@ -12,15 +12,22 @@ const ITEMS = [
   { href: "/konto", key: "account", Icon: UserIcon },
 ] as const;
 
-/** Bottom navigation: Garaż · Terminy · Wiadomości · Konto, plus the primary "Umów wizytę" (spec §8). */
+const CAR_PAGE = /^\/garaz\/([0-9a-f-]{36})(?:\/|$)/i;
+
+/**
+ * Bottom navigation: Garaż · Terminy · Wiadomości · Konto, plus the primary
+ * "Umów wizytę" (spec §8). On a car's page it books that car, with what is
+ * due pre-filled (owner 22.12.2026: one button instead of one per reminder).
+ */
 export function CustomerNav({ unread = 0 }: { unread?: number }) {
   const t = useTranslations("nav.customer");
   const pathname = usePathname();
+  const car = CAR_PAGE.exec(pathname)?.[1];
   return (
     <div className="fixed inset-x-0 bottom-0 z-40 border-t border-line bg-bg/95 pb-[env(safe-area-inset-bottom)] backdrop-blur">
       <div className="mx-auto max-w-3xl px-4 pt-3">
         <Link
-          href="/umow"
+          href={car ? `/umow?auto=${car}` : "/umow"}
           className="flex min-h-touch w-full items-center justify-center rounded-full bg-red font-bold text-on-red transition-[background-color,transform] duration-150 hover:bg-red2 active:scale-[0.98]"
         >
           {t("book")}

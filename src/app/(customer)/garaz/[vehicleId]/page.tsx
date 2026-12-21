@@ -11,7 +11,7 @@ import { CountUp } from "@/components/ui/count-up";
 import { Field, Select } from "@/components/ui/field";
 import { ChevronRightIcon } from "@/components/ui/icons";
 import { Card, EmptyState, Page } from "@/components/ui/layout";
-import { formatDate, formatKm, formatMoney } from "@/lib/format";
+import { formatDate, formatKm, formatMoney, formatPriceRange } from "@/lib/format";
 import { requireCustomer } from "@/server/auth/next";
 import { isDomainError } from "@/server/errors";
 import { customerVehiclePage } from "@/server/visits/queries";
@@ -124,16 +124,14 @@ export default async function CarPage({ params, searchParams }: PageProps<"/gara
             <p className="text-muted">{ta("empty")}</p>
           ) : (
             <ul className="divide-y divide-line">
+              {/* No "Umów" on each one (owner 22.12.2026): the "Umów wizytę" button below books this car with what is due. */}
               {reminders.map((r) => (
-                <li key={r.id} className="flex items-center justify-between gap-3 py-2">
-                  <span>
-                    <span className="block font-semibold">{r.title}</span>
-                    <span className={`block text-[15px] ${r.state === "overdue" ? "text-danger" : r.state === "due" || r.state === "due_soon" ? "text-warning" : "text-muted"}`}>
-                      {[r.dueDate ? t("due", { date: r.dueDate.split("-").reverse().join(".") }) : null, r.dueKm != null ? t("dueKm", { km: formatKm(r.dueKm) }) : null].filter(Boolean).join(" · ")}
-                    </span>
-                    {r.whyItMatters && <span className="block text-[15px] text-muted">{r.whyItMatters}</span>}
+                <li key={r.id} className="py-2">
+                  <span className="block font-semibold">{r.title}</span>
+                  <span className={`block text-[15px] ${r.state === "overdue" ? "text-danger" : r.state === "due" || r.state === "due_soon" ? "text-warning" : "text-muted"}`}>
+                    {[r.dueDate ? t("due", { date: r.dueDate.split("-").reverse().join(".") }) : null, r.dueKm != null ? t("dueKm", { km: formatKm(r.dueKm) }) : null].filter(Boolean).join(" · ")}
                   </span>
-                  <Link href={`/umow?przypomnienie=${r.id}` as Route} className={buttonClass("secondary")}>{t("book")}</Link>
+                  {r.whyItMatters && <span className="block text-[15px] text-muted">{r.whyItMatters}</span>}
                 </li>
               ))}
             </ul>
@@ -186,7 +184,7 @@ export default async function CarPage({ params, searchParams }: PageProps<"/gara
                     </span>
                     <span className="shrink-0 text-right text-[15px]">
                       {/* F4: money is null when nothing on the visit is priced — no amount at all. */}
-                      {h.money ? formatMoney(h.money.gross) : null}
+                      {h.money ? formatPriceRange(h.money.gross, h.money.grossMax) : null}
                       {isCompany && h.money?.net != null ? <span className="block text-[12px] text-muted">{formatMoney(h.money.net)} {tl("net")}</span> : null}
                     </span>
                   </Link>

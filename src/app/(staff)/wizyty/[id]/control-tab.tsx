@@ -7,6 +7,7 @@ import { formatDateTime, formatMoney } from "@/lib/format";
 import type { Actor } from "@/server/authz/actor";
 import { hasCapability } from "@/server/authz/capabilities";
 import { getSettings } from "@/server/settings/service";
+import { getFlow } from "@/server/visits/service";
 import { handoverAction, overrideAction, qualityCheckAction } from "./actions";
 import { nameOfFrom, type VisitData } from "./visit-data";
 
@@ -16,12 +17,17 @@ export async function ControlTab({ actor, data }: { actor: Actor; data: VisitDat
   const tl = await getTranslations("labels");
   const tvf = await getTranslations("vehicleForm");
   const { visit, totals, names } = data;
-  const checklists = await getSettings("checklists");
+  const tp = await getTranslations("intakeProtocol");
+  const [checklists, flow] = await Promise.all([getSettings("checklists"), getFlow()]);
   const nameOf = nameOfFrom(names);
+  // Without the quality-check step (owner 15.12.2026) the card shows only for a check already recorded
+  // or a car that still sits in that status from before the change.
+  const showQc = flow.qualityCheck || !!visit.qualityCheck || visit.status === "quality_check";
+  const oldParts = visit.intakeProtocol?.oldParts;
 
   return (
     <div className="space-y-6">
-      <Card id="kontrola-jakosci">
+      {showQc && <Card id="kontrola-jakosci">
         <Eyebrow className="mb-2">{t("qcTitle")}</Eyebrow>
         <p className="mb-3 text-[15px] text-muted">{t("qcLead")}</p>
         {visit.qualityCheck && (
@@ -56,7 +62,7 @@ export async function ControlTab({ actor, data }: { actor: Actor; data: VisitDat
             </div>
           </details>
         )}
-      </Card>
+      </Card>}
 
       <Card id="wydanie">
         <Eyebrow className="mb-3">{t("handoverTitle")}</Eyebrow>
@@ -79,8 +85,14 @@ export async function ControlTab({ actor, data }: { actor: Actor; data: VisitDat
                 <option value="mi">{tl("mi")}</option>
               </Select>
             </div>
-            <Toggle id="partsShown" name="partsShown" label={t("partsShown")} />
-            <Field id="partsNotShownReason" name="partsNotShownReason" label={t("partsNotShownReason")} />
+            {oldParts && <Notice tone="info">{tp("oldParts")}: {tp(`oldPartsChoices.${oldParts}`)}</Notice>}
+            {/* R6 only when the owner turns it back on (Ustawienia → Listy kontrolne); off by default since 15.12.2026. */}
+            {checklists.partsShownRequired && (
+              <>
+                <Toggle id="partsShown" name="partsShown" label={t("partsShown")} />
+                <Field id="partsNotShownReason" name="partsNotShownReason" label={t("partsNotShownReason")} />
+              </>
+            )}
             <TextArea id="summary" name="summary" label={t("summary")} rows={3} />
             {/* F4: no amount when no price was entered. */}
             {totals && totals.gross > 0 && (

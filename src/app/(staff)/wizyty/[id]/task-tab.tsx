@@ -12,7 +12,9 @@ import type { Actor } from "@/server/authz/actor";
 import { hasCapability } from "@/server/authz/capabilities";
 import { getSettings } from "@/server/settings/service";
 import { activeVisitsByVehicle } from "@/server/vehicles/service";
-import { ACTIVE_STATUSES, FLOW_ONLY_STATUSES, nextStepFor, TRANSITIONS, type VisitStatus } from "@/server/visits/rules";
+import { ACTIVE_STATUSES, nextStepFor, pickableTargets, type VisitStatus } from "@/server/visits/rules";
+import { getFlow } from "@/server/visits/service";
+import { IntakeProtocolSummary } from "@/components/staff/intake-protocol-fields";
 import { assignSelfAction, intakeAction, noVideoReasonAction, scopeAction } from "./actions";
 import { DiagnosisVideo } from "./diagnosis-video";
 import { StatusChanger } from "./status-changer";
@@ -32,7 +34,8 @@ export async function TaskTab({ actor, data }: { actor: Actor; data: VisitData }
   const tl = await getTranslations("labels");
   const tvp = await getTranslations("vehiclePage");
   const { visit, vehicle, changes, media, items, names } = data;
-  const [checklists, mediaSettings] = await Promise.all([getSettings("checklists"), getSettings("media")]);
+  const tp = await getTranslations("intakeProtocol");
+  const [checklists, mediaSettings, flow] = await Promise.all([getSettings("checklists"), getSettings("media"), getFlow()]);
   const locked = !!visit.lockedAt;
   const open = !locked && !visit.isBackfill && ACTIVE_STATUSES.includes(visit.status as VisitStatus);
   const checked = visit.intakeChecklist?.checked ?? [];
@@ -51,8 +54,10 @@ export async function TaskTab({ actor, data }: { actor: Actor; data: VisitData }
       pendingItems: items.filter((i) => i.approvalStatus === "pending").length,
     },
     { canQc: hasCapability(actor.user, "quality.check"), canClose: hasCapability(actor.user, "records.close") },
+    flow,
   );
-  const targets = open ? TRANSITIONS[visit.status as VisitStatus].filter((s) => !FLOW_ONLY_STATUSES.includes(s) && s !== "cancelled") : [];
+  const targets = open ? pickableTargets(visit.status as VisitStatus, flow).filter((s) => s !== "cancelled") : [];
+  const protocol = visit.intakeProtocol;
   const closed = visit.status === "delivered" || visit.status === "cancelled";
   const otherActive = closed ? (await activeVisitsByVehicle([vehicle.id])).get(vehicle.id) : undefined;
   const me = actor.user.id;
@@ -161,6 +166,14 @@ export async function TaskTab({ actor, data }: { actor: Actor; data: VisitData }
           </div>
         </dl>
       </Card>
+
+      {/* What was agreed at check-in — above all whether the old parts go back into the car (owner 15.12.2026). */}
+      {protocol && !visit.isBackfill && (
+        <Card id="protokol">
+          <Eyebrow className="mb-3">{tp("title")}</Eyebrow>
+          <IntakeProtocolSummary value={protocol} />
+        </Card>
+      )}
 
       <Card>
         <Eyebrow className="mb-3">{tw("atCarTitle")}</Eyebrow>

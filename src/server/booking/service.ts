@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, inArray, lte, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, inArray, lte, ne, sql } from "drizzle-orm";
 import {
   availability,
   BOOKING_SERVICES,
@@ -242,12 +242,29 @@ export type BookingInput = {
   note?: string | null;
   arrival: ArrivalInput | null;
   reminderId?: string | null;
+  /** Everything due on the car "Umów wizytę" came from (owner 22.12.2026); those of another car are dropped. */
+  reminderIds?: string[];
   recommendationId?: string | null;
   /** Staff only: "auto", a bay id or "none". */
   bay?: string | null;
   /** Staff only: how many half-days it holds the bay, instead of the services' length. */
   halfDays?: number | null;
 };
+
+/**
+ * Of the reminder ids a form sent, those of this car. Others are dropped
+ * silently: the customer may have picked another car than the page they came from.
+ */
+export async function vehicleReminderIds(tx: Tx, vehicleId: string, ids: (string | null | undefined)[]) {
+  const wanted = [...new Set(ids.filter((id): id is string => !!id && UUID.test(id)))].slice(0, 20);
+  if (!wanted.length) return [];
+  const rows = await tx
+    .select({ id: reminders.id })
+    .from(reminders)
+    .where(and(inArray(reminders.id, wanted), eq(reminders.vehicleId, vehicleId)));
+  const found = new Set(rows.map((r) => r.id));
+  return wanted.filter((id) => found.has(id));
+}
 
 /** At least one service, or (staff) a description; unknown keys dropped. */
 function validServices(services: string[], what: string, staff: boolean): { services: string[]; issues: FieldIssue[] } {
@@ -287,11 +304,7 @@ export async function bookAppointment(actor: Actor, input: BookingInput) {
     await assertCarNotBooked(tx, vehicle.id, slots);
     const bayId = await pickBay(tx, { staff, choice: input.bay, type: need.type, slots });
 
-    const reminderIds: string[] = [];
-    if (input.reminderId && UUID.test(input.reminderId)) {
-      const [r] = await tx.select({ id: reminders.id }).from(reminders).where(and(eq(reminders.id, input.reminderId), eq(reminders.vehicleId, vehicle.id))).limit(1);
-      if (r) reminderIds.push(r.id);
-    }
+    const reminderIds = await vehicleReminderIds(tx, vehicle.id, [input.reminderId, ...(input.reminderIds ?? [])]);
     let recommendationId: string | null = null;
     if (input.recommendationId && UUID.test(input.recommendationId)) {
       const [r] = await tx
@@ -829,9 +842,10 @@ export async function activeVisitOfVehicle(vehicleId: string, conn: DbOrTx = db)
  * The booking a live check-in is for: the one opened from the Terminarz or
  * W warsztacie (?rezerwacja=, any day), otherwise the car's latest booking
  * still "scheduled" from today back to booking.checkInAttachDays days — so a
- * car that comes after its day passed ("Termin minął") is linked too. A
- * booking still ahead is only taken when opened explicitly. The check-in
- * screen names it and offers "Nie łącz z rezerwacją".
+ * car that comes after its day passed ("Termin minął") is linked too — and,
+ * failing that, its nearest booking up to as many days ahead: the car came
+ * early (owner feedback 15.12.2026). The check-in screen names it and offers
+ * "Nie łącz z rezerwacją".
  */
 export async function appointmentForCheckIn(vehicleId: string, appointmentId: string | null): Promise<Appointment | null> {
   if (!UUID.test(vehicleId)) return null;
@@ -858,7 +872,21 @@ export async function appointmentForCheckIn(vehicleId: string, appointmentId: st
     )
     .orderBy(desc(appointments.day), desc(appointments.part), desc(appointments.createdAt))
     .limit(1);
-  return row ?? null;
+  if (row) return row;
+  const [ahead] = await db
+    .select()
+    .from(appointments)
+    .where(
+      and(
+        eq(appointments.vehicleId, vehicleId),
+        eq(appointments.status, "scheduled"),
+        gt(appointments.day, today),
+        lte(appointments.day, addDaysToDay(today, checkInAttachDays)),
+      ),
+    )
+    .orderBy(asc(appointments.day), asc(appointments.part), asc(appointments.createdAt))
+    .limit(1);
+  return ahead ?? null;
 }
 
 /**
@@ -918,7 +946,7 @@ export type PlannedArrival = {
 /**
  * Cars expected at the workshop (US-S01): every booking still to arrive
  * (including ones whose day passed without the car) and, when booking is
- * off, the dates staff confirmed on requests — unless the car is already in.
+ * off, the dates staff confirmed on requests — until linked to a zlecenie.
  */
 export async function plannedArrivals(actor: Actor): Promise<PlannedArrival[]> {
   assertStaff(actor);
@@ -1006,8 +1034,12 @@ export async function plannedArrivals(actor: Actor): Promise<PlannedArrival[]> {
   }));
   for (const { r, ...v } of confirmed) {
     if (!r.vehicleId || !r.appointmentAt) continue;
-    const arrived = inside.some((x) => x.vehicleId === r.vehicleId && r.closedAt && x.checkedInAt >= r.closedAt);
-    if (arrived) continue;
+    // A date linked at check-in is "arrived" and not listed (outcome filter above). Without the link, a car
+    // checked in after the confirmation and already handed over has been served; one still in the workshop
+    // stays listed with "Połącz ze zleceniem" — an early arrival must not hide the date (owner 15.12.2026).
+    const where = insideOf(r.vehicleId);
+    const served = !where.carInside && inside.some((x) => x.vehicleId === r.vehicleId && r.closedAt && x.checkedInAt >= r.closedAt);
+    if (served) continue;
     out.push({
       kind: "request",
       id: r.id,
@@ -1028,7 +1060,7 @@ export async function plannedArrivals(actor: Actor): Promise<PlannedArrival[]> {
       category: null,
       bayName: null,
       missed: false,
-      ...insideOf(r.vehicleId),
+      ...where,
     });
   }
   return out;

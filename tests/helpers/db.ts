@@ -29,6 +29,14 @@ export async function resetDb() {
       ('Stanowisko 4', 'mechanical', 4), ('Blacharnia', 'bodywork', 5)
   `);
   await db.execute(sql`DELETE FROM pgboss.job`);
+  // The tests were written for the full process (diagnosis with R3, quality check with R4).
+  // Since 1.2.0 both steps are off by default; tests of the simple flow delete this row.
+  await db.execute(sql`INSERT INTO settings (key, value) VALUES ('workflow', '{"diagnosisStep":true,"qualityCheckStep":true}'::jsonb)`);
+}
+
+/** The default since 1.2.0 (owner feedback 15.12.2026): no diagnosis step, no quality check. */
+export async function useSimpleFlow() {
+  await db.execute(sql`DELETE FROM settings WHERE key = 'workflow'`);
 }
 
 export const TEST_PASSWORD = "correct horse battery staple";

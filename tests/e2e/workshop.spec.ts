@@ -96,7 +96,7 @@ test("a mechanic works in the workshop view: Zadania, first names only, Przyjmij
   await expectLogoCentred(page);
 
   // Protect the car, then take it.
-  for (const item of ["Pokrowce na fotele", "Folia na kierownicę", "Rękawiczki"]) await page.getByLabel(item).check();
+  for (const item of ["Pokrowce na fotele", "Folia na kierownicę", "Dywaniki ochronne"]) await page.getByLabel(item).check();
   await page.getByRole("button", { name: "Zapisz zabezpieczenie" }).click();
   await expect(page.getByRole("heading", { name: "Zacznij diagnozę albo naprawę" })).toBeVisible();
   await page.getByRole("button", { name: "Biorę to auto" }).click();

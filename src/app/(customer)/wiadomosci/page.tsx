@@ -12,6 +12,7 @@ import { env } from "@/server/env";
 import { requestsOfCustomer } from "@/server/requests/service";
 import { customerGarage } from "@/server/visits/queries";
 import { askAction } from "../engagement-actions";
+import { InboxSeen } from "./inbox-seen";
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getTranslations("customer.messages");
@@ -27,7 +28,8 @@ export default async function MessagesPage({ searchParams }: PageProps<"/wiadomo
   const sp = await searchParams;
   const t = await getTranslations("customer.messages");
   const [messages, requests, cars] = await Promise.all([inboxFor(actor.user.id), requestsOfCustomer(actor), customerGarage(actor)]);
-  if (messages.some((m) => !m.readAt)) await markInboxRead(actor.user.id);
+  const hadUnread = messages.some((m) => !m.readAt);
+  if (hadUnread) await markInboxRead(actor.user.id);
   const questions = requests.filter((r) => r.type === "question").sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
   const about = typeof sp.pytanie === "string" ? sp.pytanie.slice(0, 200) : "";
   const vehicleId = typeof sp.auto === "string" && cars.some((c) => c.id === sp.auto) ? sp.auto : "";
@@ -36,6 +38,7 @@ export default async function MessagesPage({ searchParams }: PageProps<"/wiadomo
   return (
     <Page>
       <ScreenHeader title={t("title")} />
+      {hadUnread && <InboxSeen />}
       <div className="space-y-6">
         <Card>
           <Eyebrow className="mb-3">{t("askTitle")}</Eyebrow>
@@ -82,9 +85,13 @@ export default async function MessagesPage({ searchParams }: PageProps<"/wiadomo
           ) : (
             <ul className="space-y-3">
               {messages.map((m) => (
-                <Card as="li" key={m.id}>
+                <Card as="li" key={m.id} className={m.readAt ? "" : "border-red/70"}>
                   <p className="label mb-2 flex justify-between text-muted">
-                    <span>{t(`channel.${m.channel}`)}</span>
+                    <span>
+                      {t(`channel.${m.channel}`)}
+                      {/* What the badge counted: unread until this visit. */}
+                      {!m.readAt && <span className="ml-2 text-red">{t("new")}</span>}
+                    </span>
                     <time dateTime={m.createdAt.toISOString()}>{formatDateTime(m.createdAt)}</time>
                   </p>
                   {m.subject && <p className="mb-1 font-bold">{m.subject}</p>}

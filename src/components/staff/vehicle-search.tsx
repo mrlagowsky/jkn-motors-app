@@ -16,8 +16,19 @@ import { searchVehiclesAction, type OrderHit } from "@/app/(staff)/szukaj/action
  * plate, VIN tail, make or model — and an order number ("15/2026") opens that zlecenie.
  * Never shows customer data beyond the first name (the server masks it).
  * `checkIn`: each car gets its main action (Przyjmij / W warsztacie → / a reason it can't).
+ * `book`: each car gets "Umów" instead (office, a customer on the phone — owner 22.12.2026).
  */
-export function VehicleSearch({ checkIn = false, autoFocus = false, renderEmpty }: { checkIn?: boolean; autoFocus?: boolean; renderEmpty?: ReactNode }) {
+export function VehicleSearch({
+  checkIn = false,
+  book = false,
+  autoFocus = false,
+  renderEmpty,
+}: {
+  checkIn?: boolean;
+  book?: boolean;
+  autoFocus?: boolean;
+  renderEmpty?: ReactNode;
+}) {
   const t = useTranslations("workshopView.search");
   const [q, setQ] = useState("");
   const [result, setResult] = useState<{ order: OrderHit; vehicles: VehicleSearchRow[] } | null>(null);
@@ -83,7 +94,7 @@ export function VehicleSearch({ checkIn = false, autoFocus = false, renderEmpty 
             {result.vehicles.length === 0 ? (
               !result.order && <p className="py-4 text-muted">{t("noResults")}</p>
             ) : (
-              <VehicleList rows={result.vehicles} checkIn={checkIn} />
+              <VehicleList rows={result.vehicles} checkIn={checkIn} book={book} />
             )}
           </>
         )}
@@ -92,10 +103,11 @@ export function VehicleSearch({ checkIn = false, autoFocus = false, renderEmpty 
   );
 }
 
-/** One row per car: make and model, plate chip, owner's first name; in check-in mode the main action. */
-export function VehicleList({ rows, checkIn }: { rows: VehicleSearchRow[]; checkIn: boolean }) {
+/** One row per car: make and model, plate chip, owner's first name; in check-in or booking mode the main action. */
+export function VehicleList({ rows, checkIn, book = false }: { rows: VehicleSearchRow[]; checkIn: boolean; book?: boolean }) {
   const t = useTranslations("workshopView.search");
   const tp = useTranslations("workshopView.checkInPicker");
+  const tb = useTranslations("booking");
   return (
     <ul className="divide-y divide-line border-y border-line">
       {rows.map((v) => {
@@ -112,7 +124,18 @@ export function VehicleList({ rows, checkIn }: { rows: VehicleSearchRow[]; check
                 {[v.modelYear, owner ? t("owner", { name: owner }) : tp("noOwner")].filter(Boolean).join(" · ")}
               </span>
             </Link>
-            {checkIn ? (
+            {book ? (
+              // A car in the workshop now can still be booked for later.
+              v.status === "archived" ? (
+                <span className="label shrink-0 text-muted">{tp("archived")}</span>
+              ) : !v.owner ? (
+                <span className="label shrink-0 text-warning">{tp("noOwner")}</span>
+              ) : (
+                <Link href={`/pojazdy/${v.id}/rezerwacja` as Route} aria-label={tb("bookCar", { car })} className={`${buttonClass("primary")} shrink-0 px-5`}>
+                  {tb("bookShort")}
+                </Link>
+              )
+            ) : checkIn ? (
               v.activeVisit ? (
                 <Link href={`/wizyty/${v.activeVisit.id}` as Route} className={`${buttonClass("secondary")} shrink-0 px-4`}>
                   {tp("inWorkshop")}

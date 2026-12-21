@@ -23,7 +23,9 @@ export async function generateMetadata(): Promise<Metadata> {
 /** The job is under way (a car on hold stays with the job, owner's call 29.10). */
 const WORKING = ["diagnosing", "in_progress", "on_hold", "quality_check"];
 /** The car is here, but nothing happens until something else does. */
-const WAITING = ["checked_in", "quote_pending", "waiting_parts", "ready"];
+const WAITING = ["checked_in", "quote_pending", "waiting_parts"];
+/** Finished, waiting for the customer: a section of its own (owner 15.12.2026 — easier with many cars). */
+const READY = ["ready"];
 
 type Row = Awaited<ReturnType<typeof workshopBoard>>[number];
 
@@ -45,6 +47,7 @@ export default async function WorkshopPage({ searchParams }: PageProps<"/warszta
   const tq = await getTranslations("quotes");
   const tb = await getTranslations("booking");
   const ts = await getTranslations("bookingServices");
+  const tqb = await getTranslations("quotesBoard");
   const [rows, open, planned, waitingRequests, staff, booking] = await Promise.all([
     workshopBoard(actor, { mine }),
     openQuoteVisitIds(),
@@ -62,6 +65,7 @@ export default async function WorkshopPage({ searchParams }: PageProps<"/warszta
   const order = (a: Date, b: Date) => (latestFirst ? b.getTime() - a.getTime() : a.getTime() - b.getTime());
   const working = rows.filter((r) => WORKING.includes(r.status)).sort((a, b) => order(a.checkedInAt, b.checkedInAt));
   const waiting = rows.filter((r) => WAITING.includes(r.status)).sort((a, b) => order(a.checkedInAt, b.checkedInAt));
+  const ready = rows.filter((r) => READY.includes(r.status)).sort((a, b) => order(a.checkedInAt, b.checkedInAt));
   const missed = planned.filter((p) => p.missed).sort((a, b) => order(a.at, b.at));
   const upcoming = planned.filter((p) => !p.missed).sort((a, b) => order(a.at, b.at));
   const days = [...new Set(upcoming.map((p) => p.day))];
@@ -91,7 +95,7 @@ export default async function WorkshopPage({ searchParams }: PageProps<"/warszta
               <StatusChip status={r.status} />
             ) : (
               <span className={`block text-[13px] font-bold uppercase tracking-wide ${r.status === "ready" ? "text-success" : "text-warning"}`}>
-                {tw(`waitFor.${r.status}` as "waitFor.ready")}
+                {r.status === "checked_in" && r.quoteAccepted ? tw("waitFor.accepted") : tw(`waitFor.${r.status}` as "waitFor.ready")}
               </span>
             )}
             <span className="flex flex-wrap items-center gap-2 font-bold">
@@ -164,7 +168,7 @@ export default async function WorkshopPage({ searchParams }: PageProps<"/warszta
   };
 
   const dayTitle = (day: string) => (day === today ? `${tw("today")} · ${formatDayLong(day)}` : day === tomorrow ? `${tw("tomorrow")} · ${formatDayLong(day)}` : formatDayLong(day));
-  const onSiteCount = working.length + waiting.length;
+  const onSiteCount = working.length + waiting.length + ready.length;
 
   return (
     <Page>
@@ -174,6 +178,7 @@ export default async function WorkshopPage({ searchParams }: PageProps<"/warszta
         items={[
           { key: "auta", label: tb("tabCars"), href: "/warsztat", count: onSiteCount },
           { key: "terminarz", label: tb("title"), href: "/terminarz" },
+          { key: "wyceny", label: tqb("title"), href: "/warsztat/wyceny" },
           { key: "archiwum", label: ta("title"), href: "/warsztat/archiwum" },
         ]}
       />
@@ -183,6 +188,7 @@ export default async function WorkshopPage({ searchParams }: PageProps<"/warszta
         {[
           { id: "w-pracy", label: tw("jumpWorking"), n: working.length },
           { id: "na-placu", label: tw("jumpWaiting"), n: waiting.length },
+          { id: "do-wydania", label: tw("jumpReady"), n: ready.length },
           { id: "przyjazdy", label: tw("jumpPlanned"), n: planned.length },
         ].map((s) => (
           <a key={s.id} href={`#${s.id}`} className="inline-flex min-h-touch shrink-0 items-center gap-2 rounded-full border border-line px-4 text-[15px] font-semibold hover:border-muted">
@@ -221,6 +227,16 @@ export default async function WorkshopPage({ searchParams }: PageProps<"/warszta
             <EmptyState>{tw("waitingEmpty")}</EmptyState>
           ) : (
             <ul className="divide-y divide-line border-y border-line">{waiting.map((r) => carRow(r, "waiting"))}</ul>
+          )}
+        </section>
+
+        <section id="do-wydania" aria-labelledby="do-wydania-title" className="scroll-mt-4">
+          <Eyebrow className="mb-1"><span id="do-wydania-title">{tw("sectionReady")} · {ready.length}</span></Eyebrow>
+          <p className="mb-3 text-[15px] text-muted">{tw("sectionReadyHint")}</p>
+          {ready.length === 0 ? (
+            <EmptyState>{tw("readyEmpty")}</EmptyState>
+          ) : (
+            <ul className="divide-y divide-line border-y border-line">{ready.map((r) => carRow(r, "waiting"))}</ul>
           )}
         </section>
 

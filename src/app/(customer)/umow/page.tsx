@@ -26,7 +26,8 @@ const one = (v: string | string[] | undefined) => (typeof v === "string" ? v : n
  * booking on: car, what it needs (several services), a free day and the hour
  * the car comes — or "jeszcze nie wiem" — booked at once. Otherwise, or when
  * no free day suits, a request with up to 3 days that staff confirm. Pre-filled
- * from a reminder, recommendation or campaign.
+ * from a reminder, recommendation or campaign — or, from a car's page, with
+ * everything due on that car (owner 22.12.2026).
  */
 export default async function BookPage({ searchParams }: PageProps<"/umow">) {
   const actor = await requireCustomer();
@@ -58,7 +59,10 @@ export default async function BookPage({ searchParams }: PageProps<"/umow">) {
 
   const hidden = (
     <>
-      {ctx.reminderId && <input type="hidden" name="reminderId" value={ctx.reminderId} />}
+      {/* One reminder, or all due on the car "Umów wizytę" came from; those of another car chosen below are ignored. */}
+      {ctx.reminderIds.map((id) => (
+        <input key={id} type="hidden" name="reminderIds" value={id} />
+      ))}
       {ctx.recommendationId && <input type="hidden" name="recommendationId" value={ctx.recommendationId} />}
       {ctx.campaignId && <input type="hidden" name="campaignId" value={ctx.campaignId} />}
     </>

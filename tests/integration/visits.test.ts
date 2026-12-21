@@ -21,14 +21,15 @@ import {
   recordScopeApproval,
   setDiagnosisNoVideoReason,
   setIntakeChecklist,
+  setIntakeProtocol,
 } from "@/server/visits/service";
 import { postProgressUpdate } from "@/server/visits/updates";
 import { DEFAULT_EMPLOYEE_CAPABILITIES } from "@/server/authz/capabilities";
 import { auditContext } from "@/server/authz/actor";
 import { getSettings, updateSettings } from "@/server/settings/service";
-import { actorFor, createStaff, dbErrorOf, resetDb, seedCatalog } from "../helpers/db";
+import { actorFor, createStaff, dbErrorOf, resetDb, seedCatalog, useSimpleFlow } from "../helpers/db";
 
-const INTAKE = ["Pokrowce na fotele", "Folia na kierownicę", "Rękawiczki"];
+const INTAKE = ["Pokrowce na fotele", "Folia na kierownicę", "Dywaniki ochronne"];
 const QUALITY = [
   "Momenty dokręcenia sprawdzone (koła, zawieszenie, hamulce)",
   "Brak wycieków płynów",
@@ -137,7 +138,9 @@ describe("visit and rules (build spec §15 scenario 2)", () => {
     const ready = await db.select().from(outboundMessages).where(eq(outboundMessages.templateKey, "visit_ready"));
     expect(ready.length).toBeGreaterThan(0);
 
-    // R6: replaced parts shown (or a reason) at handover.
+    // R6: replaced parts shown (or a reason) at handover — only while the admin asks for it
+    // (owner feedback 15.12.2026: off by default).
+    await updateSettings("checklists", { ...(await getSettings("checklists")), partsShownRequired: true }, auditContext(actorFor(s.admin)));
     await expect(handOver(B, visit.id, { mileageOut: { value: 60510, unit: "km" }, partsShown: false })).rejects.toMatchObject({
       code: "rule_r6_parts_shown",
     });
@@ -304,6 +307,55 @@ describe("visit and rules (build spec §15 scenario 2)", () => {
     await recordScopeApproval(A, v.id, { method: "phone" });
     const staffView = await getVisitForStaff(actorFor(s.admin), v.id);
     expect(staffView.recommendations.find((r) => r.id === rec.id)?.status).toBe("done");
+  });
+});
+
+describe("the simple process (owner feedback 15.12.2026, the default since 1.2.0)", () => {
+  it("no diagnosis or quality check; the intake protocol is kept; 'ready' also by SMS; no R6 at handover", async () => {
+    await useSimpleFlow();
+    const s = await setup();
+    const A = actorFor(s.mechanic);
+    const visit = await checkIn(A, s.vehicleId, {
+      mileage: { value: 60500, unit: "km" },
+      intakeChecked: INTAKE,
+      protocol: { testDrive: "yes", wash: "no", oldParts: "leave_in_car", dirty: true, notes: "Klient prosi o telefon przed jazdą" },
+    });
+    const [saved] = await db.select().from(visits).where(eq(visits.id, visit.id));
+    expect(saved.intakeProtocol).toMatchObject({ testDrive: true, wash: false, oldParts: "leave_in_car", dirty: true, by: s.mechanic.id });
+
+    // "Diagnoza w toku" is not offered; the car goes to the repair once the customer agreed (R1).
+    await expect(changeStatus(A, visit.id, "diagnosing")).rejects.toMatchObject({ code: "transition_not_allowed" });
+    await addItem(A, visit.id, { serviceActionId: action("Olej silnikowy i filtr").id, name: "Olej silnikowy i filtr", kind: "replaced" });
+    await expect(changeStatus(A, visit.id, "in_progress")).rejects.toMatchObject({ code: "rule_r1_scope_approval" });
+    await recordScopeApproval(A, visit.id, { method: "phone" });
+    await changeStatus(A, visit.id, "in_progress");
+
+    // No "Kontrola jakości": the repair is finished straight to "ready", and the customer hears it by e-mail and SMS.
+    await expect(changeStatus(A, visit.id, "quality_check")).rejects.toMatchObject({ code: "transition_not_allowed" });
+    await changeStatus(A, visit.id, "ready");
+    const ready = await db.select().from(outboundMessages).where(eq(outboundMessages.templateKey, "visit_ready"));
+    expect(ready.map((m) => m.channel).sort()).toEqual(["email", "sms"]);
+    expect(ready.every((m) => !m.bodyRendered.includes("wymienione części"))).toBe(true);
+
+    // R6 is off: a replaced part needs no "shown to the customer" at handover.
+    await handOver(actorFor(s.checker), visit.id, { mileageOut: { value: 60510, unit: "km" }, partsShown: false });
+    const [closed] = await db.select().from(visits).where(eq(visits.id, visit.id));
+    expect(closed.status).toBe("delivered");
+    // "Dziękujemy za wizytę" leads to Terminy, as its text says.
+    const [summary] = await db.select().from(outboundMessages).where(eq(outboundMessages.templateKey, "visit_summary"));
+    expect(summary.bodyRendered).toContain("Terminy");
+  });
+
+  it("the protocol can be changed later and is audited", async () => {
+    await useSimpleFlow();
+    const s = await setup();
+    const A = actorFor(s.mechanic);
+    const visit = await checkIn(A, s.vehicleId, { mileage: { value: 60500, unit: "km" } });
+    await setIntakeProtocol(A, visit.id, { testDrive: "no", wash: "yes", oldParts: "dispose", dirty: false, notes: "" });
+    const [saved] = await db.select().from(visits).where(eq(visits.id, visit.id));
+    expect(saved.intakeProtocol).toMatchObject({ testDrive: false, wash: true, oldParts: "dispose", notes: null });
+    const audits = await db.select().from(auditLog).where(and(eq(auditLog.entityId, visit.id), eq(auditLog.action, "intake_protocol")));
+    expect(audits).toHaveLength(1);
   });
 });
 

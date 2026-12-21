@@ -4,7 +4,8 @@ import { Eyebrow } from "@/components/brand/speed-lines";
 import { Gallery } from "@/components/media/gallery";
 import { Card, EmptyState } from "@/components/ui/layout";
 import { StatusChip, StatusTimeline } from "@/components/ui/status";
-import { formatDate, formatKm, formatMoney, formatTime } from "@/lib/format";
+import { IntakeProtocolSummary } from "@/components/staff/intake-protocol-fields";
+import { formatDate, formatKm, formatMoney, formatPriceRange, formatTime } from "@/lib/format";
 import type { visitViewForCustomer } from "@/server/visits/queries";
 import { QuoteCards, QuoteWaitingNotice } from "./quote-card";
 
@@ -21,6 +22,7 @@ export async function CustomerVisitView({ view, signInNext }: { view: View; /** 
   const t = await getTranslations("customerVisit");
   const tl = await getTranslations("labels");
   const tc = await getTranslations("car");
+  const tp = await getTranslations("intakeProtocol");
   const { visit, items, totals, changes, media, updates, team } = view;
   const reached = changes.map((c) => c.to);
   const active = !["delivered", "cancelled"].includes(visit.status);
@@ -107,18 +109,20 @@ export async function CustomerVisitView({ view, signInNext }: { view: View; /** 
               <li key={i.id} className="py-3">
                 <p className="flex justify-between gap-3">
                   <span className="font-semibold">{i.name}</span>
-                  {i.gross != null && <span className="shrink-0">{formatMoney(i.gross)}</span>}
+                  {i.gross != null && <span className="shrink-0 text-right">{formatPriceRange(i.gross, i.grossMax)}</span>}
                 </p>
                 <p className="text-[15px] text-muted">
                   {[
-                    // Done work in the past tense; work still to do as what it will be.
-                    i.performedBy || !workOngoing ? tl(`kinds.${i.kind}`) : tl(`kindsPlanned.${i.kind}`),
+                    // Done work in the past tense; work still to do as what it will be. "Inne" says
+                    // nothing to a customer (owner 15.12.2026): no kind word for kind "other".
+                    i.kind === "other" ? null : i.performedBy || !workOngoing ? tl(`kinds.${i.kind}`) : tl(`kindsPlanned.${i.kind}`),
                     i.component,
                     i.performedBy ? t("doneBy", { name: i.performedBy }) : null,
                   ]
                     .filter(Boolean)
                     .join(" · ")}
                 </p>
+                {i.estimated && <p className="text-[13px] text-warning">{t("estimated")}</p>}
                 {i.description && <p className="text-[15px]">{i.description}</p>}
                 {i.parts.length > 0 && <p className="text-[15px] text-muted">{t("parts", { list: i.parts.map((p) => `${p.qty}× ${p.name}${p.brand ? ` ${p.brand}` : ""}`).join(", ") })}</p>}
                 {i.torqueConfirmed && (i.performedBy || !workOngoing) && <p className="text-[13px] text-success">{t("torque")}</p>}
@@ -135,10 +139,19 @@ export async function CustomerVisitView({ view, signInNext }: { view: View; /** 
             {totals.vat != null && (
               <p className="flex justify-between text-muted"><span>{tl("vat")}</span><span>{formatMoney(totals.vat)}</span></p>
             )}
-            <p className="display mt-1 flex justify-between text-2xl"><span>{t("total")}</span><span>{formatMoney(totals.gross)}</span></p>
+            <p className="display mt-1 flex justify-between text-2xl"><span>{t("total")}</span><span>{formatPriceRange(totals.gross, totals.grossMax)}</span></p>
+            {totals.grossMax != null && <p className="mt-1 text-[13px] text-muted">{t("rangeNote")}</p>}
           </div>
         )}
       </Card>}
+
+      {/* What was agreed at check-in (owner 15.12.2026): test drive, wash, old parts. */}
+      {visit.intakeProtocol && !visit.isBackfill && (
+        <Card>
+          <Eyebrow className="mb-3">{tp("customerTitle")}</Eyebrow>
+          <IntakeProtocolSummary value={visit.intakeProtocol} />
+        </Card>
+      )}
 
       <QuoteCards view={view} part="history" />
 

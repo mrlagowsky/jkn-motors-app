@@ -13,10 +13,10 @@ import { appointmentRequestIds, arrivalLabel, bookingConfig, customerAppointment
 import { now } from "@/server/clock";
 import { eventsForCustomer } from "@/server/events/service";
 import { openRemindersForVehicles } from "@/server/reminders/service";
-import { canCustomerChangeDate, hasConfirmedDate, requestsOfCustomer } from "@/server/requests/service";
+import { canCustomerChangeDate, hasConfirmedDate, isOpenProposal, requestsOfCustomer } from "@/server/requests/service";
 import { customerGarage } from "@/server/visits/queries";
 import { cancelBookingAction, doneElsewhereAction, snoozeReminderAction } from "../engagement-actions";
-import { cancelDateAction } from "./actions";
+import { acceptProposedDateAction, cancelDateAction } from "./actions";
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getTranslations("customer.appointments");
@@ -110,10 +110,22 @@ export default async function AppointmentsPage({ searchParams }: PageProps<"/ter
               ))}
               {confirmed.map((r) => {
                 const canChange = canCustomerChangeDate(r, booking.changeUntilHours);
+                // None of the customer's days was free: this one is the workshop's proposal (owner 22.12.2026).
+                const proposal = r.payload.proposal;
+                const open = isOpenProposal(r);
                 return (
-                  <Card as="li" key={r.id} className={highlight === r.id ? "border-red/70" : ""}>
+                  <Card as="li" key={r.id} className={highlight === r.id || open ? "border-red/70" : ""}>
+                    {proposal && (
+                      <p className={`label mb-1 ${open ? "text-warning" : "text-muted"}`}>{open ? t("proposedLabel") : t("proposedAcceptedLabel")}</p>
+                    )}
                     <p className="display text-2xl">{formatDateTime(r.appointmentAt!)}</p>
                     <p className="mt-1">{[carName(r.vehicleId), describeJob(r.payload.services ?? [], r.payload.what, (k) => ts(k))].filter(Boolean).join(" · ")}</p>
+                    {open && <p className="mt-2 text-[15px]">{t("proposedLead", { days: proposal!.requested })}</p>}
+                    {open && (
+                      <ActionForm action={acceptProposedDateAction} submitLabel={t("proposedAccept")} variant="primary" className="mt-3">
+                        <input type="hidden" name="id" value={r.id} />
+                      </ActionForm>
+                    )}
                     <div className="mt-3 flex flex-wrap gap-2">
                       <a href={`/terminy/ics/${r.id}`} className={buttonClass("secondary")}>{t("addToCalendar")}</a>
                       {canChange && <Link href={`/terminy/inny-termin/${r.id}` as Route} className={buttonClass("secondary")}>{t("askNewDate")}</Link>}
@@ -171,8 +183,8 @@ export default async function AppointmentsPage({ searchParams }: PageProps<"/ter
                     {r.customerReportedDoneAt ? (
                       <p className="mt-3 text-[15px] text-muted">{t("doneReportedNote")}</p>
                     ) : (
+                      // No "Umów" on each one (owner 22.12.2026): "Umów wizytę" at the top and in the bottom bar.
                       <div className="mt-3 space-y-2">
-                        <Link href={`/umow?przypomnienie=${r.id}` as Route} className={buttonClass("primary", true)}>{tc("book")}</Link>
                         <div className="grid grid-cols-2 gap-2">
                           {snoozed ? (
                             <p className="self-center text-[15px] text-muted">{t("snoozedUntil", { date: day(r.snoozedUntil!) })}</p>

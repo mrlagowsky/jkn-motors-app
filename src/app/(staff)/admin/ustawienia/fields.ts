@@ -41,7 +41,9 @@ export const SECTION_ORDER = [
   "mileageRequests",
   "quietHours",
   "caps",
+  "workflow",
   "checklists",
+  "intakeProtocol",
   "notifications",
   "display",
   "links",
@@ -141,8 +143,22 @@ export const SECTION_FIELDS: Record<SettingsKey, FieldDef[]> = {
     { path: "intake", type: "lines" },
     { path: "quality", type: "lines" },
     { path: "torqueRequired", type: "bool" },
+    { path: "partsShownRequired", type: "bool" },
   ],
-  notifications: [{ path: "notifyStatuses", type: "statuses" }],
+  workflow: [
+    { path: "diagnosisStep", type: "bool" },
+    { path: "qualityCheckStep", type: "bool" },
+  ],
+  intakeProtocol: [
+    { path: "washFromGrosze", type: "money", nullable: true },
+    { path: "washFreeAboveGrosze", type: "money", nullable: true },
+  ],
+  notifications: [
+    { path: "notifyStatuses", type: "statuses" },
+    { path: "readySms", type: "bool" },
+    { path: "officeQuoteAccepted.push", type: "bool" },
+    { path: "officeQuoteAccepted.email", type: "bool" },
+  ],
   display: [{ path: "showVipLabelToCustomer", type: "bool", unused: true }],
   links: [
     { path: "activationDays", type: "int" },

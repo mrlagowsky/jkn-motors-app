@@ -13,8 +13,10 @@ import { hasCapability } from "@/server/authz/capabilities";
 import { getSettings } from "@/server/settings/service";
 import { activeVisitsByVehicle } from "@/server/vehicles/service";
 import { staffDirectory } from "@/server/visits/queries";
-import { FLOW_ONLY_STATUSES, TRANSITIONS, type VisitStatus } from "@/server/visits/rules";
+import { pickableTargets, type VisitStatus } from "@/server/visits/rules";
+import { getFlow } from "@/server/visits/service";
 import { detailsAction, intakeAction, noVideoReasonAction, scopeAction } from "./actions";
+import { IntakeProtocolCard } from "./intake-protocol";
 import { DiagnosisVideo } from "./diagnosis-video";
 import { StatusChanger, type NextStep } from "./status-changer";
 import { nameOfFrom, type VisitData, type VisitQuoteData } from "./visit-data";
@@ -37,12 +39,18 @@ export async function OverviewTab({
   const tvp = await getTranslations("vehiclePage");
   const tStatus = await getTranslations("statuses");
   const { visit, vehicle, changes, media, recommendations, names } = data;
-  const [checklists, mediaSettings, staff] = await Promise.all([getSettings("checklists"), getSettings("media"), staffDirectory()]);
+  const [checklists, mediaSettings, staff, flow, protocolSettings] = await Promise.all([
+    getSettings("checklists"),
+    getSettings("media"),
+    staffDirectory(),
+    getFlow(),
+    getSettings("intakeProtocol"),
+  ]);
   const nameOf = nameOfFrom(names);
   const locked = !!visit.lockedAt;
   const canEditClosed = hasCapability(actor.user, "records.edit_closed");
   const editable = !locked || canEditClosed;
-  const targets = locked || visit.isBackfill ? [] : TRANSITIONS[visit.status as VisitStatus].filter((s) => !FLOW_ONLY_STATUSES.includes(s));
+  const targets = locked || visit.isBackfill ? [] : pickableTargets(visit.status as VisitStatus, flow);
   const openInitial = quoteData.quotes.find((q) => q.status === "sent" && q.type === "initial");
   // Forward steps with their own form: finishing goes through the quality check (R4), handing over through R6.
   const moveTo = (s: string) => t("moveTo", { status: staffStatusLabel(tStatus, s) });
@@ -52,7 +60,7 @@ export async function OverviewTab({
     ? []
     : canSendInitial && !openInitial && quoteData.next.initial.lines.length > 0
       ? [{ label: tq("nextSend"), href: `/wizyty/${visit.id}?tab=pozycje#wycena`, hint: tq("nextSendHint") }]
-      : visit.status === "quality_check"
+      : visit.status === "quality_check" && flow.qualityCheck
       ? [{ label: moveTo("ready"), href: `/wizyty/${visit.id}?tab=kontrola#kontrola-jakosci`, hint: t("finishHint") }]
       : visit.status === "ready"
         ? [{ label: moveTo("delivered"), href: `/wizyty/${visit.id}?tab=kontrola#wydanie`, hint: t("handoverHint") }]
@@ -66,7 +74,8 @@ export async function OverviewTab({
   // without the video or a reason (R3 still blocks the repair); afterwards the card only says how R3 was met.
   const diagnosed = changes.some((c) => c.to === "diagnosing");
   const r3Missing = diagnosed && !hasDiagnosisVideo && !visit.diagnosisNoVideoReason;
-  const diagnosisOpen = !visit.isBackfill && !locked && (visit.status === "checked_in" || visit.status === "diagnosing" || r3Missing);
+  // Without the diagnosis step (owner 15.12.2026) there is no R3 card to fill in.
+  const diagnosisOpen = flow.diagnosis && !visit.isBackfill && !locked && (visit.status === "checked_in" || visit.status === "diagnosing" || r3Missing);
   const diagnosisDone = !diagnosisOpen && diagnosed && (hasDiagnosisVideo || !!visit.diagnosisNoVideoReason);
   const reason = locked && canEditClosed ? <Field id="editReason" name="editReason" label={t("editReason")} /> : null;
 
@@ -124,6 +133,17 @@ export async function OverviewTab({
             </ActionForm>
           </Collapsible>}
         </Card>
+      )}
+
+      {!visit.isBackfill && (
+        <IntakeProtocolCard
+          visitId={visit.id}
+          value={visit.intakeProtocol}
+          editable={!locked}
+          byName={visit.intakeProtocol ? nameOf(visit.intakeProtocol.by) : ""}
+          washFromGrosze={protocolSettings.washFromGrosze}
+          washFreeAboveGrosze={protocolSettings.washFreeAboveGrosze}
+        />
       )}
 
       {!visit.isBackfill && (

@@ -29,7 +29,7 @@ export async function ArrivalList({ arrivals, inside, today }: { arrivals: Plann
         const name = `${p.customerFirst} ${p.customerLast}`.trim();
         const job = describeJob(p.services, p.what, (k) => ts(k));
         const when = p.day < today ? `${t("missed")} · ${formatDayShort(p.day)}` : p.day === today ? t("today") : p.day === tomorrow ? t("tomorrow") : formatDayShort(p.day);
-        const checkInHref = (p.kind === "booking" ? `/pojazdy/${p.vehicleId}/nowa-wizyta?rezerwacja=${p.id}` : `/pojazdy/${p.vehicleId}/nowa-wizyta`) as Route;
+        const checkInHref = (p.kind === "booking" ? `/pojazdy/${p.vehicleId}/nowa-wizyta?rezerwacja=${p.id}` : `/pojazdy/${p.vehicleId}/nowa-wizyta?prosba=${p.id}`) as Route;
         return (
           <li key={`${p.kind}-${p.id}`} className="flex gap-3 py-3">
             <span className={`flex w-[4.5rem] shrink-0 flex-col items-center self-start rounded-[10px] border px-1 py-2 text-center ${p.day < today ? "border-danger/60" : "border-line"}`}>

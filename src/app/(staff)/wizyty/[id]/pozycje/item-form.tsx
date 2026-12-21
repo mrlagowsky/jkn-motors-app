@@ -6,7 +6,7 @@ import { SubmitButton } from "@/components/ui/button";
 import { Field, Select, TextArea, Toggle } from "@/components/ui/field";
 import { Notice } from "@/components/ui/layout";
 import { ServerForm, useServerForm } from "@/components/ui/server-form";
-import { formatKm, formatMoney } from "@/lib/format";
+import { formatKm, formatMoney, formatPriceRange } from "@/lib/format";
 import { grossOf, parseMoneyInput } from "@/lib/money";
 import { saveItemAction } from "./actions";
 import { staffName } from "./batch-logic";
@@ -163,6 +163,8 @@ export function ItemForm({
   }, [d.labourNet, d.labourHours, labourRateGrosze]);
   const partsNet = parseMoneyInput(d.partsNet) ?? 0;
   const vat = Number(d.vatRate.replace(",", ".")) || 0;
+  const gross = grossOf(labour + partsNet, vat);
+  const grossMax = parseMoneyInput(d.grossMax);
   const interval = selected
     ? [selected.intervalMonths ? tm("months", { n: selected.intervalMonths }) : null, selected.intervalKm ? formatKm(selected.intervalKm) : null].filter(Boolean).join(" / ")
     : "";
@@ -240,8 +242,27 @@ export function ItemForm({
             <Field id="vatRate" name="vatRate" inputMode="decimal" label={t("vatRate")} value={d.vatRate} onChange={(e) => set("vatRate", e.target.value)} error={f.vatRate} />
           </div>
           <p className="display text-xl">
-            {t("gross")}: {formatMoney(grossOf(labour + partsNet, vat))}
+            {t("gross")}: {formatPriceRange(gross, grossMax && grossMax > gross ? grossMax : null)}
           </p>
+          {/* Owner 15.12.2026: a range ("od … do …") instead of one price, and "koszt szacunkowy" for the customer. */}
+          <Field
+            id="grossMax"
+            name="grossMax"
+            inputMode="decimal"
+            label={`${t("grossMax")} (${tl("zl")})`}
+            hint={t("grossMaxHint")}
+            value={d.grossMax}
+            onChange={(e) => set("grossMax", e.target.value)}
+            error={f.grossMax}
+          />
+          <Toggle
+            id="priceEstimated"
+            name="priceEstimated"
+            label={t("priceEstimated")}
+            hint={t("priceEstimatedHint")}
+            checked={d.priceEstimated}
+            onChange={(e) => set("priceEstimated", e.target.checked)}
+          />
         </fieldset>
       ) : (
         <Field id="labourHours" name="labourHours" inputMode="decimal" label={t("labourHours")} value={d.labourHours} onChange={(e) => set("labourHours", e.target.value)} />

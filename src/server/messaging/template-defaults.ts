@@ -91,12 +91,14 @@ export const TEMPLATE_DEFAULTS: TemplateDefault[] = [
   // Status changes. Which statuses notify is an admin setting (default:
   // checked_in, waiting_parts, ready). Push opens the app directly, so push
   // bodies carry no link; SMS always ends with one (spec §6).
+  // 1.2.0 (owner 15.12.2026): no diagnosis step by default, so no promise of a video report.
   ...statusTemplates("visit_checked_in", "Auto przyjęte", "Przyjęliśmy Twoje auto",
-    "{pojazd} jest u nas. Zaczynamy od diagnozy — dostaniesz raport wideo i wycenę przed jakąkolwiek pracą."),
+    "{pojazd} jest u nas. Zanim zaczniemy prace, ustalimy z Tobą ich zakres i koszt."),
   ...statusTemplates("visit_waiting_parts", "Czekamy na części", "Czekamy na części",
     "Do {pojazd} czekamy na części[[: {części}]].[[ Przewidywana dostawa: {data}.]] Damy znać, gdy ruszymy dalej."),
+  // 1.2.0 (owner 15.12.2026): old parts are agreed at check-in (left in the car or disposed), not shown at pickup.
   ...statusTemplates("visit_ready", "Gotowe do odbioru", "Twoje auto jest gotowe",
-    "{pojazd} czeka na Ciebie. Pokażemy Ci wykonane prace i wymienione części.[[ Godziny: {godziny}.]]"),
+    "{pojazd} czeka na Ciebie — możesz je odebrać.[[ Godziny: {godziny}.]]"),
   ...statusTemplates("visit_status_changed", "Zmiana statusu (pozostałe)", "{pojazd}: {status}",
     "Nowy status {pojazd}: {status}."),
   {
@@ -153,15 +155,16 @@ export const TEMPLATE_DEFAULTS: TemplateDefault[] = [
     kind: "operational",
     labelPl: "Podsumowanie wizyty",
     subject: "Dziękujemy za wizytę",
+    // 1.2.0 (owner 15.12.2026): the link opens "Terminy", as the text says; the work done is in the car's history.
     bodyPl:
-      "Dziękujemy za wizytę. Podsumowanie prac przy {pojazd}, zdjęcia i terminy kolejnych przeglądów znajdziesz tutaj: {link}",
+      "Dziękujemy za wizytę. Terminy kolejnych przeglądów {pojazd} znajdziesz tutaj: {link}\n\nPodsumowanie prac i zdjęcia są w aplikacji, w historii auta.",
   },
   {
     key: "visit_summary",
     channel: "sms",
     kind: "operational",
     labelPl: "Podsumowanie wizyty (SMS)",
-    bodyPl: "JKN Motors: dziękujemy za wizytę. Podsumowanie prac przy {pojazd}: {link}",
+    bodyPl: "JKN Motors: dziękujemy za wizytę. Terminy kolejnych przeglądów {pojazd}: {link}",
   },
   {
     key: "rating_request",
@@ -434,6 +437,49 @@ TEMPLATE_DEFAULTS.push(
     subject: "Wycena dodatkowa",
     bodyPl: "{pojazd}: {kwota}. Bez Twojej zgody tego nie robimy.",
   },
+  // ---- For the office (owner 22.12.2026): a customer accepted a quote in the app ----
+  {
+    key: "quote_accepted_office",
+    channel: "email",
+    kind: "operational",
+    labelPl: "Wycena zaakceptowana — dla biura (e-mail)",
+    subject: "Wycena zaakceptowana: {pojazd}",
+    bodyPl:
+      "Wycena[[ {rodzaj}]] dla {pojazd}[[ (zlecenie {numer})]] została zaakceptowana w aplikacji. Klient: {klient}. Kwota: {kwota}.\n\n{dalej}\n\nOtwórz zlecenie: {link}",
+  },
+  {
+    key: "quote_accepted_office",
+    channel: "push",
+    kind: "operational",
+    labelPl: "Wycena zaakceptowana — dla biura (push)",
+    subject: "Wycena zaakceptowana",
+    bodyPl: "{klient} — {pojazd}: {kwota}. {dalej}",
+  },
+  // ---- Another date than the customer asked for (owner 22.12.2026) ----
+  {
+    key: "appointment_proposed",
+    channel: "sms",
+    kind: "operational",
+    labelPl: "Proponujemy inny termin (SMS)",
+    bodyPl: "JKN Motors: termin, o który prosisz ({prośba}), jest już zajęty. Proponujemy {data}, godz. {godzina}. Auto: {pojazd}. Potwierdź albo wybierz inny termin: {link}",
+  },
+  {
+    key: "appointment_proposed",
+    channel: "email",
+    kind: "operational",
+    labelPl: "Proponujemy inny termin (e-mail)",
+    subject: "Proponujemy inny termin: {data}",
+    bodyPl:
+      "Cześć {imię},\n\ntermin, o który prosisz ({prośba}), jest już zajęty. Proponujemy {data}, godz. {godzina}, Kasztanowa 34, Dybów-Kolonia (tuż przy S8). Auto: {pojazd}.\n\nPasuje? Potwierdź w aplikacji. Jeśli nie, wybierz inne dni — dopasujemy się: {link}",
+  },
+  {
+    key: "appointment_proposed",
+    channel: "push",
+    kind: "operational",
+    labelPl: "Proponujemy inny termin (push)",
+    subject: "Proponujemy inny termin",
+    bodyPl: "Termin {prośba} jest zajęty. Proponujemy {data}, godz. {godzina} ({pojazd}) — potwierdź albo wybierz inny.",
+  },
   {
     key: "event_reminder",
     channel: "sms",
@@ -519,6 +565,10 @@ TEMPLATE_DEFAULTS.push(
 /** A built-in text as it shipped earlier: the subject (null for SMS) and the body. */
 export type LegacyText = { subject: string | null; body: string };
 
+/** Status texts as they shipped up to 1.1.x (statusTemplates adds the per-channel frame). */
+const CHECKED_IN_1_1 = "{pojazd} jest u nas. Zaczynamy od diagnozy — dostaniesz raport wideo i wycenę przed jakąkolwiek pracą.";
+const READY_1_1 = "{pojazd} czeka na Ciebie. Pokażemy Ci wykonane prace i wymienione części.[[ Godziny: {godziny}.]]";
+
 /**
  * Earlier built-in texts, by "key:channel". The seed upgrades a stored
  * template to the current default only if it still holds one of these
@@ -530,7 +580,20 @@ export const LEGACY_TEXTS: Record<string, LegacyText[]> = {
   ],
   "visit_ready:sms": [
     { subject: null, body: "{pojazd} czeka na Ciebie. Pokażemy Ci wykonane prace i wymienione części. Godziny: {godziny}." },
+    { subject: null, body: `JKN Motors: ${READY_1_1} {link}` },
   ],
+  "visit_ready:push": [{ subject: "Twoje auto jest gotowe", body: READY_1_1 }],
+  "visit_ready:email": [{ subject: "Twoje auto jest gotowe", body: `${READY_1_1}\n\nSzczegóły: {link}` }],
+  "visit_checked_in:sms": [{ subject: null, body: `JKN Motors: ${CHECKED_IN_1_1} {link}` }],
+  "visit_checked_in:push": [{ subject: "Przyjęliśmy Twoje auto", body: CHECKED_IN_1_1 }],
+  "visit_checked_in:email": [{ subject: "Przyjęliśmy Twoje auto", body: `${CHECKED_IN_1_1}\n\nSzczegóły: {link}` }],
+  "visit_summary:email": [
+    {
+      subject: "Dziękujemy za wizytę",
+      body: "Dziękujemy za wizytę. Podsumowanie prac przy {pojazd}, zdjęcia i terminy kolejnych przeglądów znajdziesz tutaj: {link}",
+    },
+  ],
+  "visit_summary:sms": [{ subject: null, body: "JKN Motors: dziękujemy za wizytę. Podsumowanie prac przy {pojazd}: {link}" }],
   "progress_update:push": [{ subject: "Nowe zdjęcia z prac", body: "Nowe zdjęcia z prac przy {pojazd}. Zobacz: {link}" }],
   "appointment_confirmed:sms": [
     { subject: null, body: "Czekamy na Ciebie {data}, godz. {godzina}, Kasztanowa 34, Dybów-Kolonia (tuż przy S8). Auto: {pojazd}." },

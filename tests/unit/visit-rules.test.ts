@@ -1,7 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { formatVisitNumber, parseVisitNumberQuery, transitionBlocker, type TransitionFacts } from "@/server/visits/rules";
+import {
+  afterWithdrawnQuote,
+  allowedTargets,
+  formatVisitNumber,
+  FULL_FLOW,
+  parseVisitNumberQuery,
+  pickableTargets,
+  transitionBlocker,
+  type TransitionFacts,
+} from "@/server/visits/rules";
 
-const INTAKE = ["Pokrowce na fotele", "Folia na kierownicę", "Rękawiczki"];
+const INTAKE = ["Pokrowce na fotele", "Folia na kierownicę", "Dywaniki ochronne"];
 /** Protected, scope approved, no diagnosis video or reason. */
 const base: Omit<TransitionFacts, "from" | "to"> = {
   requiredIntake: INTAKE,
@@ -37,6 +46,33 @@ describe("visit rules judged from facts, not the status the car leaves (build sp
 
   it("R1 still guards the repair after the other rules", () => {
     expect(transitionBlocker({ ...base, hasScopeApproval: false, from: "on_hold", to: "in_progress" })).toBe("rule_r1_scope_approval");
+  });
+});
+
+describe("statuses without diagnosis and quality check (owner feedback 15.12.2026)", () => {
+  const flow = { diagnosis: false, qualityCheck: false };
+
+  it("lists no 'Diagnoza w toku' or 'Kontrola jakości'; the repair finishes straight to ready", () => {
+    expect(allowedTargets("checked_in", flow)).not.toContain("diagnosing");
+    expect(allowedTargets("in_progress", flow)).toContain("ready");
+    expect(allowedTargets("in_progress", flow)).not.toContain("quality_check");
+    // A car left in a check from before the switch can still be finished.
+    expect(allowedTargets("quality_check", flow)).toContain("ready");
+    expect(pickableTargets("in_progress", flow)).toContain("ready");
+    expect(pickableTargets("in_progress", FULL_FLOW)).not.toContain("ready");
+  });
+
+  it("moves to ready without the check, still after R2; R3 is off with its step", () => {
+    expect(transitionBlocker({ ...base, flow, from: "in_progress", to: "ready" })).toBeNull();
+    expect(transitionBlocker({ ...base, flow, from: "in_progress", to: "ready", pendingItems: 1 })).toBe("rule_r2_pending");
+    expect(transitionBlocker({ ...base, flow, from: "checked_in", to: "diagnosing" })).toBe("transition_not_allowed");
+    expect(transitionBlocker({ ...base, flow, from: "diagnosing", to: "in_progress" })).toBeNull();
+    expect(transitionBlocker({ ...base, from: "in_progress", to: "ready" })).toBe("transition_not_allowed");
+  });
+
+  it("a withdrawn initial quote leaves the car checked in without the diagnosis step", () => {
+    expect(afterWithdrawnQuote(flow)).toBe("checked_in");
+    expect(afterWithdrawnQuote(FULL_FLOW)).toBe("diagnosing");
   });
 });
 

@@ -1,6 +1,6 @@
 import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { warsawDay } from "@/lib/calendar";
-import { priceOrNull, pricedTotals, sumTotals } from "@/lib/money";
+import { priceOrNull, pricedTotals, rangeTopOf, sumTotals } from "@/lib/money";
 import { assertStaff, type Actor } from "../authz/actor";
 import { hasCapability } from "../authz/capabilities";
 import { maskPerson, seesCustomerData } from "../authz/privacy";
@@ -21,7 +21,7 @@ type Item = typeof serviceItems.$inferSelect;
 /** Strip money from items for staff without costs.view (spec §2). */
 function maskCosts<T extends Item>(items: T[], canSee: boolean) {
   if (canSee) return items;
-  return items.map((i) => ({ ...i, labourNetGrosze: 0, partsNetGrosze: 0, grossGrosze: 0, vatRate: 0, costsHidden: true as const }));
+  return items.map((i) => ({ ...i, labourNetGrosze: 0, partsNetGrosze: 0, grossGrosze: 0, grossMaxGrosze: null, vatRate: 0, costsHidden: true as const }));
 }
 
 async function namesFor(ids: (string | null | undefined)[]) {
@@ -79,6 +79,7 @@ export async function getVisitForStaff(actor: Actor, visitId: string) {
     ...row.visit.assignedEmployeeIds,
     row.visit.qualityCheck?.checkedBy,
     row.visit.scopeApproval?.employeeId,
+    row.visit.intakeProtocol?.by,
     ...media.map((m) => m.uploadedBy),
   ]);
   // Work the customer hasn't approved (or declined) is neither billed nor performed.
@@ -110,6 +111,8 @@ export async function workshopBoard(actor: Actor, opts: { mine?: boolean } = {})
       checkedInAt: visits.checkedInAt,
       customerRequest: visits.customerRequest,
       assignedEmployeeIds: visits.assignedEmployeeIds,
+      // The customer accepted a quote and the car waits for the repair to be planned (owner 22.12.2026).
+      quoteAccepted: sql<boolean>`coalesce(${visits.scopeApproval}->>'quoteId', '') <> ''`,
       vehicleId: vehicles.id,
       make: vehicles.make,
       model: vehicles.model,
@@ -192,7 +195,12 @@ export async function workshopTasks(actor: Actor): Promise<{ mine: WorkshopTask[
     .innerJoin(users, eq(users.id, visits.customerId))
     .innerJoin(customerProfiles, eq(customerProfiles.userId, users.id))
     .where(and(inArray(visits.status, ACTIVE_STATUSES), eq(visits.isBackfill, false)));
-  const [{ intake }, names] = await Promise.all([getSettings("checklists"), namesFor(rows.flatMap((r) => r.assignedEmployeeIds))]);
+  const [{ intake }, workflow, names] = await Promise.all([
+    getSettings("checklists"),
+    getSettings("workflow"),
+    namesFor(rows.flatMap((r) => r.assignedEmployeeIds)),
+  ]);
+  const flow = { diagnosis: workflow.diagnosisStep, qualityCheck: workflow.qualityCheckStep };
   const caps = { canQc: hasCapability(actor.user, "quality.check"), canClose: hasCapability(actor.user, "records.close") };
   const today = warsawDay(now());
   const tasks: WorkshopTask[] = rows.map((r) => {
@@ -223,6 +231,7 @@ export async function workshopTasks(actor: Actor): Promise<{ mine: WorkshopTask[
           pendingItems: Number(r.pendingItems),
         },
         caps,
+        flow,
       ),
       overdue: r.eta !== null && r.eta < today,
     };
@@ -364,9 +373,11 @@ export async function staffCounts(actor: Actor) {
 // ------------------------------------------------------------------ customer
 
 /** Customer total, or null when nothing is priced (F4: 0 grosze = no price, never shown). */
-function customerMoney(items: Item[], isCompany: boolean): { gross: number; net: number | null; vat: number | null } | null {
+function customerMoney(items: Item[], isCompany: boolean): { gross: number; grossMax: number | null; net: number | null; vat: number | null } | null {
   const t = pricedTotals(items);
-  return t ? { gross: t.gross, net: isCompany ? t.net : null, vat: isCompany ? t.vat : null } : null;
+  // With a price range the net/VAT split is of the "od" amount: only the gross range is shown then.
+  const top = rangeTopOf(items);
+  return t ? { gross: t.gross, grossMax: top, net: isCompany && !top ? t.net : null, vat: isCompany && !top ? t.vat : null } : null;
 }
 
 /** Garaż (home): one card per car, the workshop banner and next reminders. */
@@ -517,12 +528,16 @@ export async function visitViewForCustomer(
           parts: l.parts,
           // F4: an unpriced line (0 grosze) carries no amount.
           gross: priceOrNull(l.grossGrosze),
-          net: isCompany && l.grossGrosze > 0 ? l.labourNetGrosze + l.partsNetGrosze : null,
+          // A range ("od–do") and "koszt szacunkowy" (owner 15.12.2026).
+          grossMax: l.grossGrosze > 0 && l.grossMaxGrosze != null && l.grossMaxGrosze > l.grossGrosze ? l.grossMaxGrosze : null,
+          estimated: !!l.priceEstimated && l.grossGrosze > 0,
+          net: isCompany && l.grossGrosze > 0 && !l.grossMaxGrosze ? l.labourNetGrosze + l.partsNetGrosze : null,
           vatRate: isCompany && l.grossGrosze > 0 ? l.vatRate : null,
         })),
         gross: priceOrNull(q.grossGrosze),
-        net: isCompany && q.grossGrosze > 0 ? q.netGrosze : null,
-        vat: isCompany && q.grossGrosze > 0 ? q.grossGrosze - q.netGrosze : null,
+        grossMax: q.grossGrosze > 0 && q.grossMaxGrosze != null && q.grossMaxGrosze > q.grossGrosze ? q.grossMaxGrosze : null,
+        net: isCompany && q.grossGrosze > 0 && !q.grossMaxGrosze ? q.netGrosze : null,
+        vat: isCompany && q.grossGrosze > 0 && !q.grossMaxGrosze ? q.grossGrosze - q.netGrosze : null,
         reason: q.reason,
         message: q.message,
         media: media.filter((m) => q.mediaIds.includes(m.id)),
@@ -547,7 +562,9 @@ export async function visitViewForCustomer(
       performedAt: i.performedAt,
       torqueConfirmed: i.torqueConfirmed,
       gross: priced ? i.grossGrosze : null,
-      net: priced && isCompany ? i.labourNetGrosze + i.partsNetGrosze : null,
+      grossMax: priced && i.grossMaxGrosze != null && i.grossMaxGrosze > i.grossGrosze ? i.grossMaxGrosze : null,
+      estimated: priced && i.priceEstimated,
+      net: priced && isCompany && !i.grossMaxGrosze ? i.labourNetGrosze + i.partsNetGrosze : null,
       vatRate: priced && isCompany ? i.vatRate : null,
     };
   });
@@ -564,6 +581,8 @@ export async function visitViewForCustomer(
       customerRequest: visit.customerRequest,
       summaryForCustomer: visit.summaryForCustomer,
       partsShown: visit.partsShown,
+      // What was agreed at check-in (owner 15.12.2026): the customer sees it too; who recorded it stays internal.
+      intakeProtocol: visit.intakeProtocol ? { ...visit.intakeProtocol, by: "" } : null,
       isBackfill: visit.isBackfill,
       externalWorkshopName: visit.externalWorkshopName,
       qualityCheckedBy: qcBy?.firstName ?? null,

@@ -49,8 +49,9 @@ export default async function StaffHomePage() {
   const tiles = [
     { key: "arrivalsToday", value: arrivals, href: "/terminarz" },
     { key: "inWorkshop", value: visitCounts.inWorkshop, href: "/warsztat" },
-    { key: "ready", value: visitCounts.ready, href: "/warsztat" },
-    { key: "awaitingDecision", value: visitCounts.awaitingDecision, href: "/warsztat" },
+    { key: "ready", value: visitCounts.ready, href: "/warsztat#do-wydania" },
+    // The quotes themselves, not the cars (owner 22.12.2026).
+    { key: "awaitingDecision", value: visitCounts.awaitingDecision, href: "/warsztat/wyceny" },
     { key: "requests", value: counts.requests, href: "/do-kontaktu?tab=prosby" },
     { key: "failedMessages", value: counts.failedMessages, href: "/do-kontaktu?tab=problemy", alert: counts.failedMessages > 0 },
   ] as const;

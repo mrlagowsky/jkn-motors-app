@@ -104,9 +104,34 @@ export const settingsSchemas = {
     quality: z.array(z.string().min(1)).min(1),
     /** R5 (owner, 26.11.2026): when false the torque tick is optional and never blocks. */
     torqueRequired: z.boolean(),
+    /** R6 (owner, 15.12.2026): when false the handover doesn't ask whether replaced parts were shown. */
+    partsShownRequired: z.boolean(),
+  }),
+  /**
+   * Steps of a zlecenie (owner feedback 15.12.2026): "Diagnoza w toku" and the
+   * final "Kontrola jakości" are off for now — the customer sees Auto przyjęte →
+   * Naprawa w toku → Gotowe do odbioru → Wydane. Switching them on brings back
+   * the status, R3 (diagnosis video) and R4 (quality check).
+   */
+  workflow: z.object({
+    diagnosisStep: z.boolean(),
+    qualityCheckStep: z.boolean(),
+  }),
+  /**
+   * The intake protocol (owner feedback 15.12.2026): the customer's choices at
+   * check-in. Car wash: from washFromGrosze, free when the work is above
+   * washFreeAboveGrosze (gross).
+   */
+  intakeProtocol: z.object({
+    washFromGrosze: z.number().int().min(0).nullable(),
+    washFreeAboveGrosze: z.number().int().min(0).nullable(),
   }),
   notifications: z.object({
     notifyStatuses: z.array(z.string()),
+    /** "Gotowe do odbioru" goes by SMS too, not only when push and e-mail can't reach the customer. */
+    readySms: z.boolean(),
+    /** The office is told when a customer accepts a quote in the app (owner 22.12.2026): which channels. */
+    officeQuoteAccepted: z.object({ push: z.boolean(), email: z.boolean() }),
   }),
   display: z.object({
     showVipLabelToCustomer: z.boolean(),
@@ -235,19 +260,24 @@ export const settingsDefaults: AllSettings = {
   sms: { senderName: null, pricePerPartGrosze: null, keepPolishLettersDefault: true },
   pricing: { defaultVatRate: 23, labourRateNetGrosze: null },
   checklists: {
-    intake: ["Pokrowce na fotele", "Folia na kierownicę", "Rękawiczki"], // R7 [FAKT]
+    // R7 [FAKT]; owner 15.12.2026: floor mats instead of gloves.
+    intake: ["Pokrowce na fotele", "Folia na kierownicę", "Dywaniki ochronne"],
     quality: [
       "Momenty dokręcenia sprawdzone (koła, zawieszenie, hamulce)",
       "Brak wycieków płynów",
       "Poziomy płynów uzupełnione",
       "Brak kontrolek błędów na desce",
       "Jazda próbna wykonana",
-      "Wymienione części odłożone do pokazania klientowi",
+      "Stare części zgodnie z protokołem przyjęcia",
       "Auto czyste, zabezpieczenia zdjęte",
     ],
     torqueRequired: false,
+    partsShownRequired: false,
   },
-  notifications: { notifyStatuses: ["checked_in", "waiting_parts", "ready"] },
+  workflow: { diagnosisStep: false, qualityCheckStep: false },
+  // Owner 15.12.2026: washing from 200 zł, free above 10 000 zł of work.
+  intakeProtocol: { washFromGrosze: 20000, washFreeAboveGrosze: 1000000 },
+  notifications: { notifyStatuses: ["checked_in", "waiting_parts", "ready"], readySms: true, officeQuoteAccepted: { push: true, email: true } },
   display: { showVipLabelToCustomer: false },
   links: { activationDays: 7, readOnlyLinkDays: 30, serviceBookShareDays: 14 },
   auth: {
@@ -290,6 +320,11 @@ export const settingsProposals: string[] = [
   "mileageRequests.maxPerDay",
   "mileageRequests.channels.*",
   "notifications.notifyStatuses",
+  "notifications.readySms",
+  "notifications.officeQuoteAccepted.*",
+  "workflow.*",
+  "intakeProtocol.*",
+  "checklists.partsShownRequired",
   "display.showVipLabelToCustomer",
   "links.*",
   "auth.customerSessionDays",

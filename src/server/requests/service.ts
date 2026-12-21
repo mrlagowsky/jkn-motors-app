@@ -1,11 +1,11 @@
-import { and, desc, eq, inArray, isNotNull, isNull } from "drizzle-orm";
-import { isBookingService, TIME_RE } from "@/lib/booking";
+import { and, asc, desc, eq, gte, inArray, isNotNull, isNull } from "drizzle-orm";
+import { isBookingService, isRequestedDate, requestedDays, TIME_RE } from "@/lib/booking";
 import { addDaysToDay, warsawDay, warsawTime } from "@/lib/calendar";
 import { vehicleLabel } from "@/lib/vehicle";
 import { recordAudit } from "../audit/log";
 import { assertStaff, auditContext, type Actor } from "../authz/actor";
 import { appointmentVars, cancelAppointmentReminders, sendAppointmentMessages } from "../booking/messages";
-import { appointmentFromRequest, bookingConfig } from "../booking/service";
+import { appointmentFromRequest, bookingConfig, vehicleReminderIds } from "../booking/service";
 import { now } from "../clock";
 import { db, type Tx } from "../db/client";
 import {
@@ -18,9 +18,11 @@ import {
   reminders,
   users,
   vehicles,
+  visits,
   type RequestPayload,
   type RequestSlot,
 } from "../db/schema";
+import { ACTIVE_STATUSES } from "../visits/rules";
 import { DomainError, validationError, type FieldIssue } from "../errors";
 import { notifyCustomer } from "../notify/service";
 import { scheduleReminderRun } from "../reminders/schedule";
@@ -49,9 +51,22 @@ export function hasConfirmedDate(r: Pick<CustomerRequest, "type" | "status" | "o
   return r.type === "appointment" && r.status === "closed" && r.outcome === "booked" && !!r.appointmentAt;
 }
 
-/** Customers cancel or move a confirmed date up to `changeUntilHours` before it, as with bookings; later, they call. */
-export function canCustomerChangeDate(r: Pick<CustomerRequest, "type" | "status" | "outcome" | "appointmentAt">, changeUntilHours: number) {
-  return hasConfirmedDate(r) && r.appointmentAt!.getTime() - now().getTime() >= changeUntilHours * 3_600_000;
+type DateFields = Pick<CustomerRequest, "type" | "status" | "outcome" | "appointmentAt" | "payload">;
+
+/**
+ * A date the workshop proposed instead of the customer's days and the
+ * customer has not agreed to yet (owner 22.12.2026).
+ */
+export function isOpenProposal(r: DateFields) {
+  return hasConfirmedDate(r) && !!r.payload.proposal && !r.payload.proposal.acceptedAt && r.appointmentAt! > now();
+}
+
+/**
+ * Customers cancel or move a confirmed date up to `changeUntilHours` before it, as with bookings; later, they call.
+ * A proposed date they never agreed to stays theirs to refuse until it comes.
+ */
+export function canCustomerChangeDate(r: DateFields, changeUntilHours: number) {
+  return hasConfirmedDate(r) && (isOpenProposal(r) || r.appointmentAt!.getTime() - now().getTime() >= changeUntilHours * 3_600_000);
 }
 
 /** Up to 3 preferred days from today on, each with an hour or none; errors attach to the first day field of the form. */
@@ -106,6 +121,8 @@ export type AppointmentInput = {
   services?: string[];
   what?: string | null;
   reminderId?: string | null;
+  /** Everything due on the car "Umów wizytę" came from (owner 22.12.2026); those of another car are dropped. */
+  reminderIds?: string[];
   recommendationId?: string | null;
   campaignId?: string | null;
   /** Up to 3 days, each with an hour or none ("jeszcze nie wiem"). */
@@ -130,6 +147,7 @@ export async function createAppointmentRequest(actor: Actor, input: AppointmentI
       if (r.vehicleId !== vehicle.id) throw new DomainError("not_found");
       reminderIds.push(r.id);
     }
+    for (const id of await vehicleReminderIds(tx, vehicle.id, input.reminderIds ?? [])) if (!reminderIds.includes(id)) reminderIds.push(id);
     let recommendationId: string | null = null;
     if (input.recommendationId) {
       const [rec] = await tx
@@ -373,78 +391,198 @@ export type ConfirmResult = "confirmed" | "moved" | "unchanged";
  */
 export async function confirmAppointment(actor: Actor, id: string, input: { day: string; time: string }): Promise<ConfirmResult> {
   assertStaff(actor);
+  const at = validAppointmentAt(input);
+  return db.transaction((tx) => confirmInTx(tx, actor, id, input, at));
+}
+
+/** A day and an hour staff typed, not in the past. */
+function validAppointmentAt(input: { day: string; time: string }) {
   if (!DATE.test(input.day) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(input.time)) throw validationError([{ field: "appointmentAt", code: "invalid_date" }]);
   const at = warsawTime(input.day, input.time);
   if (at < now()) throw validationError([{ field: "appointmentAt", code: "invalid_date" }]);
-  return db.transaction(async (tx): Promise<ConfirmResult> => {
-    const before = await lockRequest(tx, id);
-    if (before.type !== "appointment" || !before.vehicleId) throw new DomainError("invalid_state");
-    const moving = hasConfirmedDate(before);
-    if (before.status === "closed" && !moving && before.outcome !== "cancelled") throw new DomainError("invalid_state");
-    if (moving && before.appointmentAt!.getTime() === at.getTime()) return "unchanged";
-    if (moving) {
-      const held = await heldBookings(tx, id);
-      // Online booking switched off since the date took a bay: the booking can't be moved (nor in the Terminarz).
-      if (held.length && !(await bookingConfig(tx)).enabled) throw new DomainError("invalid_state");
-      // The new date takes a bay of its own.
-      await cancelBookings(tx, actor, held, null);
-    }
-    const [vehicle] = await tx.select().from(vehicles).where(eq(vehicles.id, before.vehicleId)).limit(1);
-    // The car was detached or moved to someone else since the request: no date for the earlier owner.
-    if (!vehicle?.currentOwnerId) throw new DomainError("vehicle_no_owner");
-    if (vehicle.currentOwnerId !== before.customerId) throw new DomainError("invalid_state");
-    // With online booking on, the date also takes a bay in the Terminarz.
-    await appointmentFromRequest(
-      tx,
-      actor,
-      {
-        id,
-        customerId: before.customerId,
-        vehicleId: before.vehicleId,
-        services: before.payload.services ?? [],
-        what: before.payload.what ?? "",
-        note: before.payload.note ?? null,
-        reminderIds: before.payload.reminderIds ?? [],
-        recommendationId: before.payload.recommendationId ?? null,
-      },
-      input,
-    );
-    await tx
-      .update(customerRequests)
-      .set({ appointmentAt: at, confirmedBy: actor.user.id, status: "closed", outcome: "booked", closedAt: now(), closedBy: actor.user.id })
-      .where(eq(customerRequests.id, id));
-    const reminderIds = before.payload.reminderIds ?? [];
-    if (reminderIds.length) {
-      // Not those closed meanwhile (done, dismissed): a date doesn't bring them back.
-      await tx
-        .update(reminders)
-        .set({ state: "booked", closedReason: `request:${id}` })
-        .where(and(inArray(reminders.id, reminderIds), inArray(reminders.state, ["upcoming", "due_soon", "due", "overdue", "booked"])));
-    }
-    if (before.payload.recommendationId) {
-      await tx
-        .update(recommendations)
-        .set({ status: "scheduled" })
-        .where(and(eq(recommendations.id, before.payload.recommendationId), eq(recommendations.status, "open")));
-    }
-    // A moved date replaces the earlier day-before SMS (same link).
-    await sendAppointmentMessages(tx, {
+  return at;
+}
+
+export type StaffDateInput = { vehicleId: string; services?: string[]; what?: string | null; note?: string | null; day: string; time: string };
+
+/**
+ * "Umów wizytę" by the office for a customer who called (owner 22.12.2026),
+ * while the Terminarz with bays is off: a request in the customer's name with
+ * the date confirmed at once. From there it is a confirmed date like any
+ * other — the customer gets it with "Dodaj do kalendarza" and the day-before
+ * SMS, it is among the planned arrivals and in the customer's Terminy, and the
+ * check-in links it. Moved or cancelled on the request's page.
+ */
+export async function bookDateForCustomer(actor: Actor, input: StaffDateInput) {
+  assertStaff(actor);
+  const issues: FieldIssue[] = [];
+  const what = input.what?.trim().slice(0, 500) ?? "";
+  const services = [...new Set((input.services ?? []).filter(isBookingService))];
+  if (!what && services.length === 0) issues.push({ field: "services", code: "services_required" });
+  if (issues.length) throw validationError(issues);
+  const at = validAppointmentAt(input);
+  if (!UUID.test(input.vehicleId)) throw new DomainError("not_found");
+  return db.transaction(async (tx) => {
+    const [vehicle] = await tx.select().from(vehicles).where(eq(vehicles.id, input.vehicleId)).limit(1);
+    if (!vehicle || vehicle.status === "archived") throw new DomainError("not_found");
+    if (!vehicle.currentOwnerId) throw new DomainError("vehicle_no_owner");
+    const payload: RequestPayload = {
+      what: what || null,
+      services,
+      reminderIds: [],
+      recommendationId: null,
+      // The date agreed on the phone is the customer's own choice: never shown as "another date than asked for".
+      slots: [{ date: input.day, time: input.time }],
+      note: input.note?.trim().slice(0, 2000) || null,
+    };
+    const [row] = await tx
+      .insert(customerRequests)
+      .values({
+        customerId: vehicle.currentOwnerId,
+        vehicleId: vehicle.id,
+        type: "appointment",
+        source: "staff",
+        payload,
+        status: "in_progress",
+        assignedTo: actor.user.id,
+        createdBy: actor.user.id,
+      })
+      .returning();
+    await recordAudit(tx, auditContext(actor), { entity: "request", entityId: row.id, action: "create", after: { type: "appointment", source: "staff", vehicleId: vehicle.id } });
+    await confirmInTx(tx, actor, row.id, input, at);
+    return row;
+  });
+}
+
+/** The next date confirmed on a request for this car, still ahead (vehicle page, when the Terminarz is off). */
+export async function nextConfirmedDateForVehicle(vehicleId: string) {
+  if (!UUID.test(vehicleId)) return null;
+  const [row] = await db
+    .select()
+    .from(customerRequests)
+    .where(
+      and(
+        eq(customerRequests.vehicleId, vehicleId),
+        eq(customerRequests.type, "appointment"),
+        eq(customerRequests.status, "closed"),
+        eq(customerRequests.outcome, "booked"),
+        gte(customerRequests.appointmentAt, now()),
+      ),
+    )
+    .orderBy(asc(customerRequests.appointmentAt))
+    .limit(1);
+  return row ?? null;
+}
+
+async function confirmInTx(tx: Tx, actor: Actor, id: string, input: { day: string; time: string }, at: Date): Promise<ConfirmResult> {
+  const before = await lockRequest(tx, id);
+  if (before.type !== "appointment" || !before.vehicleId) throw new DomainError("invalid_state");
+  const moving = hasConfirmedDate(before);
+  if (before.status === "closed" && !moving && before.outcome !== "cancelled") throw new DomainError("invalid_state");
+  if (moving && before.appointmentAt!.getTime() === at.getTime()) return "unchanged";
+  if (moving) {
+    const held = await heldBookings(tx, id);
+    // Online booking switched off since the date took a bay: the booking can't be moved (nor in the Terminarz).
+    if (held.length && !(await bookingConfig(tx)).enabled) throw new DomainError("invalid_state");
+    // The new date takes a bay of its own.
+    await cancelBookings(tx, actor, held, null);
+  }
+  const [vehicle] = await tx.select().from(vehicles).where(eq(vehicles.id, before.vehicleId)).limit(1);
+  // The car was detached or moved to someone else since the request: no date for the earlier owner.
+  if (!vehicle?.currentOwnerId) throw new DomainError("vehicle_no_owner");
+  if (vehicle.currentOwnerId !== before.customerId) throw new DomainError("invalid_state");
+  // With online booking on, the date also takes a bay in the Terminarz.
+  await appointmentFromRequest(
+    tx,
+    actor,
+    {
+      id,
       customerId: before.customerId,
       vehicleId: before.vehicleId,
-      day: input.day,
-      time: input.time,
-      path: requestPath(id),
-      senderId: actor.user.id,
-    });
+      services: before.payload.services ?? [],
+      what: before.payload.what ?? "",
+      note: before.payload.note ?? null,
+      reminderIds: before.payload.reminderIds ?? [],
+      recommendationId: before.payload.recommendationId ?? null,
+    },
+    input,
+  );
+  // Answering the request with none of the customer's days (owner 22.12.2026): the customer is told
+  // their date is taken and gets this one as the workshop's proposal, to confirm or answer with other
+  // days. A date staff move later, or give again after cancelling (both often at the customer's
+  // call), is just the new date.
+  const slots = before.payload.slots ?? [];
+  const proposal = before.status !== "closed" && !isRequestedDate(slots, input) ? { requested: requestedDays(slots), acceptedAt: null } : null;
+  await tx
+    .update(customerRequests)
+    .set({
+      appointmentAt: at,
+      confirmedBy: actor.user.id,
+      status: "closed",
+      outcome: "booked",
+      closedAt: now(),
+      closedBy: actor.user.id,
+      payload: { ...before.payload, proposal },
+    })
+    .where(eq(customerRequests.id, id));
+  const reminderIds = before.payload.reminderIds ?? [];
+  if (reminderIds.length) {
+    // Not those closed meanwhile (done, dismissed): a date doesn't bring them back.
+    await tx
+      .update(reminders)
+      .set({ state: "booked", closedReason: `request:${id}` })
+      .where(and(inArray(reminders.id, reminderIds), inArray(reminders.state, ["upcoming", "due_soon", "due", "overdue", "booked"])));
+  }
+  if (before.payload.recommendationId) {
+    await tx
+      .update(recommendations)
+      .set({ status: "scheduled" })
+      .where(and(eq(recommendations.id, before.payload.recommendationId), eq(recommendations.status, "open")));
+  }
+  // A moved date replaces the earlier day-before SMS (same link).
+  await sendAppointmentMessages(tx, {
+    customerId: before.customerId,
+    vehicleId: before.vehicleId,
+    day: input.day,
+    time: input.time,
+    path: requestPath(id),
+    senderId: actor.user.id,
+    proposedInsteadOf: proposal?.requested ?? null,
+  });
+  await recordAudit(tx, auditContext(actor), {
+    entity: "request",
+    entityId: id,
+    action: moving ? "reschedule" : "confirm",
+    before: before.appointmentAt ? { appointmentAt: before.appointmentAt.toISOString(), outcome: before.outcome } : undefined,
+    after: { appointmentAt: at.toISOString(), ...(proposal ? { proposedInsteadOf: proposal.requested } : {}) },
+  });
+  await scheduleReminderRun(tx, vehicle.id);
+  return moving ? "moved" : "confirmed";
+}
+
+/**
+ * "Pasuje mi" on a date the workshop proposed instead of the customer's own
+ * (owner 22.12.2026): recorded on the request, so the office sees the
+ * customer agreed. Answering with other days is "Poproś o inny termin".
+ */
+export async function acceptProposedDate(actor: Actor, id: string) {
+  assertCustomer(actor);
+  await db.transaction(async (tx) => {
+    const before = await lockRequest(tx, id);
+    if (before.customerId !== actor.user.id) throw new DomainError("not_found");
+    if (hasConfirmedDate(before) && before.payload.proposal?.acceptedAt) return;
+    if (!isOpenProposal(before)) throw new DomainError("invalid_state");
+    const acceptedAt = now().toISOString();
+    await tx
+      .update(customerRequests)
+      .set({ payload: { ...before.payload, proposal: { requested: before.payload.proposal!.requested, acceptedAt } } })
+      .where(eq(customerRequests.id, id));
     await recordAudit(tx, auditContext(actor), {
       entity: "request",
       entityId: id,
-      action: moving ? "reschedule" : "confirm",
-      before: before.appointmentAt ? { appointmentAt: before.appointmentAt.toISOString(), outcome: before.outcome } : undefined,
-      after: { appointmentAt: at.toISOString() },
+      action: "accept_date",
+      after: { appointmentAt: before.appointmentAt!.toISOString(), acceptedAt },
     });
-    if (vehicle) await scheduleReminderRun(tx, vehicle.id);
-    return moving ? "moved" : "confirmed";
   });
 }
 
@@ -517,7 +655,8 @@ export async function askForNewDate(actor: Actor, id: string, input: { slots: { 
         outcome: null,
         closedAt: null,
         closedBy: null,
-        payload: { ...before.payload, slots, note: note ?? before.payload.note ?? null },
+        // A proposed date answered with other days: the proposal is over.
+        payload: { ...before.payload, slots, note: note ?? before.payload.note ?? null, proposal: null },
       })
       .where(eq(customerRequests.id, id));
     await recordAudit(tx, auditContext(actor), {
@@ -527,6 +666,98 @@ export async function askForNewDate(actor: Actor, id: string, input: { slots: { 
       before: { appointmentAt: before.appointmentAt!.toISOString(), slots: before.payload.slots ?? [], note: before.payload.note ?? null },
       after: { slots, note },
     });
+  });
+}
+
+/**
+ * The car came in for a date confirmed on this request — on the day, or
+ * earlier (owner feedback 15.12.2026: booked for 16.12 at 9:00, brought on
+ * 15.12 at 15:00). The date is fulfilled: outcome "arrived" with the zlecenie,
+ * so the customer no longer sees it ahead in Terminy, staff no longer see it
+ * among the planned arrivals, and the day-before SMS is withdrawn. The
+ * reminders the date booked stay booked (the visit closes them). Runs inside
+ * the check-in's transaction, or on its own ("Połącz ze zleceniem").
+ */
+export async function attachRequestDate(tx: Tx, requestId: string, vehicleId: string, visitId: string) {
+  const r = await lockRequest(tx, requestId);
+  if (r.vehicleId !== vehicleId || !hasConfirmedDate(r)) throw new DomainError("invalid_state");
+  // A date that took a bay is a booking: that one is linked instead.
+  if ((await heldBookings(tx, requestId)).length) throw new DomainError("invalid_state");
+  await tx
+    .update(customerRequests)
+    .set({ outcome: "arrived", payload: { ...r.payload, visitId } })
+    .where(eq(customerRequests.id, requestId));
+  await cancelAppointmentReminders(tx, r.customerId, requestPath(r.id));
+  return r;
+}
+
+/**
+ * The confirmed date a live check-in is for (no booking took it): the one
+ * opened from the arrivals (?prosba=), otherwise the car's confirmed date from
+ * booking.checkInAttachDays back (missed) to as many days ahead (the car came
+ * early) — the nearest one. The check-in screen names it and offers "Nie łącz".
+ */
+export async function requestDateForCheckIn(vehicleId: string, requestId: string | null) {
+  if (!UUID.test(vehicleId)) return null;
+  const { checkInAttachDays } = await getSettings("booking");
+  const today = warsawDay(now());
+  const rows = await db
+    .select()
+    .from(customerRequests)
+    .where(
+      and(
+        eq(customerRequests.vehicleId, vehicleId),
+        eq(customerRequests.type, "appointment"),
+        eq(customerRequests.status, "closed"),
+        eq(customerRequests.outcome, "booked"),
+        isNotNull(customerRequests.appointmentAt),
+        requestId && UUID.test(requestId) ? eq(customerRequests.id, requestId) : undefined,
+      ),
+    );
+  const held = rows.length
+    ? new Set(
+        (await db.select({ requestId: appointments.requestId }).from(appointments).where(inArray(appointments.requestId, rows.map((r) => r.id)))).map(
+          (a) => a.requestId,
+        ),
+      )
+    : new Set<string | null>();
+  const from = addDaysToDay(today, -checkInAttachDays);
+  const to = addDaysToDay(today, checkInAttachDays);
+  const candidates = rows
+    .filter((r) => !held.has(r.id))
+    .filter((r) => {
+      const day = warsawDay(r.appointmentAt!);
+      return (requestId && r.id === requestId) || (day >= from && day <= to);
+    })
+    .sort((a, b) => Math.abs(a.appointmentAt!.getTime() - now().getTime()) - Math.abs(b.appointmentAt!.getTime() - now().getTime()));
+  return candidates[0] ?? null;
+}
+
+/**
+ * "Połącz ze zleceniem" on a confirmed date: the car is already in (checked
+ * in without the date), so the date is marked as fulfilled by that zlecenie.
+ */
+export async function attachRequestToActiveVisit(actor: Actor, requestId: string) {
+  assertStaff(actor);
+  return db.transaction(async (tx) => {
+    const r = await lockRequest(tx, requestId);
+    if (!r.vehicleId) throw new DomainError("invalid_state");
+    const [active] = await tx
+      .select({ id: visits.id, number: visits.number })
+      .from(visits)
+      .where(and(eq(visits.vehicleId, r.vehicleId), inArray(visits.status, ACTIVE_STATUSES), eq(visits.isBackfill, false)))
+      .orderBy(desc(visits.checkedInAt))
+      .limit(1);
+    if (!active) throw new DomainError("invalid_state");
+    await attachRequestDate(tx, r.id, r.vehicleId, active.id);
+    await recordAudit(tx, auditContext(actor), {
+      entity: "request",
+      entityId: r.id,
+      action: "attach_visit",
+      before: { outcome: r.outcome },
+      after: { outcome: "arrived", visitId: active.id, number: active.number },
+    });
+    return active;
   });
 }
 
@@ -637,7 +868,9 @@ export async function logContact(
         note: input.note?.trim() || null,
         reminderId: input.reminderId ?? null,
         recommendationId: input.recommendationId ?? null,
-        callbackOn: input.outcome === "call_back" ? input.callbackOn : null,
+        // "Nie odebrał(a)" with a date counts as a call-back too (owner 15.12.2026): the row moves to "Zaplanowane".
+        callbackOn:
+          input.outcome === "call_back" || (input.outcome === "no_answer" && input.callbackOn && DATE.test(input.callbackOn)) ? input.callbackOn : null,
         at: now(),
         createdBy: actor.user.id,
       })

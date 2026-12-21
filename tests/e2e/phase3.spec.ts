@@ -18,9 +18,9 @@ test.afterAll(async () => {
   await stopProducer();
 });
 
-const INTAKE = ["Pokrowce na fotele", "Folia na kierownicę", "Rękawiczki"];
+const INTAKE = ["Pokrowce na fotele", "Folia na kierownicę", "Dywaniki ochronne"];
 
-test("Quotes: sent from the visit, accepted in the app (R1 recorded, repair starts); extra work rejected becomes a call-back", async ({ page, browser }) => {
+test("Quotes: sent from the visit, accepted in the app (R1 recorded, the office told, the car waits to be planned); extra work rejected becomes a call-back", async ({ page, browser }) => {
   const h = await helpers();
   const { db } = await import("@/server/db/client");
   const { outboundMessages } = await import("@/server/db/schema/messaging");
@@ -65,10 +65,14 @@ test("Quotes: sent from the visit, accepted in the app (R1 recorded, repair star
   await customer.page.getByRole("button", { name: "Akceptuję" }).click();
   await expect(customer.page.getByText(/Wycena zaakceptowana/)).toBeVisible();
 
-  // R1 came from the app; the repair started.
+  // R1 came from the app; the car waits for the office to plan the repair (owner 22.12.2026), and the office got an e-mail.
   await page.goto(`/wizyty/${visit.id}`);
   await expect(page.getByText(/Zaakceptowana przez klienta w aplikacji/)).toBeVisible();
-  await expect(page.locator("header").getByText("Naprawa w toku")).toBeVisible();
+  await expect(page.locator("header").getByText("Auto przyjęte")).toBeVisible();
+  expect(await db.select().from(outboundMessages).where(eq(outboundMessages.templateKey, "quote_accepted_office"))).toHaveLength(1);
+  await page.goto("/warsztat/wyceny");
+  await expect(page.locator("#zaakceptowane li").filter({ hasText: "Porsche 911" })).toContainText("zaplanuj naprawę");
+  await changeStatus(A, visit.id, "in_progress");
 
   // Extra work found during the repair goes out as an additional quote.
   await addItem(A, visit.id, { name: "Tuleje wahacza", kind: "replaced", labourNetGrosze: 40000, partsNetGrosze: 20000, extraApproval: { method: "quote" } });

@@ -195,3 +195,32 @@ The owner's feedback after the first live week, with his decisions of 26.11.2026
 - "Zmień datę wpisu" for historic entries (Q70); owner dashboard and revenue shares (Q71).
 - After the update the admin checks Zespół, Do kontaktu assignments, the mileage-question templates and cars archived as sold — see the release notes.
 - Owner questions Q59–Q70 (Q58 answered: no paper numbers, 2026 starts at 1/2026).
+
+## Release 1.2.0 — owner feedback 15.12.2026
+
+The owner's notes after testing with a customer (A-95 … A-106, Q72 … Q75). The database is updated in place by `update-app.ps1` (migrations `0012_feedback_1_2_schema.sql`, `0013_feedback_1_2_data.sql`), no data is lost.
+
+### Built
+- **Statuses:** "Diagnoza w toku" and "Kontrola jakości" switched off by default (`workflow`), the customer timeline shows przyjęte → w naprawie → do odbioru → wydane; "Prace zakończone" straight from the repair (A-95). R6 optional, off (A-101).
+- **Do kontaktu → Telefony:** "Do zadzwonienia" / "Zaplanowane"; "Nie odebrał" keeps the callback date; the saved message says when the row comes back (A-96). "Kto się zajmuje" explained (A-97).
+- **Check-in and arrivals:** a confirmed request date is linked at check-in (also an early arrival), planned arrivals keep it until the car is checked in, "Połącz ze zleceniem" on the request (A-98). W warsztacie: "Gotowe do wydania" (A-106).
+- **Intake protocol:** jazda próbna, mycie, stare części, auto brudne, notes — at check-in and on the zlecenie (audited), for the mechanic, at handover and for the customer, printable for signature at `/wizyty/[id]/protokol` (A-100).
+- **Prices:** "od–do" ranges and "koszt szacunkowy" per pozycja, in the forms, totals, quotes (also `{kwota}`) and the customer views (A-102).
+- **Messages:** "Gotowe do odbioru" also by SMS (`notifications.readySms`), texts without "pokażemy części"; "Dziękujemy za wizytę" opens Terminy (A-99, A-104).
+- **Customer:** no "Inne" label, "Wykonał(a): …", the unread badge refreshes and new messages are marked (A-105). "Dywaniki ochronne" instead of "Rękawiczki" (A-103).
+- **Version** 1.2.0. Release notes in Polish: [releases/1.2.0.md](releases/1.2.0.md).
+
+### Second round, owner feedback 22.12.2026 (still 1.2.0, no migration)
+- **Quote accepted → the car waits:** back to "Auto przyjęte" with R1 recorded, next step "Rozpocznij naprawę" (A-107). **The office is told** by e-mail and push (`notifications.officeQuoteAccepted`, Profil → push on this device; new `src/server/notify/staff.ts`) (A-108).
+- **W warsztacie → Wyceny** (`/warsztat/wyceny`): waiting and accepted-to-plan quotes; the dashboard tile opens it (A-109).
+- **Booking a customer who called:** "Umów wizytę" on the car's page also with the Terminarz off, and in the office [+] menu (`/terminarz/umow`) — a confirmed date in the customer's name (`bookDateForCustomer`) (A-110).
+- **Another date than asked for:** "Proponujemy inny termin" messages, "Pasuje mi" in Terminy, the state for staff (A-111). New templates `appointment_proposed`, `quote_accepted_office` (added by `db:seed` on update).
+- **Customer:** one "Umów wizytę" instead of one per reminder; from a car's page it books that car with what is due (A-112).
+
+### Verification
+- Passed (22.12.2026, after both rounds): `npm run typecheck`, `npm run lint`, `npm run db:check` (14 migrations agree; nothing to generate), `next build`, and all 278 unit tests.
+- **Not yet run** (no PostgreSQL on that machine): the integration tests (`tests/integration`, incl. the new simple-process, office-notification, proposal and phone-booking tests) and Playwright (`npm run test:e2e`), and the `0012`/`0013` migrations against a real database.
+- Tests updated: `resetDb()` keeps the full process (`workflow` row) for the existing specs, `useSimpleFlow()` for the new default; new unit tests (simple flow, price ranges, requested dates, the accepted-quote next step) and integration tests of the simple process with the intake protocol, quotes waiting after acceptance, the office notification, a proposed date and a date booked by phone.
+
+### Missing / next
+- Owner questions Q72–Q77; Q70, Q71 still open.

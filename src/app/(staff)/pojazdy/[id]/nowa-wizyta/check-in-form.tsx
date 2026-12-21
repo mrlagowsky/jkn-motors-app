@@ -3,6 +3,7 @@
 import type { Route } from "next";
 import { useTranslations } from "next-intl";
 import { useRef, useState, type FormEvent, type ReactNode } from "react";
+import { IntakeProtocolFields } from "@/components/staff/intake-protocol-fields";
 import { ActionBar } from "@/components/ui/action-bar";
 import { ButtonLink, SubmitButton } from "@/components/ui/button";
 import { Checkbox, Field, GroupError, Select, TextArea } from "@/components/ui/field";
@@ -30,6 +31,7 @@ export function CheckInForm({
   workshop = false,
   lastReading = null,
   booking,
+  protocol,
 }: {
   vehicleId: string;
   /** Colleagues by first name (empty in the workshop view). */
@@ -40,8 +42,11 @@ export function CheckInForm({
   workshop?: boolean;
   /** "Ostatni odczyt: 152 000 km · 12.03.2026" */
   lastReading?: string | null;
-  /** Arriving for a booking (today's, a missed one, or opened from the Terminarz): marked as arrived. */
-  booking?: { id: string; what: string; when: string } | null;
+  /** Arriving for a booking (today's, a missed one, an early arrival, or opened from the Terminarz) or a
+   *  date confirmed on a request: marked as arrived. */
+  booking?: { kind: "appointment" | "request"; id: string; what: string; when: string } | null;
+  /** Wash price hints for the intake protocol. */
+  protocol: { washFromGrosze: number | null; washFreeAboveGrosze: number | null };
 }) {
   const t = useTranslations("checkIn");
   const tl = useTranslations("labels");
@@ -74,7 +79,7 @@ export function CheckInForm({
       <input type="hidden" name="vehicleId" value={vehicleId} />
       {booking && (
         <div className="space-y-1">
-          <input type="hidden" name="appointmentId" value={booking.id} />
+          <input type="hidden" name={booking.kind === "request" ? "requestId" : "appointmentId"} value={booking.id} />
           <Notice tone="info">{t("fromBooking", { when: booking.when })}</Notice>
           <Checkbox id="noBooking" name="noBooking" value="1" label={t("noBooking")} aria-describedby="noBooking-hint" />
           <p id="noBooking-hint" className="text-[13px] text-muted">{t("noBookingHint")}</p>
@@ -130,6 +135,12 @@ export function CheckInForm({
           )}
         </>
       )}
+      {/* Asked at every check-in (owner's feedback 15.12.2026); also editable later on the zlecenie and printable. */}
+      <fieldset className="rounded-card border border-line bg-bg2 px-4 pt-3 pb-4">
+        <legend className="label px-1 text-muted">{t("protocol")}</legend>
+        <p className="mb-2 text-[15px] text-muted">{t("protocolHint")}</p>
+        <IntakeProtocolFields washFromGrosze={protocol.washFromGrosze} washFreeAboveGrosze={protocol.washFreeAboveGrosze} />
+      </fieldset>
       {intakeItems.length > 0 && (
         <Folded label={t("intake")} value={t("intakeSummary", { checked: intakeChecked, total: intakeItems.length })}>
           <fieldset onChange={(e) => setIntakeChecked(e.currentTarget.querySelectorAll("input:checked").length)}>

@@ -15,8 +15,9 @@ import { requireOfficeView } from "@/server/auth/next";
 import { now } from "@/server/clock";
 import { isDomainError } from "@/server/errors";
 import { getRequestForStaff, hasConfirmedDate } from "@/server/requests/service";
+import { activeVisitsByVehicle } from "@/server/vehicles/service";
 import { staffDirectory } from "@/server/visits/queries";
-import { answerAction, assignAction, cancelDateAction, closeRequestAction, confirmAction } from "../../actions";
+import { answerAction, assignAction, cancelDateAction, closeRequestAction, confirmAction, linkRequestAction } from "../../actions";
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getTranslations("staff.toContact");
@@ -25,16 +26,17 @@ export async function generateMetadata(): Promise<Metadata> {
 
 const day = (d: string) => d.split("-").reverse().join(".");
 /** Outcomes the app sets; any other is staff's own words. */
-const APP_OUTCOMES = ["booked", "answered", "cancelled"];
+const APP_OUTCOMES = ["booked", "answered", "cancelled", "arrived"];
 
 /**
  * One customer request (spec §9): assign, confirm a date, answer, close with
  * an outcome. A confirmed date can be moved or cancelled here (a customer
  * calling, a car that never came), and a cancelled one confirmed anew.
  */
-export default async function RequestPage({ params }: PageProps<"/do-kontaktu/prosby/[id]">) {
+export default async function RequestPage({ params, searchParams }: PageProps<"/do-kontaktu/prosby/[id]">) {
   const actor = await requireOfficeView();
   const { id } = await params;
+  const justBooked = (await searchParams).umowiono === "1";
   let data;
   try {
     data = await getRequestForStaff(actor, id);
@@ -49,6 +51,7 @@ export default async function RequestPage({ params }: PageProps<"/do-kontaktu/pr
   const { request: r, customer, vehicle, booking } = data;
   const closed = r.status === "closed";
   const confirmed = hasConfirmedDate(r);
+  const inside = confirmed && r.vehicleId ? (await activeVisitsByVehicle([r.vehicleId])).get(r.vehicleId) : undefined;
   const cancelled = r.type === "appointment" && closed && r.outcome === "cancelled";
   // The customer asked for another date after one was confirmed: that one stays on the request.
   const reopened = !closed && r.type === "appointment" && !!r.appointmentAt;
@@ -67,7 +70,7 @@ export default async function RequestPage({ params }: PageProps<"/do-kontaktu/pr
 
   return (
     <Page narrow>
-      <ScreenHeader eyebrow={`${t(`types.${r.type}`)} · ${formatDateTime(r.createdAt)}`} title={`${customer.firstName} ${customer.lastName}`.trim()} />
+      <ScreenHeader eyebrow={`${t(`types.${r.type}`)}${r.source === "staff" ? ` · ${t("sourceStaff")}` : ""} · ${formatDateTime(r.createdAt)}`} title={`${customer.firstName} ${customer.lastName}`.trim()} />
       <div className="space-y-6">
         <Card>
           <dl className="space-y-2">
@@ -134,6 +137,14 @@ export default async function RequestPage({ params }: PageProps<"/do-kontaktu/pr
 
         {closed ? (
           <>
+            {justBooked && confirmed && <Notice tone="success">{t("bookedByPhone")}</Notice>}
+            {confirmed && r.payload.proposal && (
+              <Notice tone={r.payload.proposal.acceptedAt ? "success" : "warning"}>
+                {r.payload.proposal.acceptedAt
+                  ? t("proposalAccepted", { days: r.payload.proposal.requested, date: formatDateTime(new Date(r.payload.proposal.acceptedAt)) })
+                  : t("proposalWaiting", { days: r.payload.proposal.requested })}
+              </Notice>
+            )}
             <Notice tone={cancelled ? "warning" : "success"}>
               {t("closedNote", { outcome: r.outcome && APP_OUTCOMES.includes(r.outcome) ? t(`outcome_${r.outcome}`) : (r.outcome ?? "") })}
               {r.appointmentAt && r.type === "appointment" ? ` · ${formatDateTime(r.appointmentAt)}` : ""}
@@ -143,6 +154,21 @@ export default async function RequestPage({ params }: PageProps<"/do-kontaktu/pr
                 {t("inBooking", { status: tb(`status_${booking.status}`) })}{" "}
                 <Link href={`/terminarz/${booking.id}` as Route} className="font-semibold text-ink underline underline-offset-4">{t("openBooking")}</Link>
               </p>
+            )}
+
+            {r.outcome === "arrived" && r.payload.visitId && (
+              <Link href={`/wizyty/${r.payload.visitId}` as Route} className={buttonClass("secondary")}>{t("openVisit")}</Link>
+            )}
+
+            {/* Checked in without the date (early, or the date wasn't picked at check-in): link the two. */}
+            {confirmed && inside && (
+              <Card className="border-warning/60">
+                <h2 className="heading mb-1 text-lg">{t("carInsideTitle")}</h2>
+                <p className="mb-3 text-[15px] text-muted">{t("carInsideLead", { number: inside.number ?? "" })}</p>
+                <ActionForm action={linkRequestAction} submitLabel={t("linkToVisit")} variant="primary">
+                  <input type="hidden" name="id" value={r.id} />
+                </ActionForm>
+              </Card>
             )}
 
             {confirmed && (
@@ -188,7 +214,7 @@ export default async function RequestPage({ params }: PageProps<"/do-kontaktu/pr
               <ActionForm action={assignAction} submitLabel={t("assign")}>
                 <input type="hidden" name="kind" value="request" />
                 <input type="hidden" name="id" value={r.id} />
-                <Select id="employeeId" name="employeeId" label={t("assignedTo")} defaultValue={r.assignedTo ?? ""}>
+                <Select id="employeeId" name="employeeId" label={t("assignedTo")} hint={t("assignedToHint")} defaultValue={r.assignedTo ?? ""}>
                   <option value="">{t("nobody")}</option>
                   {staff.map((s) => (
                     <option key={s.id} value={s.id}>{`${s.firstName} ${s.lastName}`.trim()}</option>

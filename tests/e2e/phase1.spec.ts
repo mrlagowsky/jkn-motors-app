@@ -41,6 +41,10 @@ test.afterAll(async () => {
 
 test("Scenario 2: visit rules R1–R7 from check-in to handover", async ({ page, browser }) => {
   const { kuba, bartek, vehicleId } = await world();
+  // R6 is off by default since 1.2.0 (owner feedback 15.12.2026): this scenario covers it switched on.
+  const { db } = await import("@/server/db/client");
+  const { settings } = await import("@/server/db/schema/catalog");
+  await db.insert(settings).values({ key: "checklists", value: { partsShownRequired: true } });
   await staffSignIn(page, "bartek@e2e.test", bartek.id);
 
   // Check-in without the protection checklist.
@@ -54,7 +58,7 @@ test("Scenario 2: visit rules R1–R7 from check-in to handover", async ({ page,
   // R7: no work before the car is protected.
   await moveTo(page, "Diagnoza w toku");
   await expect(page.getByText(/^R7:/)).toBeVisible();
-  for (const item of ["Pokrowce na fotele", "Folia na kierownicę", "Rękawiczki"]) await page.getByLabel(item).check();
+  for (const item of ["Pokrowce na fotele", "Folia na kierownicę", "Dywaniki ochronne"]) await page.getByLabel(item).check();
   await page.getByRole("button", { name: "Zapisz zabezpieczenie" }).click();
   await moveTo(page, "Diagnoza w toku");
   await expect(page.locator("main header")).toContainText("Diagnoza w toku");

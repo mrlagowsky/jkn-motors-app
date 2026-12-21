@@ -9,7 +9,17 @@ import { appointments, auditLog, customerRequests, outboundMessages, reminders, 
 import { stopProducer } from "@/server/jobs/boss";
 import { createManualReminder } from "@/server/reminders/service";
 import { confirmedDates } from "@/server/requests/queries";
-import { askForNewDate, cancelConfirmedDate, closeRequest, confirmAppointment, createAppointmentRequest } from "@/server/requests/service";
+import {
+  acceptProposedDate,
+  askForNewDate,
+  bookDateForCustomer,
+  canCustomerChangeDate,
+  cancelConfirmedDate,
+  closeRequest,
+  confirmAppointment,
+  createAppointmentRequest,
+  nextConfirmedDateForVehicle,
+} from "@/server/requests/service";
 import { createVehicle } from "@/server/vehicles/service";
 import { addItem } from "@/server/visits/items";
 import { checkIn } from "@/server/visits/service";
@@ -72,6 +82,60 @@ describe("confirmed dates (audit: confirmed-request-no-cancel)", () => {
     expect(dayBefore.sendAfter).toEqual(warsawTime("2027-02-11", "10:00"));
     const audits = await db.select().from(auditLog).where(and(eq(auditLog.entity, "request"), eq(auditLog.entityId, request.id)));
     expect(audits.map((a) => a.action)).toEqual(expect.arrayContaining(["confirm", "reschedule"]));
+  });
+
+  it("none of the customer's days: they're told theirs is taken and can agree to the workshop's date or refuse it (owner 22.12.2026)", async () => {
+    const { S, E, B, ewa, request } = await world();
+    // Ewa asked for Wed 10.02 at 9:00; the workshop answers Thu 11.02 at 8:00.
+    expect(await confirmAppointment(S, request.id, { day: "2027-02-11", time: "08:00" })).toBe("confirmed");
+    expect(await messagesOf(ewa.id, "appointment_confirmed")).toHaveLength(0);
+    const told = await messagesOf(ewa.id, "appointment_proposed");
+    expect(told.length).toBeGreaterThan(0);
+    expect(told[0].bodyRendered).toContain("10.02");
+    expect(told[0].bodyRendered).toContain("11.02.2027");
+    expect((await requestRow(request.id)).payload.proposal).toEqual({ requested: "10.02", acceptedAt: null });
+    // The day before is still announced, as for any date.
+    expect(await queuedDayBefore(ewa.id)).toHaveLength(1);
+
+    // A date they never agreed to stays theirs to refuse, even inside the change deadline.
+    setClock(() => warsawTime("2027-02-10", "18:00"));
+    expect(canCustomerChangeDate(await requestRow(request.id), 24)).toBe(true);
+    await expect(acceptProposedDate(B, request.id)).rejects.toMatchObject({ code: "not_found" });
+    await acceptProposedDate(E, request.id);
+    await acceptProposedDate(E, request.id);
+    expect((await requestRow(request.id)).payload.proposal).toMatchObject({ requested: "10.02", acceptedAt: expect.any(String) });
+    const audits = await db.select().from(auditLog).where(and(eq(auditLog.entity, "request"), eq(auditLog.entityId, request.id), eq(auditLog.action, "accept_date")));
+    expect(audits).toHaveLength(1);
+    // Agreed: the usual deadline again.
+    await expect(askForNewDate(E, request.id, { slots: [{ date: "2027-02-15" }] })).rejects.toMatchObject({ code: "too_late_to_change" });
+
+    // A date staff move later is just the new date.
+    expect(await confirmAppointment(S, request.id, { day: "2027-02-12", time: "09:00" })).toBe("moved");
+    expect((await requestRow(request.id)).payload.proposal).toBeNull();
+    expect((await messagesOf(ewa.id, "appointment_confirmed")).length).toBeGreaterThan(0);
+  });
+
+  it("the office books a customer who called, without the Terminarz: a confirmed date in their name, never a proposal (owner 22.12.2026)", async () => {
+    const { S, E, kuba, ewa, porsche } = await world();
+    await expect(bookDateForCustomer(E, { vehicleId: porsche.id, services: ["serwis"], day: "2027-02-11", time: "10:00" })).rejects.toMatchObject({ code: "forbidden" });
+    await expect(bookDateForCustomer(S, { vehicleId: porsche.id, services: [], what: " ", day: "2027-02-11", time: "10:00" })).rejects.toMatchObject({ code: "validation" });
+    await expect(bookDateForCustomer(S, { vehicleId: porsche.id, services: ["serwis"], day: "2027-02-01", time: "10:00" })).rejects.toMatchObject({ code: "validation" });
+
+    const row = await bookDateForCustomer(S, { vehicleId: porsche.id, services: ["antykorozja", "nonsense"], note: "Dzwoniła rano", day: "2027-02-11", time: "10:00" });
+    expect(await requestRow(row.id)).toMatchObject({
+      customerId: ewa.id,
+      vehicleId: porsche.id,
+      source: "staff",
+      status: "closed",
+      outcome: "booked",
+      createdBy: kuba.id,
+      appointmentAt: warsawTime("2027-02-11", "10:00"),
+      payload: { services: ["antykorozja"], note: "Dzwoniła rano", proposal: null },
+    });
+    expect((await messagesOf(ewa.id, "appointment_confirmed")).length).toBeGreaterThan(0);
+    expect(await messagesOf(ewa.id, "appointment_proposed")).toHaveLength(0);
+    expect((await nextConfirmedDateForVehicle(porsche.id))?.id).toBe(row.id);
+    expect((await confirmedDates(S)).map((d) => d.request.id)).toEqual([row.id]);
   });
 
   it("a request closed another way stays closed", async () => {

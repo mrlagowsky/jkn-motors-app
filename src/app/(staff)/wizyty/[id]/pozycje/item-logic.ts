@@ -33,6 +33,10 @@ export type ItemDraft = {
   labourNet: string;
   partsNet: string;
   vatRate: string;
+  /** The top of a price range, gross ("" = one price). */
+  grossMax: string;
+  /** "Koszt szacunkowy" for the customer. */
+  priceEstimated: boolean;
   performedBy: string;
   performedAt: string;
   torqueConfirmed: boolean;

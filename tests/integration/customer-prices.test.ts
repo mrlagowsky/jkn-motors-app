@@ -19,7 +19,7 @@ import { actorFor, createStaff, resetDb, seedCatalog } from "../helpers/db";
  * quote — and a quote with no amount at all can't be sent.
  */
 
-const INTAKE = ["Pokrowce na fotele", "Folia na kierownicę", "Rękawiczki"];
+const INTAKE = ["Pokrowce na fotele", "Folia na kierownicę", "Dywaniki ochronne"];
 
 beforeEach(async () => {
   setClock(null);

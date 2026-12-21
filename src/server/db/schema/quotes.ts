@@ -25,6 +25,9 @@ export type QuoteLine = {
   partsNetGrosze: number;
   vatRate: number;
   grossGrosze: number;
+  /** Release 1.2: the upper end of a price range, and the "estimated cost" flag (absent on older quotes). */
+  grossMaxGrosze?: number | null;
+  priceEstimated?: boolean;
 };
 
 /** Who decided, when and how; device details for decisions in the app (US-C06). */
@@ -51,6 +54,8 @@ export const quotes = pgTable(
     lines: jsonb().$type<QuoteLine[]>().notNull(),
     netGrosze: integer().notNull(),
     grossGrosze: integer().notNull(),
+    /** The upper end when any line is a price range (release 1.2); NULL = one amount. */
+    grossMaxGrosze: integer(),
     /** Additional quotes: why the extra work is needed. */
     reason: text(),
     /** A note from the workshop to the customer. */

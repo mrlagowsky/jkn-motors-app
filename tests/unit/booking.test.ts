@@ -6,9 +6,11 @@ import {
   dropOffHours,
   freeBay,
   isOpenDay,
+  isRequestedDate,
   needKey,
   parseSlotKey,
   partForTime,
+  requestedDays,
   requirementsFor,
   slotKey,
   span,
@@ -98,5 +100,20 @@ describe("booking capacity (phase 3, US-C03)", () => {
   it("day load counts taken bay half-days", () => {
     const one = [{ bayId: "s1", day: "2027-02-01", part: "morning" as const, endDay: "2027-02-01", endPart: "morning" as const }];
     expect(dayLoad("2027-02-01", bays, one, [{ bayId: "b1", fromDay: "2027-02-01", toDay: "2027-02-01", part: null }])).toEqual({ taken: 3, total: 6 });
+  });
+});
+
+describe("a date other than the customer's (owner 22.12.2026)", () => {
+  it("is one they asked for on the same day, at their hour when they named one", () => {
+    const slots = [{ date: "2026-12-23", time: "10:00" }, { date: "2026-12-27", time: null }];
+    expect(isRequestedDate(slots, { day: "2026-12-23", time: "10:00" })).toBe(true);
+    expect(isRequestedDate(slots, { day: "2026-12-27", time: "14:00" })).toBe(true);
+    expect(isRequestedDate(slots, { day: "2026-12-23", time: "09:00" })).toBe(false);
+    expect(isRequestedDate(slots, { day: "2026-12-16", time: "09:00" })).toBe(false);
+    expect(isRequestedDate([], { day: "2026-12-16", time: "09:00" })).toBe(true);
+  });
+
+  it("names the days asked for as messages say them", () => {
+    expect(requestedDays([{ date: "2026-12-23" }, { date: "2026-12-23", time: "15:00" }, { date: "2027-01-04" }])).toBe("23.12, 04.01");
   });
 });

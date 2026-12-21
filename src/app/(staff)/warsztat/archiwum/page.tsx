@@ -29,6 +29,7 @@ export default async function ArchivePage({ searchParams }: PageProps<"/warsztat
   const tw = await getTranslations("staff.workshop");
   const tb = await getTranslations("booking");
   const tl = await getTranslations("labels");
+  const tqb = await getTranslations("quotesBoard");
   const [archive, counts] = await Promise.all([deliveredArchive(actor, { q, oldestFirst, page }), staffCounts(actor)]);
 
   const href = (o: { q?: string; kolejnosc?: string | null; strona?: number }) => {
@@ -54,6 +55,7 @@ export default async function ArchivePage({ searchParams }: PageProps<"/warsztat
         items={[
           { key: "auta", label: tb("tabCars"), href: "/warsztat", count: counts.inWorkshop },
           { key: "terminarz", label: tb("title"), href: "/terminarz" },
+          { key: "wyceny", label: tqb("title"), href: "/warsztat/wyceny" },
           { key: "archiwum", label: t("title"), href: "/warsztat/archiwum" },
         ]}
       />

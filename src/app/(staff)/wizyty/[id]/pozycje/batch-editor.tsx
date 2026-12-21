@@ -4,7 +4,8 @@ import { useTranslations } from "next-intl";
 import { useEffect, useState } from "react";
 import { Eyebrow } from "@/components/brand/speed-lines";
 import { Field, Select, TextArea, Toggle } from "@/components/ui/field";
-import { formatKm, formatMoney } from "@/lib/format";
+import { formatKm, formatMoney, formatPriceRange } from "@/lib/format";
+import { parseMoneyInput } from "@/lib/money";
 import { addCustomLine, lineGross, previewDue, removeLine, toggleAction, updateLine, type BatchDraft, type BatchLine } from "./batch-logic";
 import type { CatalogAction } from "./item-logic";
 import { PartsEditor } from "./parts-editor";
@@ -13,7 +14,7 @@ import { useIntervalText, WorkPicker } from "./work-picker";
 const KINDS = ["replaced", "repaired", "inspected", "adjusted", "cleaned_protected", "other"] as const;
 
 /** Errors shown on the card itself; any other opens "Szczegóły". */
-const CARD_FIELDS = new Set(["name", "labourNetGrosze", "partsNetGrosze", "serviceActionId"]);
+const CARD_FIELDS = new Set(["name", "labourNetGrosze", "partsNetGrosze", "grossMax", "serviceActionId"]);
 
 export type TorqueMode = "off" | "optional" | "required";
 
@@ -294,9 +295,21 @@ function LineCard({
           <Field id={`${p}-parts-net`} inputMode="decimal" label={`${tf("partsNet")} (${tl("zl")})`} value={l.partsNet} onChange={(ev) => onChange({ partsNet: ev.target.value })} error={e.partsNetGrosze} />
           {gross > 0 && (
             <p className="col-span-2 text-[15px] text-muted">
-              {tf("gross")}: {formatMoney(gross)}
+              {tf("gross")}: {formatPriceRange(gross, parseMoneyInput(l.grossMax))}
             </p>
           )}
+          {/* Price range and "koszt szacunkowy" (owner 15.12.2026). */}
+          <Field
+            id={`${p}-gross-max`}
+            inputMode="decimal"
+            label={`${tf("grossMax")} (${tl("zl")})`}
+            value={l.grossMax}
+            onChange={(ev) => onChange({ grossMax: ev.target.value })}
+            error={e.grossMax}
+          />
+          <div className="self-end">
+            <Toggle id={`${p}-estimated`} label={tf("priceEstimated")} checked={l.priceEstimated} onChange={(ev) => onChange({ priceEstimated: ev.target.checked })} />
+          </div>
         </div>
       )}
       {showTorque && torque === "required" && <div className="mt-3">{torqueToggle}</div>}
