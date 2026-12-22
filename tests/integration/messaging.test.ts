@@ -113,7 +113,8 @@ describe("push fallback for customers without e-mail (spec §6)", () => {
     const sms = rows.find((r) => r.channel === "sms")!;
     expect(sms).toMatchObject({ status: "sent", to: "+48600000030", inInbox: true, templateKey: "visit_ready" });
     expect((await inboxFor(c.id)).map((m) => m.id)).toEqual([sms.id]);
-    expect(sms.bodyRendered).toMatch(/^JKN Motors: Twoje auto jest gotowe\. Porsche 911 czeka na Ciebie\..* http:\/\/\S+\/s\/[A-Za-z0-9_-]{22}$/);
+    // 1.2.0 text (owner 15.12.2026): no promise to show the parts.
+    expect(sms.bodyRendered).toMatch(/^JKN Motors: Twoje auto jest gotowe\. Porsche 911 czeka na Ciebie — możesz je odebrać\..* http:\/\/\S+\/s\/[A-Za-z0-9_-]{22}$/);
     expect(sms.smsParts).toBeGreaterThan(0);
     const [link] = await db.select().from(shortLinks).where(eq(shortLinks.customerId, c.id));
     expect(link).toMatchObject({ target: "/garaz", scope: { type: "garage" } });

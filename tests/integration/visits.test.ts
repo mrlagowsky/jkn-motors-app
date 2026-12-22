@@ -36,7 +36,8 @@ const QUALITY = [
   "Poziomy płynów uzupełnione",
   "Brak kontrolek błędów na desce",
   "Jazda próbna wykonana",
-  "Wymienione części odłożone do pokazania klientowi",
+  // 1.2.0 (owner 15.12.2026): old parts as agreed at check-in, not shown at pickup.
+  "Stare części zgodnie z protokołem przyjęcia",
   "Auto czyste, zabezpieczenia zdjęte",
 ];
 

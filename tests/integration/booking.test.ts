@@ -223,11 +223,23 @@ describe("online booking (phase 3, US-C03, US-S01; owner's changes 02.11.2026)",
     expect(list).toHaveLength(1);
     expect(list[0]).toMatchObject({ kind: "request", id: req.id, day: "2027-02-03", time: "09:30", what: "Opony zimowe", services: ["wulkanizacja"], missed: false });
     expect(list[0].at).toEqual(warsawTime("2027-02-03", "09:30"));
-    // The car arrives: no longer expected.
+    // The car arrives with the date linked at check-in: no longer expected.
     setClock(() => warsawTime("2027-02-03", "09:40"));
-    await checkIn(S, people[0].vehicle.id, { mileage: { value: 40000, unit: "km" } });
+    await checkIn(S, people[0].vehicle.id, { mileage: { value: 40000, unit: "km" }, requestId: req.id });
     list = await plannedArrivals(S);
     expect(list).toHaveLength(0);
+  });
+
+  it("planned arrivals: a car checked in without its date keeps the date listed with 'Połącz ze zleceniem' (owner 15.12.2026)", async () => {
+    const { S, people } = await world({ open: false });
+    const req = await createAppointmentRequest(people[0].C, { vehicleId: people[0].vehicle.id, services: ["wulkanizacja"], slots: [{ date: "2027-02-04", time: null }] });
+    await confirmAppointment(S, req.id, { day: "2027-02-04", time: "09:30" });
+    // A day early, and the date not picked at check-in.
+    setClock(() => warsawTime("2027-02-03", "09:40"));
+    const visit = await checkIn(S, people[0].vehicle.id, { mileage: { value: 40000, unit: "km" } });
+    const list = await plannedArrivals(S);
+    expect(list).toHaveLength(1);
+    expect(list[0]).toMatchObject({ kind: "request", id: req.id, carInside: true, activeVisit: { id: visit.id } });
   });
 
   it("planned arrivals: bookings with the services, hour and bay; a passed day without the car is flagged", async () => {

@@ -66,7 +66,7 @@ export default async function VehiclePage({ params, searchParams }: PageProps<"/
   const covers = await coverUrlFor([vehicle.coverPhotoId]);
   const coverUrl = vehicle.coverPhotoId ? covers.get(vehicle.coverPhotoId) : null;
   const canCosts = hasCapability(actor.user, "costs.view");
-  const [booking, nextBooking, nextDate] = await Promise.all([bookingConfig(), nextAppointmentForVehicle(id), nextConfirmedDateForVehicle(id)]);
+  const [booking, nextBooking, nextDate] = await Promise.all([bookingConfig(), nextAppointmentForVehicle(id), nextConfirmedDateForVehicle(actor, id)]);
   const tb = await getTranslations("booking");
   const tsv = await getTranslations("bookingServices");
   const tw = await getTranslations("workshopView");

@@ -4,6 +4,7 @@ import { addDaysToDay, warsawDay, warsawTime } from "@/lib/calendar";
 import { vehicleLabel } from "@/lib/vehicle";
 import { recordAudit } from "../audit/log";
 import { assertStaff, auditContext, type Actor } from "../authz/actor";
+import { assertCustomerData } from "../authz/privacy";
 import { appointmentVars, cancelAppointmentReminders, sendAppointmentMessages } from "../booking/messages";
 import { appointmentFromRequest, bookingConfig, vehicleReminderIds } from "../booking/service";
 import { now } from "../clock";
@@ -414,7 +415,8 @@ export type StaffDateInput = { vehicleId: string; services?: string[]; what?: st
  * check-in links it. Moved or cancelled on the request's page.
  */
 export async function bookDateForCustomer(actor: Actor, input: StaffDateInput) {
-  assertStaff(actor);
+  // The office books in a customer's name and messages them (the workshop view never opens the form).
+  assertCustomerData(actor);
   const issues: FieldIssue[] = [];
   const what = input.what?.trim().slice(0, 500) ?? "";
   const services = [...new Set((input.services ?? []).filter(isBookingService))];
@@ -455,7 +457,8 @@ export async function bookDateForCustomer(actor: Actor, input: StaffDateInput) {
 }
 
 /** The next date confirmed on a request for this car, still ahead (vehicle page, when the Terminarz is off). */
-export async function nextConfirmedDateForVehicle(vehicleId: string) {
+export async function nextConfirmedDateForVehicle(actor: Actor, vehicleId: string) {
+  assertStaff(actor);
   if (!UUID.test(vehicleId)) return null;
   const [row] = await db
     .select()

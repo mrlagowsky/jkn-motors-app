@@ -86,10 +86,11 @@ describe("F4: no price shown to the customer when none was entered", () => {
     const view = await customerVisitPage(w.C, w.vehicleId, past.id);
     expect(view.items.find((i) => i.id === priced.id)).toMatchObject({ gross: 12300, net: 10000, vatRate: 23 });
     expect(view.items.find((i) => i.id === free.id)).toMatchObject({ gross: null, net: null, vatRate: null });
-    expect(view.totals).toEqual({ gross: 12300, net: 10000, vat: 2300 });
+    // No "do" price anywhere: no range (owner 15.12.2026).
+    expect(view.totals).toEqual({ gross: 12300, grossMax: null, net: 10000, vat: 2300 });
 
     const page = await customerVehiclePage(w.C, w.vehicleId);
-    expect(page.history[0].money).toEqual({ gross: 12300, net: 10000, vat: 2300 });
+    expect(page.history[0].money).toEqual({ gross: 12300, grossMax: null, net: 10000, vat: 2300 });
   });
 
   it("live visit: an item added by an assistant (no costs.edit) shows no amount to the customer", async () => {

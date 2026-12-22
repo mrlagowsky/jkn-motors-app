@@ -70,10 +70,14 @@ describe("appointmentForCheckIn: which booking a check-in is for", () => {
     const { cars, book } = await world();
     const mine = await book(cars[0].id);
     const theirs = await book(cars[1].id);
-    // Before the day, opened from the car page: a booking ahead is not taken by itself…
-    expect(await appointmentForCheckIn(cars[0].id, null)).toBeNull();
-    // …but it is when opened from the Terminarz (?rezerwacja=).
+    // Before the day: the car came early, so its booking ahead is offered (owner 15.12.2026)…
+    expect((await appointmentForCheckIn(cars[0].id, null))?.id).toBe(mine.id);
+    // …and when opened from the Terminarz (?rezerwacja=).
     expect((await appointmentForCheckIn(cars[0].id, mine.id))?.id).toBe(mine.id);
+    // More than booking.checkInAttachDays ahead: only when opened explicitly.
+    const far = await book(cars[1].id, "2027-02-26");
+    expect((await appointmentForCheckIn(cars[1].id, null))?.id).toBe(theirs.id);
+    expect((await appointmentForCheckIn(cars[1].id, far.id))?.id).toBe(far.id);
     // On the day, and a week after it ("Termin minął").
     at(THU);
     expect((await appointmentForCheckIn(cars[0].id, null))?.id).toBe(mine.id);

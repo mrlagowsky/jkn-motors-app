@@ -6,6 +6,7 @@ import { vehicleLabel } from "@/lib/vehicle";
 import { recordAudit } from "../audit/log";
 import { assertCapability, assertStaff, auditContext, type Actor } from "../authz/actor";
 import { hasCapability } from "../authz/capabilities";
+import { assertCustomerData } from "../authz/privacy";
 import { now } from "../clock";
 import { db, type Tx } from "../db/client";
 import {
@@ -337,6 +338,7 @@ async function tellOfficeAccepted(tx: Tx, visit: Visit, quote: Quote) {
       rodzaj: initial ? null : "dodatkowa",
       dalej: initial ? "Auto czeka na zaplanowanie naprawy." : "Dodatkowe prace można wykonać.",
     },
+    costVars: ["kwota"],
     path: `/wizyty/${visit.id}?tab=pozycje#wycena`,
     channels: officeQuoteAccepted,
   });
@@ -427,7 +429,8 @@ const ACCEPTED_EXTRA_DAYS = 7;
  * the repair starts, an extra one for a week. Amounts only with costs.view.
  */
 export async function quotesBoard(actor: Actor) {
-  assertStaff(actor);
+  // Customers' full names: an office screen, as Do kontaktu (the workshop view never opens it).
+  assertCustomerData(actor);
   const canSeeCosts = hasCapability(actor.user, "costs.view");
   const since = new Date(now().getTime() - ACCEPTED_EXTRA_DAYS * 86_400_000);
   const rows = await db

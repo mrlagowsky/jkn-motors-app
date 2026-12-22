@@ -10,7 +10,8 @@ import { appointments, customerRequests, vehicles } from "@/server/db/schema";
 import { getSettings } from "@/server/settings/service";
 
 const stamp = (d: Date) => d.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
-const escapeIcs = (s: string) => s.replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\n/g, "\\n");
+// Every line break (also a lone CR) becomes "\n": typed text can't start a property of its own.
+const escapeIcs = (s: string) => s.replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\r\n|\r|\n/g, "\\n");
 
 /** The visit date as start, vehicle and description: a booking, or a date confirmed on a request. Owner only. */
 async function findDate(id: string, customerId: string) {

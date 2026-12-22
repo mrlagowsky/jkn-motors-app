@@ -445,7 +445,8 @@ TEMPLATE_DEFAULTS.push(
     labelPl: "Wycena zaakceptowana — dla biura (e-mail)",
     subject: "Wycena zaakceptowana: {pojazd}",
     bodyPl:
-      "Wycena[[ {rodzaj}]] dla {pojazd}[[ (zlecenie {numer})]] została zaakceptowana w aplikacji. Klient: {klient}. Kwota: {kwota}.\n\n{dalej}\n\nOtwórz zlecenie: {link}",
+      // {kwota} stays empty for staff without costs.view (src/server/notify/staff.ts).
+      "Wycena[[ {rodzaj}]] dla {pojazd}[[ (zlecenie {numer})]] została zaakceptowana w aplikacji. Klient: {klient}.[[ Kwota: {kwota}.]]\n\n{dalej}\n\nOtwórz zlecenie: {link}",
   },
   {
     key: "quote_accepted_office",
@@ -453,7 +454,7 @@ TEMPLATE_DEFAULTS.push(
     kind: "operational",
     labelPl: "Wycena zaakceptowana — dla biura (push)",
     subject: "Wycena zaakceptowana",
-    bodyPl: "{klient} — {pojazd}: {kwota}. {dalej}",
+    bodyPl: "{klient} — {pojazd}[[: {kwota}]]. {dalej}",
   },
   // ---- Another date than the customer asked for (owner 22.12.2026) ----
   {
@@ -605,6 +606,14 @@ export const LEGACY_TEXTS: Record<string, LegacyText[]> = {
   "appointment_reminder_ahead:sms": [
     { subject: null, body: "{dzień} o {godzina} przyjmujemy {pojazd}. Chcesz zmienić termin? Zrobisz to w aplikacji: {link}" },
   ],
+  // 1.2.0 before the security pass: the amount was not optional (left empty for staff without costs.view).
+  "quote_accepted_office:email": [
+    {
+      subject: "Wycena zaakceptowana: {pojazd}",
+      body: "Wycena[[ {rodzaj}]] dla {pojazd}[[ (zlecenie {numer})]] została zaakceptowana w aplikacji. Klient: {klient}. Kwota: {kwota}.\n\n{dalej}\n\nOtwórz zlecenie: {link}",
+    },
+  ],
+  "quote_accepted_office:push": [{ subject: "Wycena zaakceptowana", body: "{klient} — {pojazd}: {kwota}. {dalej}" }],
 };
 
 /**

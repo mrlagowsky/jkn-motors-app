@@ -2,7 +2,7 @@
 
 import { getTranslations } from "next-intl/server";
 import { redirect } from "next/navigation";
-import { dynamicRoute, requireStaff } from "@/server/auth/next";
+import { dynamicRoute, requireOfficeView, requireStaff } from "@/server/auth/next";
 import { intOrNull } from "@/server/form-input";
 import {
   addClosure,
@@ -56,7 +56,7 @@ export async function staffBookAction(_prev: FormState, form: FormData): Promise
  * (owner 22.12.2026): confirmed at once; the request's page moves or cancels it.
  */
 export async function staffBookDateAction(_prev: FormState, form: FormData): Promise<FormState> {
-  const actor = await requireStaff();
+  const actor = await requireOfficeView();
   let id: string;
   try {
     const row = await bookDateForCustomer(actor, {

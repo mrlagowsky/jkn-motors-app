@@ -217,9 +217,12 @@ The owner's notes after testing with a customer (A-95 … A-106, Q72 … Q75). T
 - **Another date than asked for:** "Proponujemy inny termin" messages, "Pasuje mi" in Terminy, the state for staff (A-111). New templates `appointment_proposed`, `quote_accepted_office` (added by `db:seed` on update).
 - **Customer:** one "Umów wizytę" instead of one per reminder; from a car's page it books that car with what is due (A-112).
 
+### Data-security pass (22.12.2026, no change in behaviour)
+- Office-only in the service, not only on the page: the Wyceny board and booking by phone; the vehicle page's next confirmed date takes the actor; no amount in the office "wycena zaakceptowana" message for staff without costs.view (the seed upgrades the first 1.2.0 text, `LEGACY_TEXTS`); .ics line breaks escaped; `npm audit fix` (no breaking upgrades) (A-113).
+
 ### Verification
-- Passed (22.12.2026, after both rounds): `npm run typecheck`, `npm run lint`, `npm run db:check` (14 migrations agree; nothing to generate), `next build`, and all 278 unit tests.
-- **Not yet run** (no PostgreSQL on that machine): the integration tests (`tests/integration`, incl. the new simple-process, office-notification, proposal and phone-booking tests) and Playwright (`npm run test:e2e`), and the `0012`/`0013` migrations against a real database.
+- Passed (22.12.2026, after both rounds and the security pass): `npm run typecheck`, `npm run lint`, `npm run db:check` (14 migrations agree; nothing to generate), `next build`, all 278 unit tests, the whole `npm test` on PostgreSQL 16.16 (561 passed, 1 skipped: migrations `0012`/`0013` applied to a fresh database) and all 34 Playwright scenarios (`npm run test:e2e`).
+- Tests brought up to date with the 15.12 changes: integration (early arrival offers the booking ahead, no price range is `grossMax: null`, new "Gotowe do odbioru" text and quality checklist, a date not linked at check-in stays in planned arrivals) and e2e (check-in labels "Przyjęcie z umówionego terminu", "Nie łącz z tym terminem").
 - Tests updated: `resetDb()` keeps the full process (`workflow` row) for the existing specs, `useSimpleFlow()` for the new default; new unit tests (simple flow, price ranges, requested dates, the accepted-quote next step) and integration tests of the simple process with the intake protocol, quotes waiting after acceptance, the office notification, a proposed date and a date booked by phone.
 
 ### Missing / next

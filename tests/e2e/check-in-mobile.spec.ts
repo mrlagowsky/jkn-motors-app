@@ -150,7 +150,7 @@ test("a stale page (second tab) learns the car is already in, with a link to it"
   await expect(page).toHaveURL(new RegExp(`/wizyty/${visit.id}`));
 });
 
-test("a missed booking is attached at check-in; 'Nie łącz z rezerwacją' leaves it", async ({ page }) => {
+test("a missed booking is attached at check-in; 'Nie łącz z tym terminem' leaves it", async ({ page }) => {
   const { h, kuba, ewa, vehicleId } = await world();
   const booking = await missedBooking(ewa.id, vehicleId);
   await signIn(page, "kuba@e2e.test", kuba.id);
@@ -158,7 +158,7 @@ test("a missed booking is attached at check-in; 'Nie łącz z rezerwacją' leave
   // From the Terminarz booking (W warsztacie → "Termin minął" opens it).
   await page.goto(`/terminarz/${booking.id}`);
   await page.getByRole("link", { name: "Przyjmij auto" }).click();
-  await expect(page.getByText(/Przyjęcie z rezerwacji/)).toBeVisible();
+  await expect(page.getByText(/Przyjęcie z umówionego terminu/)).toBeVisible();
   await expect(page.getByLabel("Prośba klienta (jego słowami)")).toHaveValue(/Wymiana oleju/);
   await page.getByLabel("Przebieg przy przyjęciu").fill("152,000");
   await submit(page).click();
@@ -173,8 +173,8 @@ test("a missed booking is attached at check-in; 'Nie łącz z rezerwacją' leave
   const { vehicle: second } = await createVehicle(h.actorFor(kuba), ewa.id, { make: "Audi", model: "RS4", origin: "eu" });
   const other = await missedBooking(ewa.id, second.id);
   await page.goto(`/pojazdy/${second.id}/nowa-wizyta`);
-  await expect(page.getByText(/Przyjęcie z rezerwacji/)).toBeVisible();
-  await page.getByLabel("Nie łącz z rezerwacją").check();
+  await expect(page.getByText(/Przyjęcie z umówionego terminu/)).toBeVisible();
+  await page.getByLabel("Nie łącz z tym terminem").check();
   await page.getByLabel("Przebieg przy przyjęciu").fill("80000");
   await submit(page).click();
   await expect(page).toHaveURL(/\/wizyty\/[0-9a-f-]{36}$/);

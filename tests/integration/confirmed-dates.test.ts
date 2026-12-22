@@ -134,7 +134,8 @@ describe("confirmed dates (audit: confirmed-request-no-cancel)", () => {
     });
     expect((await messagesOf(ewa.id, "appointment_confirmed")).length).toBeGreaterThan(0);
     expect(await messagesOf(ewa.id, "appointment_proposed")).toHaveLength(0);
-    expect((await nextConfirmedDateForVehicle(porsche.id))?.id).toBe(row.id);
+    expect((await nextConfirmedDateForVehicle(S, porsche.id))?.id).toBe(row.id);
+    await expect(nextConfirmedDateForVehicle(E, porsche.id)).rejects.toMatchObject({ code: "forbidden" });
     expect((await confirmedDates(S)).map((d) => d.request.id)).toEqual([row.id]);
   });
 

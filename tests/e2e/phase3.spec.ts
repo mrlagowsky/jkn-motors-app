@@ -218,7 +218,7 @@ test("Booking: the customer chooses services, a free day and the hour (or 'jeszc
   await expect(page).toHaveURL(new RegExp(`/terminarz/${booked.id}$`));
   await expect(page.getByText("Serwis / przegląd mechaniczny, Wulkanizacja — Wymiana oleju i opon")).toBeVisible();
   await page.getByRole("link", { name: "Przyjmij auto" }).click();
-  await expect(page.getByText(/Przyjęcie z rezerwacji/)).toBeVisible();
+  await expect(page.getByText(/Przyjęcie z umówionego terminu/)).toBeVisible();
   await expect(page.getByLabel("Prośba klienta (jego słowami)")).toHaveValue("Serwis / przegląd mechaniczny, Wulkanizacja — Wymiana oleju i opon");
   await page.getByLabel("Przebieg przy przyjęciu").fill("154000");
   await page.getByRole("button", { name: "Przyjmij auto" }).click();

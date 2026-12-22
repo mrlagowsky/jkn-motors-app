@@ -1,5 +1,6 @@
 import { and, eq, inArray } from "drizzle-orm";
 import { isWorkshopView } from "@/lib/capabilities";
+import { hasCapability } from "../authz/capabilities";
 import type { Tx } from "../db/client";
 import { pushSubscriptions, users } from "../db/schema";
 import { env } from "../env";
@@ -18,11 +19,20 @@ export const STAFF_TEMPLATE_KEYS = new Set(["quote_accepted_office"]);
  * customer"): every active admin and office employee — not the workshop view —
  * by push to the devices they switched on in Profil, and by e-mail, as the
  * admin set the channels. `{link}` is the full address of the staff screen.
+ * `costVars` are left empty for anyone without costs.view (amounts, spec §2),
+ * so the template keeps them in optional `[[ … ]]` segments.
  * Returns the queued message ids.
  */
 export async function notifyOffice(
   tx: Tx,
-  input: { templateKey: string; vars: TemplateVars; path: string; channels: { push: boolean; email: boolean }; exceptUserId?: string | null },
+  input: {
+    templateKey: string;
+    vars: TemplateVars;
+    costVars?: readonly string[];
+    path: string;
+    channels: { push: boolean; email: boolean };
+    exceptUserId?: string | null;
+  },
 ): Promise<string[]> {
   const staff = await tx
     .select({ id: users.id, role: users.role, capabilities: users.capabilities, email: users.email })
@@ -45,6 +55,9 @@ export async function notifyOffice(
     const sends: { channel: "push" | "email"; to: string }[] = [];
     if (push && withDevice.has(u.id)) sends.push({ channel: "push", to: "push" });
     if (email && u.email) sends.push({ channel: "email", to: u.email });
+    // No amounts for someone who may not see costs — not even in their inbox or on a lock screen.
+    const vars: TemplateVars = { ...input.vars };
+    if (!hasCapability(u, "costs.view")) for (const k of input.costVars ?? []) vars[k] = null;
     for (const s of sends) {
       const id = await queueMessage(
         {
@@ -52,7 +65,7 @@ export async function notifyOffice(
           channel: s.channel,
           to: s.to,
           templateKey: input.templateKey,
-          vars: { ...input.vars, link: s.channel === "push" ? "" : link },
+          vars: { ...vars, link: s.channel === "push" ? "" : link },
           senderType: "system",
           inInbox: false,
           url: input.path,

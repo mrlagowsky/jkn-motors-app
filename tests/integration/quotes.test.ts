@@ -1,7 +1,7 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { and, eq } from "drizzle-orm";
 import { warsawTime } from "@/lib/calendar";
-import { DEFAULT_EMPLOYEE_CAPABILITIES, NO_COSTS_CAPABILITIES } from "@/server/authz/capabilities";
+import { DEFAULT_EMPLOYEE_CAPABILITIES, NO_COSTS_CAPABILITIES, OFFICE_CAPABILITIES } from "@/server/authz/capabilities";
 import { setClock } from "@/server/clock";
 import { createCustomerWithVehicle } from "@/server/customers/service";
 import { closeDb, db } from "@/server/db/client";
@@ -71,6 +71,12 @@ describe("online quotes (phase 3, package US-C06/C07)", () => {
     const other = actorFor(await createCustomerRow({ phone: "+48600100999", firstName: "Obcy" }));
     await expect(decideQuote(other, quote.id, { accept: true })).rejects.toMatchObject({ code: "not_found" });
 
+    // An office employee who may not see costs (spec §2).
+    const clerk = await createStaff({
+      email: "biuro@t.test",
+      firstName: "Basia",
+      capabilities: OFFICE_CAPABILITIES.filter((c) => c !== "costs.view" && c !== "costs.edit"),
+    });
     const accepted = await decideQuote(C, quote.id, { accept: true });
     expect(accepted).toMatchObject({ status: "accepted", decision: { by: C.user.id, method: "app", ip: "127.0.0.1", userAgent: "vitest" } });
     const v = await visitRow(visit.id);
@@ -78,22 +84,31 @@ describe("online quotes (phase 3, package US-C06/C07)", () => {
     expect(v.status).toBe("checked_in");
     expect(v.scopeApproval).toMatchObject({ method: "app", employeeId: null, customerId: C.user.id, quoteId: quote.id });
     await expect(decideQuote(C, quote.id, { accept: false })).rejects.toMatchObject({ code: "quote_not_open" });
-    // The office is told — an e-mail to the admin (no push device here), none to the mechanic's workshop view.
+    // The office is told — e-mails (no push device here), none to the mechanic's workshop view;
+    // the amount only for those who may see costs.
     const office = await db.select().from(outboundMessages).where(eq(outboundMessages.templateKey, "quote_accepted_office"));
-    expect(office.map((m) => [m.userId, m.channel])).toEqual([[admin.id, "email"]]);
-    expect(office[0].bodyRendered).toContain("Marcin Kowalski");
-    expect(office[0].bodyRendered).toContain(`/wizyty/${visit.id}`);
-    // On "W warsztacie → Wyceny" until the repair starts; then the repair can start.
-    expect((await quotesBoard(A)).accepted.map((q) => q.id)).toEqual([quote.id]);
+    expect(office.map((m) => [m.userId, m.channel]).sort()).toEqual([[admin.id, "email"], [clerk.id, "email"]].sort());
+    const toAdmin = office.find((m) => m.userId === admin.id)!;
+    expect(toAdmin.bodyRendered).toContain("Marcin Kowalski");
+    expect(toAdmin.bodyRendered).toContain(`/wizyty/${visit.id}`);
+    expect(toAdmin.bodyRendered).toMatch(/Kwota: 1 906,50 zł\./);
+    const toClerk = office.find((m) => m.userId === clerk.id)!;
+    expect(toClerk.bodyRendered).toContain("Marcin Kowalski");
+    expect(toClerk.bodyRendered).not.toMatch(/Kwota|zł/);
+    // On "W warsztacie → Wyceny" (an office screen) until the repair starts; then the repair can start.
+    const O = actorFor(admin);
+    await expect(quotesBoard(A)).rejects.toMatchObject({ code: "forbidden" });
+    expect((await quotesBoard(O)).accepted.map((q) => q.id)).toEqual([quote.id]);
+    expect((await quotesBoard(actorFor(clerk))).accepted[0]).toMatchObject({ grossGrosze: null, grossMaxGrosze: null });
     await changeStatus(A, visit.id, "in_progress");
-    expect((await quotesBoard(A)).accepted).toHaveLength(0);
+    expect((await quotesBoard(O)).accepted).toHaveLength(0);
   });
 
   it("a quote accepted by phone tells nobody; with both office channels off, an app acceptance doesn't either", async () => {
-    const { A, C, visit } = await world();
+    const { A, C, visit, admin } = await world();
     await setDiagnosisNoVideoReason(A, visit.id, "Widać gołym okiem");
     const quote = await sendQuote(A, visit.id, { type: "initial" });
-    expect((await quotesBoard(A)).waiting.map((q) => q.id)).toEqual([quote.id]);
+    expect((await quotesBoard(actorFor(admin))).waiting.map((q) => q.id)).toEqual([quote.id]);
     await recordQuoteDecision(A, quote.id, { accept: true, method: "phone" });
     expect(await db.select().from(outboundMessages).where(eq(outboundMessages.templateKey, "quote_accepted_office"))).toHaveLength(0);
 
